@@ -1,0 +1,35 @@
+{
+  "platform": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+  "machine": "x86_64",
+  "modules": 100,
+  "repeats": 5,
+  "median_ms": {
+    "check": 9.804,
+    "check_cached": 9.834,
+    "build_cached": 10.42
+  },
+  "fib_32": {
+    "native": {
+      "build_ms": 3.982,
+      "run_ms": 29.471
+    },
+    "c": {
+      "build_ms": 133.226,
+      "run_ms": 7.849
+    }
+  },
+  "tokens": {
+    "o200k_base": {
+      "full_project": 3286,
+      "contract": 14,
+      "selected_source_compact": 54,
+      "selected_source_json": 106
+    },
+    "cl100k_base": {
+      "full_project": 3286,
+      "contract": 14,
+      "selected_source_compact": 54,
+      "selected_source_json": 104
+    }
+  }
+}

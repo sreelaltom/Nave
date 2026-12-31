@@ -59,8 +59,8 @@ struct TypeEmitter {
             code += "    " + name + " r; r.len = len; r.data = NULL;\n";
             code += "    if (len) { r.data = (" + e + " *)n_alloc((size_t)len * sizeof(" + e + ")); ";
             code += "memcpy(r.data, items, (size_t)len * sizeof(" + e + ")); } return r;\n}\n";
-            code += "static " + e + " n_idx_" + tag + "(" + name + " x, long long i, int line) {\n";
-            code += "    if (i < 0 || i >= x.len) { fprintf(stderr, \"nave:%d: list index out of bounds\\n\", line); exit(1); }\n";
+            code += "static " + e + " n_idx_" + tag + "(" + name + " x, long long i, const char *location) {\n";
+            code += "    if (i < 0 || i >= x.len) { fprintf(stderr, \"nave:%s: list index out of bounds\\n\", location); exit(1); }\n";
             code += "    return x.data[i];\n}\n";
             code += "static void n_print_" + tag + "(" + name + " x) {\n";
             code += "    putchar('['); for (long long i=0; i<x.len; ++i) { if (i) fputs(\", \",stdout); ";

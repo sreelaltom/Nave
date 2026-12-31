@@ -53,10 +53,22 @@ Nave supports Int, Decimal, Bool, Text, typed lists, records, unit calls, condit
 
 Decimal uses binary floating point and is unsuitable for exact financial calculations. Exact base-10 arithmetic remains planned.
 
+## Modules
+
+Import exported units and records from another file.
+
+```sh
+nave run examples/modules/main.nave --backend native
+nave check examples/modules/main.nave --incremental
+nave build examples/modules/main.nave -o app --incremental
+```
+
+See the [module reference](docs/language.md#modules) for syntax and the [compiler guide](docs/compiler.md) for cache behavior.
+
 ## AI context
 
 ```sh
-nave context examples/collections.nave --unit Main --deps --source --json
+nave context examples/modules/main.nave --unit Main --deps --source --compact
 ```
 
 The command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
@@ -71,7 +83,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Allocated values live until program exit. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished.
+The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Allocated values live until program exit. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project and slower native execution than optimized C on one recursive workload.
 
 ## Development roadmap
 
@@ -118,10 +130,11 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 
 ### v0.4 — Modules
 
-- [ ] Support units and types across files.
-- [ ] Add imports and explicit exports.
-- [ ] Track dependencies across modules in context output.
-- [ ] Add incremental checking and rebuilds.
+- [x] Support units and types across files.
+- [x] Add imports and explicit exports.
+- [x] Track dependencies across modules in context output.
+- [x] Add opt-in graph-level incremental checking and rebuild caching.
+- [x] Measure module context size and record initial build and runtime benchmarks.
 
 ### v0.5 — External operations and interoperability
 

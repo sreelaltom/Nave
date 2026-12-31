@@ -24,3 +24,14 @@ JSON is an array of objects. Unit objects contain `unit`, `inputs`, `output`, `d
 6. Refresh context after editing.
 
 Context covers one file. Imports across files and automatic behavioral summaries remain planned. The [v0.3 benchmark](../benchmarks/README.md) measures context size and provides tasks for evaluating candidate edits.
+
+## Multi-file context
+
+```sh
+nave context examples/modules/main.nave --unit Main --deps --source --compact
+nave context examples/modules/main.nave --unit pricing.Total --source --json
+```
+
+The compact source mode emits selected source once, with a file and line comment for each declaration. Import comments include only aliases referenced by that source. It requires `--source` and cannot be combined with `--json`. Use `--deps` to include transitive units and records.
+
+JSON names from imported files use `relative/path.nave::Name`. Imported objects include a `module` path and file-local `line`. With source enabled, an optional `imports` map connects referenced aliases to paths relative to the entry file. To select an imported export, use `--unit alias.Name`.

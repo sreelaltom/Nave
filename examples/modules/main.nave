@@ -1,0 +1,7 @@
+import "pricing.nave" as pricing
+
+unit Main
+    out Decimal
+    let item = pricing.Item("Tea", 2.5)
+    => pricing.Total(item, 4)
+end

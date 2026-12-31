@@ -39,3 +39,14 @@ python3 -m benchmarks.v03_benchmark evaluate benchmarks/v03/reference
 The optional tiktoken dependency is needed for `measure`. The saved [v0.3 token results](v03/token-results.json) compare full source with contracts and source bundles. A bundle can exceed the full source for a small project because it includes metadata.
 
 The evaluation harness reads task prompts and test cases from [tasks.json](v03/tasks.json). Copy the starter files to a candidate directory, have a model edit them, then run `evaluate DIRECTORY`. Reference solutions verify the harness and starters establish a failing baseline. No model-generated candidates have been evaluated yet.
+
+## v0.4 quality measurements
+
+```sh
+make
+python3 -m benchmarks.v04 --tokens --runtime
+```
+
+The optional token measurement requires tiktoken. The runtime comparison needs a C compiler and Linux x86-64. The benchmark creates a synthetic project with many imports and measures full-project tokens, a contract, compact selected source and JSON source. It also records local checking and build times and compares native and C execution of recursive Fibonacci.
+
+The [recorded results](v04-results.json) are a single machine's medians. The synthetic context savings depend on the selected dependency graph. The current native backend builds quickly but runs the Fibonacci benchmark slower than optimized C. Incremental caching still parses the graph, so small projects may see little or no speedup. Measure representative applications before making performance claims.

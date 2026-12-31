@@ -2,6 +2,7 @@
 set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+cp examples/modules/pricing.nave "$tmp/pricing.nave"
 for doc in docs/language.md; do
     awk -v dir="$tmp" '
         /^\`\`\`nave$/ { n++; active=1; next }

@@ -33,3 +33,15 @@ Names begin with a letter or underscore and continue with letters, digits or und
 Unary operators bind most tightly, followed by multiplication, addition and subtraction, then comparisons. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
 
 Type annotations use the compact spelling `List[Int]`. See the [language reference](language.md) for behavior.
+
+## Module syntax
+
+```text
+module     := import* (record | unit)*
+import     := "import" '"' relative-path '"' "as" name NL
+declaration := ["export"] (record | unit)
+qualified  := name "." name
+type       := ... | qualified | "List[" type "]"
+```
+
+A qualified name identifies an exported declaration in an imported file. Imports must precede declarations. The compiler resolves paths relative to the importing file.
