@@ -70,10 +70,77 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 The compiler is a C++ bootstrap, written specifically for Nave. It is not self-hosted yet. Native executable generation uses the system C compiler. The prototype supports single-file programs and does not yet implement strings, collections, external capabilities, library bindings or web and mobile targets. Security and performance guarantees have not been established.
 
-## Next milestones
+## Development roadmap
 
-1. Expand types and collections, then add modules across files.
-2. Specify numeric semantics and improve diagnostics.
-3. Design external operations and interoperability.
-4. Evaluate native performance and add platform targets incrementally.
-5. Consider self-hosting once Nave can express its own compiler.
+Checked items are implemented or measured in the current prototype. Unchecked items remain planned. Update this checklist in the same change that completes a feature, after its tests pass. Version numbers are milestones and may change.
+
+### v0.1 — Language foundation
+
+- [x] Define typed units with inputs, outputs and return expressions.
+- [x] Add local values, conditionals and unit composition.
+- [x] Add basic static type checking and line-based diagnostics.
+- [x] Generate native executables through C.
+- [x] Add check, run, build and context commands.
+- [x] Add dependency summaries and optional source bundles for AI context.
+- [x] Add initial compiler tests and token-count measurements.
+
+### v0.2 — Standalone compiler
+
+- [x] Build the standalone C++17 compiler.
+- [x] Run the compiler without Python.
+- [x] Test native builds, execution, diagnostics and context output.
+- [x] Keep the Python implementation as an optional reference.
+
+### v0.3 — Types and collections
+
+- [ ] Add Text literals, concatenation and text operations.
+- [ ] Add records with typed fields and field access.
+- [ ] Add lists with typed elements and indexing.
+- [ ] Add iteration over collections.
+- [ ] Specify numeric types and exact decimal behavior.
+- [ ] Extend native code generation, context output and tests for new types.
+- [ ] Benchmark AI editing accuracy and token use on representative tasks.
+
+### v0.4 — Modules
+
+- [ ] Support units and types across files.
+- [ ] Add imports and explicit exports.
+- [ ] Track dependencies across modules in context output.
+- [ ] Add incremental checking and rebuilds.
+
+### v0.5 — External operations and interoperability
+
+- [ ] Specify external operations and explicit capabilities.
+- [ ] Add runtime support for external operations and evaluate its behavior independently.
+- [ ] Add bindings to existing libraries.
+- [ ] Document the interoperability model.
+
+### v0.6 — Backend applications
+
+- [ ] Add a standard library for common application tasks.
+- [ ] Add HTTP server and API support.
+- [ ] Build and test a small backend example.
+- [ ] Benchmark native execution time, memory use and compilation time.
+
+### v0.7 — Web applications
+
+- [ ] Add a browser target using JavaScript or WebAssembly as appropriate.
+- [ ] Add browser library integration and a frontend example.
+- [ ] Test shared code across browser and server targets.
+
+### v0.8 — Desktop applications
+
+- [ ] Add Windows, macOS and Linux build support and test each target.
+- [ ] Integrate a desktop UI library.
+- [ ] Build and package a sample desktop application.
+
+### Later milestones
+
+- [ ] Explore mobile targets and build a mobile example.
+- [ ] Add a package manager and library distribution.
+- [ ] Add a testing framework and documentation generator.
+- [ ] Add editor support, including a VS Code extension.
+- [ ] Evaluate native optimizations and compare performance on representative workloads.
+- [ ] Test AI comprehension, edit success and context cost against established languages.
+- [ ] Rewrite the compiler in Nave when the language can express it.
+- [ ] Publish a stable language specification and release v1.0.
