@@ -1,0 +1,16 @@
+export record Item
+    name: Text
+    price: Decimal
+end
+
+export unit Total
+    item: Item
+    quantity: Int
+    out Decimal
+    => item.price * quantity
+end
+
+unit Internal
+    out Int
+    => 1
+end

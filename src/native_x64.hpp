@@ -11,6 +11,7 @@ struct X64 {
     struct Fixup { size_t at; string label; };
     vector<Fixup> fixups;
     size_t counter = 0;
+    size_t last_push = static_cast<size_t>(-1);
     bool dynamic = false, complex = false;
     std::map<string,string> literals;
 
@@ -22,6 +23,7 @@ struct X64 {
         for (int i = 0; i < 4; ++i) bytes.at(at+i) = static_cast<uint8_t>(n >> (8*i));
     }
     void label(const string &name) {
+        last_push = static_cast<size_t>(-1);
         if (!labels.emplace(name,bytes.size()).second) throw Error("duplicate native label");
     }
     string fresh() { return "local:" + std::to_string(counter++); }
@@ -41,8 +43,12 @@ struct X64 {
             patch(f.at,static_cast<uint32_t>(delta));
         }
     }
-    void push() { b({0x50}); }
-    void pop() { b({0x58}); }
+    void push() { last_push = bytes.size(); b({0x50}); }
+    void pop() {
+        if (last_push != static_cast<size_t>(-1) && last_push + 1 == bytes.size()) bytes.pop_back();
+        else b({0x58});
+        last_push = static_cast<size_t>(-1);
+    }
     void imm(uint64_t n) { b({0x48,0xb8}); number(n,8); }
     void load(int32_t offset) { b({0x48,0x8b,0x85}); number(static_cast<uint32_t>(offset),4); }
     void store(int32_t offset) { b({0x48,0x89,0x85}); number(static_cast<uint32_t>(offset),4); }
@@ -84,7 +90,28 @@ struct X64 {
     }
     void emit_ops(const vector<Op> &ops, const std::map<string,int32_t> &slots, const Program &p) {
         if (ops.empty()) throw NativeUnsupported("direct backend does not support Text, records or lists");
-        for (const auto &op : ops) {
+        for (size_t i=0; i<ops.size(); ++i) {
+            const auto &op = ops[i];
+            // Fold a local value and a small integer literal into one instruction.
+            if (op.kind == "load" && i+2 < ops.size() && ops[i+1].kind == "const") {
+                const string &operation = ops[i+2].kind;
+                static const std::map<string,uint8_t> cc = {
+                    {"==",0x94},{"!=",0x95},{"<",0x9c},{"<=",0x9e},{">",0x9f},{">=",0x9d}};
+                bool arithmetic = operation == "+" || operation == "-" || operation == "*";
+                if (arithmetic || cc.count(operation)) {
+                    uint64_t immediate = std::stoull(ops[i+1].arg);
+                    if (immediate <= INT32_MAX) {
+                        load(slots.at(op.arg));
+                        if (operation == "+") b({0x48,0x05});
+                        else if (operation == "-") b({0x48,0x2d});
+                        else if (operation == "*") b({0x48,0x69,0xc0});
+                        else b({0x48,0x3d});
+                        number(immediate,4);
+                        if (!arithmetic) b({0x0f,cc.at(operation),0xc0,0x0f,0xb6,0xc0});
+                        push(); i += 2; continue;
+                    }
+                }
+            }
             if (op.kind == "const" || op.kind == "float") { imm(std::stoull(op.arg)); push(); }
             else if (op.kind == "load") { load(slots.at(op.arg)); push(); }
             else if (op.kind == "text") { text_address(op.arg); push(); }
@@ -103,7 +130,7 @@ struct X64 {
                 b({0x48,0x85,0xc9}); condition(0x88,bad);
                 b({0x48,0x3b,0x08}); condition(0x8c,valid);
                 label(bad);
-                string message = "nave:" + std::to_string(op.count) + ": list index out of bounds\n";
+                string message = "nave:" + source_location(static_cast<int>(op.count)) + ": list index out of bounds\n";
                 text_address(message);
                 b({0x48,0x89,0xc6,0xba}); number(message.size(),4);
                 jump("runtime:bounds");

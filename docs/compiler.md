@@ -43,3 +43,16 @@ nave build examples/order.nave --backend native -o order
 `src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` contains the direct x86-64 emitter, with runtime routines in `src/native_runtime.hpp`. Both backends keep dynamically allocated values until program exit. The direct backend uses a linked allocation arena backed by glibc malloc and free. It releases the arena on normal exit.
 
 The optional Python reference in `nave/` covers the original v0.1 subset and does not implement v0.3. Other operating systems and architectures currently require the C backend. Direct executables do not require a C compiler, though the compiler itself is built with C++17.
+
+## Modules and incremental builds
+
+Use the entry file as the command argument. The compiler loads its imports recursively and checks the complete graph.
+
+```sh
+nave run examples/modules/main.nave --backend native
+nave check examples/modules/main.nave --incremental
+nave build examples/modules/main.nave -o app --incremental
+./app
+```
+
+Incremental checking and building are opt-in. A sidecar `.nave-cache` file records a fingerprint of the compiler, options and loaded source graph. Build cache hits also verify the output contents. The compiler still reads and parses the graph on each invocation. Any source change invalidates the whole graph, and a changed graph is checked and rebuilt in full. Remove the sidecar to force a rebuild, including after changing an external C toolchain.

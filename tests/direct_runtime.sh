@@ -63,5 +63,5 @@ PROGRAM
 if "$nave" run "$tmp/bounds.nave" --backend native > "$tmp/error" 2>&1; then
     echo "Expected a bounds error" >&2; exit 1
 fi
-grep -q 'nave:3: list index out of bounds' "$tmp/error"
+grep -q ':3: list index out of bounds' "$tmp/error"
 echo "Direct runtime tests passed"

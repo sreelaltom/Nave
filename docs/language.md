@@ -77,3 +77,35 @@ A `for` loop visits each element in order. The loop variable is local and immuta
 Expressions support numeric and Boolean literals, Text and list literals, names, calls, field access, indexing, parentheses, unary `+`, `-` and `not`, arithmetic `+`, `-` and `*`, and comparisons `==`, `!=`, `<`, `<=`, `>` and `>=`. Use parentheses when negating a comparison, such as `not (a == b)`. Only numeric values support ordering.
 
 Each statement occupies one line. Indentation is for readability. A `#` outside a text literal starts a comment.
+
+## Modules
+
+Each file is a module. Put relative imports before declarations and give each import a local alias. Only declarations marked `export` can be referenced from another file.
+
+```nave
+import "pricing.nave" as pricing
+
+unit Main
+    out Decimal
+    let item = pricing.Item("Tea", 2.5)
+    => pricing.Total(item, 4)
+end
+```
+
+The imported file can contain
+
+```nave
+export record Item
+    name: Text
+    price: Decimal
+end
+
+export unit Total
+    item: Item
+    quantity: Int
+    out Decimal
+    => item.price * quantity
+end
+```
+
+Imports resolve relative to the file containing the import. Use `alias.Name` for exported units and types, including inside `List[alias.Type]`. Names without an export are private to their file. Import aliases cannot be reused as local bindings. A file can import another file through multiple paths, but import cycles are rejected.

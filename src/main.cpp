@@ -21,8 +21,18 @@ using std::string;
 using std::vector;
 
 struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
+struct Location { string path; int line; };
+vector<Location> locations;
+struct SourceError : Error { using Error::Error; };
+string source_location(int line) {
+    if (line > 0 && static_cast<size_t>(line) <= locations.size()) {
+        const auto &loc = locations[line-1];
+        return loc.path + ":" + std::to_string(loc.line);
+    }
+    return std::to_string(line);
+}
 [[noreturn]] void fail(int line, const string &message) {
-    throw Error(std::to_string(line) + ": " + message);
+    throw SourceError(source_location(line) + ": " + message);
 }
 string trim(const string &s) {
     auto a = s.find_first_not_of(" \t\r\n");
@@ -36,7 +46,7 @@ bool identifier(const string &s) {
     return std::all_of(s.begin(), s.end(), ident_char);
 }
 const std::set<string> reserved = {"unit","out","end","let","if","else","uses",
-                                  "true","false","not","record","for","in","var","set","Int","Decimal","Bool","Text","List","size"};
+                                  "true","false","not","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","import","export","as"};
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
 }
@@ -111,6 +121,7 @@ struct Unit {
     std::set<string> deps, type_deps;
     bool needs_runtime = false;
 };
+#include "modules.hpp"
 struct Program {
     vector<string> source;
     vector<Line> lines;
@@ -121,19 +132,26 @@ struct Program {
     size_t pos = 0;
     size_t temp_id = 0;
 
-    explicit Program(const string &path) {
-        std::ifstream file(path);
-        if (!file) throw Error("cannot read " + path);
-        string s;
-        int n = 0;
-        while (std::getline(file, s)) {
-            ++n;
-            if (!s.empty() && s.back() == '\r') s.pop_back();
-            source.push_back(s);
-            string clean = trim(strip_comment(s));
-            if (!clean.empty()) lines.push_back({clean,n});
+    Modules modules;
+    explicit Program(const string &path) : modules(path) {
+        source = modules.source;
+        locations.clear();
+        std::map<size_t,int> local_lines;
+        for (size_t i=0; i<source.size(); ++i) {
+            size_t owner = modules.owners[i];
+            int local = ++local_lines[owner];
+            locations.push_back({modules.files[owner].path.string(),local});
+        }
+        for (size_t i=0; i<source.size(); ++i) {
+            string clean = modules.rewrite(modules.owners[i],source[i],static_cast<int>(i+1));
+            if (!clean.empty()) lines.push_back({clean,static_cast<int>(i+1)});
         }
         parse();
+    }
+    void check_alias(const string &name, int line) const {
+        if (name.rfind("__nave_m",0) == 0) fail(line,"reserved module name " + name);
+        size_t owner = modules.owners.at(line-1);
+        if (modules.files[owner].imports.count(name)) fail(line,"binding conflicts with import alias " + name);
     }
     bool at(const string &s) const { return pos < lines.size() && lines[pos].text == s; }
     vector<Stmt> block() {
@@ -154,6 +172,7 @@ struct Program {
                 if (sep == string::npos) fail(l.number,"expected for name in expression");
                 string name = trim(l.text.substr(4,sep-4));
                 name_check(name,l.number);
+                check_alias(name,l.number);
                 Stmt s{"for",name,trim(l.text.substr(sep+4)),l.number,{},{}};
                 s.yes = block();
                 if (!at("end")) fail(l.number,"missing for end");
@@ -164,6 +183,7 @@ struct Program {
                 if (eq == string::npos) fail(l.number,"expected let name = expression");
                 string name = trim(l.text.substr(4, eq - 4));
                 name_check(name,l.number);
+                if (l.text.rfind("set ",0) != 0) check_alias(name,l.number);
                 body.push_back({l.text.substr(0,3),name,trim(l.text.substr(eq+1)),l.number,{},{}});
             } else if (l.text.rfind("=>",0) == 0) {
                 body.push_back({"return","",trim(l.text.substr(2)),l.number,{},{}});
@@ -216,6 +236,7 @@ struct Program {
                 Line p = lines[pos++];
                 string n = trim(p.text.substr(0,colon)), t = trim(p.text.substr(colon+1));
                 name_check(n,p.number);
+                check_alias(n,p.number);
                 if (!params.insert(n).second) fail(p.number,"duplicate input " + n);
                 u.inputs.emplace_back(n,t);
             }
@@ -396,7 +417,7 @@ struct Expression {
                 program.used_types.insert(v.type);
                 auto ir = raw_ir(v,index,"index");
                 if (!ir.empty()) ir.back().count = static_cast<size_t>(line);
-                v = {element_type(v.type),"n_idx_" + mangle(v.type) + "(" + v.code + ", " + index.code + ", " + std::to_string(line) + ")",ir};
+                v = {element_type(v.type),"n_idx_" + mangle(v.type) + "(" + v.code + ", " + index.code + ", " + c_text(source_location(line)) + ")",ir};
             } else break;
         }
         return v;
@@ -688,7 +709,7 @@ string record_source(const Program &p, const Record &r) {
     }
     return result;
 }
-void context(const Program &p, string name, bool deps, bool source, bool json) {
+void context(const Program &p, string name, bool deps, bool source, bool json, bool compact) {
     vector<string> names = name.empty() ? p.order : vector<string>{name};
     std::set<string> seen(names.begin(),names.end()), seen_records;
     vector<string> records;
@@ -708,50 +729,89 @@ void context(const Program &p, string name, bool deps, bool source, bool json) {
             }
         }
     }
+    if (compact) {
+        auto show = [&](int line, const string &text) {
+            size_t owner = p.modules.owners.at(line-1);
+            const Module &module = p.modules.files[owner];
+            std::cout << "# " << module.display << ":" << locations.at(line-1).line << "\n";
+            auto imports = p.modules.used_imports(owner,text);
+            if (!imports.empty()) {
+                std::cout << "# imports";
+                for (const auto &alias : imports)
+                    std::cout << " " << alias << "=" << p.modules.files[module.imports.at(alias)].display;
+                std::cout << "\n";
+            }
+            std::cout << text << "\n\n";
+        };
+        for (const auto &n : names) show(p.units.at(n).line,source_for(p,p.units.at(n)));
+        for (const auto &n : records) show(p.records.at(n).line,record_source(p,p.records.at(n)));
+        return;
+    }
+    auto display = [&](const string &name) { return p.modules.display_name(name); };
+    auto local_line = [](int line) { return locations.at(line-1).line; };
+    auto metadata = [&](int line, const string &original) {
+        size_t owner = p.modules.owners.at(line-1);
+        const Module &module = p.modules.files[owner];
+        if (owner) std::cout << ",\"module\":" << json_string(module.display);
+        if (source) {
+            auto imports = p.modules.used_imports(owner,original);
+            if (!imports.empty()) {
+                std::cout << ",\"imports\":{";
+                size_t i = 0;
+                for (const auto &alias : imports) {
+                    if (i++) std::cout << ",";
+                    auto target = module.imports.at(alias);
+                    std::cout << json_string(alias) << ":" << json_string(p.modules.files[target].display);
+                }
+                std::cout << "}";
+            }
+        }
+    };
     if (json) std::cout << "[";
     for (size_t i = 0; i < names.size(); ++i) {
         const Unit &u = p.units.at(names[i]);
         if (json) {
             if (i) std::cout << ",";
-            std::cout << "{\"unit\":" << json_string(u.name) << ",\"inputs\":{";
+            std::cout << "{\"unit\":" << json_string(display(u.name)) << ",\"inputs\":{";
             for (size_t j = 0; j < u.inputs.size(); ++j) {
                 if (j) std::cout << ",";
-                std::cout << json_string(u.inputs[j].first) << ":" << json_string(u.inputs[j].second);
+                std::cout << json_string(u.inputs[j].first) << ":" << json_string(p.modules.display_type(u.inputs[j].second));
             }
-            std::cout << "},\"output\":" << json_string(u.output) << ",\"dependencies\":[";
+            std::cout << "},\"output\":" << json_string(p.modules.display_type(u.output)) << ",\"dependencies\":[";
             size_t j = 0;
             for (const auto &dep : u.deps) {
                 if (j++) std::cout << ",";
-                std::cout << json_string(dep);
+                std::cout << json_string(display(dep));
             }
-            std::cout << "],\"line\":" << u.line;
+            std::cout << "],\"line\":" << local_line(u.line);
+            metadata(u.line,source ? source_for(p,u) : "");
             if (!u.type_deps.empty()) {
                 std::cout << ",\"types\":[";
                 j = 0;
                 for (const auto &r : u.type_deps) {
                     if (j++) std::cout << ",";
-                    std::cout << json_string(r);
+                    std::cout << json_string(display(r));
                 }
                 std::cout << "]";
             }
             if (source) std::cout << ",\"source\":" << json_string(source_for(p,u));
             std::cout << "}";
         } else {
-            std::cout << "unit " << u.name << "\n";
+            std::cout << "unit " << display(u.name) << "\n";
             if (!u.inputs.empty()) {
                 std::cout << "in";
-                for (const auto &a : u.inputs) std::cout << " " << a.first << ":" << a.second;
+                for (const auto &a : u.inputs) std::cout << " " << a.first << ":" << p.modules.display_type(a.second);
                 std::cout << "\n";
             }
-            std::cout << "out " << u.output << "\n";
+            std::cout << "out " << p.modules.display_type(u.output) << "\n";
             if (!u.deps.empty()) {
                 std::cout << "deps";
-                for (const auto &dep : u.deps) std::cout << " " << dep;
+                for (const auto &dep : u.deps) std::cout << " " << display(dep);
                 std::cout << "\n";
             }
             if (!u.type_deps.empty()) {
                 std::cout << "types";
-                for (const auto &r : u.type_deps) std::cout << " " << r;
+                for (const auto &r : u.type_deps) std::cout << " " << display(r);
                 std::cout << "\n";
             }
             if (source) std::cout << source_for(p,u) << "\n";
@@ -760,17 +820,18 @@ void context(const Program &p, string name, bool deps, bool source, bool json) {
     for (size_t i = 0; i < records.size(); ++i) {
         const Record &r = p.records.at(records[i]);
         if (json) {
-            std::cout << ",{\"record\":" << json_string(r.name) << ",\"fields\":{";
+            std::cout << ",{\"record\":" << json_string(display(r.name)) << ",\"fields\":{";
             for (size_t j = 0; j < r.fields.size(); ++j) {
                 if (j) std::cout << ",";
-                std::cout << json_string(r.fields[j].first) << ":" << json_string(r.fields[j].second);
+                std::cout << json_string(r.fields[j].first) << ":" << json_string(p.modules.display_type(r.fields[j].second));
             }
-            std::cout << "},\"line\":" << r.line;
+            std::cout << "},\"line\":" << local_line(r.line);
+            metadata(r.line,source ? record_source(p,r) : "");
             if (source) std::cout << ",\"source\":" << json_string(record_source(p,r));
             std::cout << "}";
         } else {
-            std::cout << "record " << r.name << "\n";
-            for (const auto &field : r.fields) std::cout << field.first << ":" << field.second << "\n";
+            std::cout << "record " << display(r.name) << "\n";
+            for (const auto &field : r.fields) std::cout << field.first << ":" << p.modules.display_type(field.second) << "\n";
             if (source) std::cout << record_source(p,r) << "\n";
         }
     }
@@ -824,6 +885,74 @@ struct TempDir {
     }
     ~TempDir() { std::error_code ec; fs::remove_all(path,ec); }
 };
+// Content fingerprints are for local cache invalidation, not authentication.
+struct Fingerprint {
+    uint64_t value = 14695981039346656037ull;
+    void bytes(const char *p, size_t n) {
+        for (size_t i=0; i<n; ++i) {
+            value ^= static_cast<unsigned char>(p[i]);
+            value *= 1099511628211ull;
+        }
+    }
+    void add(const string &s) { bytes(s.data(),s.size()); bytes("\0",1); }
+    string str() const { return std::to_string(value); }
+    void file(const fs::path &path) {
+        std::ifstream in(path,std::ios::binary);
+        if (!in) throw Error("cannot fingerprint " + path.string());
+        char buf[8192];
+        while (in) { in.read(buf,sizeof(buf)); bytes(buf,static_cast<size_t>(in.gcount())); }
+        if (in.bad()) throw Error("cannot read " + path.string());
+    }
+};
+fs::path compiler_path(const string &argv0) {
+    if (fs::exists("/proc/self/exe")) return "/proc/self/exe";
+    if (fs::exists(argv0)) return fs::absolute(argv0);
+    const char *path = std::getenv("PATH");
+    if (path) {
+        std::istringstream paths(path);
+        string dir;
+#ifdef _WIN32
+        char separator = ';';
+#else
+        char separator = ':';
+#endif
+        while (std::getline(paths,dir,separator)) {
+            fs::path candidate = fs::path(dir) / argv0;
+            if (fs::exists(candidate)) return fs::absolute(candidate);
+        }
+    }
+    throw Error("cannot locate compiler for incremental cache");
+}
+string project_fingerprint(const Program &p, const string &argv0, const string &options) {
+    Fingerprint hash;
+    hash.add("nave-cache-v1");
+    hash.add(options);
+    hash.file(compiler_path(argv0));
+    for (const auto &module : p.modules.files) hash.add(module.path.string());
+    for (const auto &line : p.source) hash.add(line);
+    return hash.str();
+}
+string file_fingerprint(const fs::path &path) {
+    Fingerprint hash;
+    hash.file(path);
+    return hash.str();
+}
+bool cache_matches(const fs::path &cache, const string &key, const fs::path &output = {}) {
+    std::ifstream in(cache);
+    string saved, digest;
+    if (!std::getline(in,saved) || saved != key) return false;
+    if (output.empty()) return true;
+    if (!std::getline(in,digest) || !fs::is_regular_file(output)) return false;
+    return digest == file_fingerprint(output);
+}
+void save_cache(const fs::path &cache, const string &key, const fs::path &output = {}) {
+    std::ofstream out(cache,std::ios::trunc);
+    if (!out) throw Error("cannot write cache " + cache.string());
+    out << key << "\n";
+    if (!output.empty()) out << file_fingerprint(output) << "\n";
+    out.close();
+    if (!out) throw Error("cannot write cache " + cache.string());
+}
 string executable_source(const string &code, const Unit &entry) {
     string s = "#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <string.h>\n";
     s += code + "\nint main(int argc, char **argv) {\natexit(n_cleanup);\n";
@@ -869,10 +998,10 @@ void build_via_c(const string &source, const fs::path &output, const fs::path &t
 }
 void usage() {
     std::cout << "Nave standalone compiler\n"
-              << "  nave check FILE\n"
-              << "  nave context FILE [--unit NAME] [--deps] [--source] [--json]\n"
+              << "  nave check FILE [--incremental]\n"
+              << "  nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]\n"
               << "  nave run FILE [--entry NAME] [--backend auto|native|c] [VALUES...]\n"
-              << "  nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c]\n";
+              << "  nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--incremental]\n";
 }
 int main(int argc, char **argv) {
     try {
@@ -884,7 +1013,7 @@ int main(int argc, char **argv) {
             throw Error("unknown command " + command);
         if (argc < 3) throw Error("missing file");
         string path = argv[2], selected, entry = "Main", output, backend = "auto";
-        bool deps = false, source = false, json = false;
+        bool deps = false, source = false, json = false, compact = false, incremental = false;
         vector<string> values;
         for (int i = 3; i < argc; ++i) {
             string a = argv[i];
@@ -892,10 +1021,12 @@ int main(int argc, char **argv) {
                 if (++i >= argc) throw Error("missing value for " + a);
                 return argv[i];
             };
-            if (command == "context" && a == "--unit") selected = next();
+            if ((command == "check" || command == "build") && a == "--incremental") incremental = true;
+            else if (command == "context" && a == "--unit") selected = next();
             else if (command == "context" && a == "--deps") deps = true;
             else if (command == "context" && a == "--source") source = true;
             else if (command == "context" && a == "--json") json = true;
+            else if (command == "context" && a == "--compact") compact = true;
             else if ((command == "run" || command == "build") && a == "--entry") entry = next();
             else if ((command == "run" || command == "build") && a == "--backend") backend = next();
             else if (command == "build" && (a == "-o" || a == "--output")) output = next();
@@ -904,12 +1035,30 @@ int main(int argc, char **argv) {
         }
         try {
             Program program(path);
-            string code = compile(program);
-            if (command == "check") { std::cout << "OK\n"; return 0; }
-            if (command == "context") {
-                if (!selected.empty() && !program.units.count(selected)) throw Error("unknown unit " + selected);
-                context(program,selected,deps,source,json); return 0;
+            fs::path cache;
+            string cache_key;
+            if (incremental) {
+                if (command == "build" && output.empty()) throw Error("build requires -o OUTPUT");
+                fs::path artifact = command == "build" ? fs::absolute(output) : fs::path(path);
+                cache = artifact.string() + ".nave-cache";
+                cache_key = project_fingerprint(program,argv[0],command + ":" + entry + ":" + backend);
+                if (cache_matches(cache,cache_key,command == "build" ? artifact : fs::path())) {
+                    if (command == "check") std::cout << "OK (cached)\n";
+                    return 0;
+                }
             }
+            string code = compile(program);
+            if (command == "check") {
+                if (incremental) save_cache(cache,cache_key);
+                std::cout << "OK\n"; return 0;
+            }
+            if (command == "context") {
+                if (compact && (!source || json)) throw Error("--compact requires --source and cannot be combined with --json");
+                if (!selected.empty()) selected = program.modules.resolve_root(selected);
+                if (!selected.empty() && !program.units.count(selected)) throw Error("unknown unit " + selected);
+                context(program,selected,deps,source,json,compact); return 0;
+            }
+            entry = program.modules.resolve_root(entry);
             if (!program.units.count(entry)) throw Error("unknown entry unit " + entry);
             if (command == "build" && output.empty()) throw Error("build requires -o OUTPUT");
             if (backend != "auto" && backend != "native" && backend != "c")
@@ -931,11 +1080,15 @@ int main(int argc, char **argv) {
                 }
             }
             if (!built) build_via_c(executable_source(code,program.units.at(entry)),destination,tmp.path);
-            if (command == "build") return 0;
+            if (command == "build") {
+                if (incremental) save_cache(cache,cache_key,destination);
+                return 0;
+            }
             string cmd = shell_arg(exe.string());
             for (const auto &value : values) cmd += " " + shell_arg(value);
             return execute(cmd);
-        } catch (const Error &e) { throw Error(path + ":" + e.what()); }
+        } catch (const SourceError &) { throw; }
+          catch (const Error &e) { throw Error(path + ":" + e.what()); }
     } catch (const std::exception &e) {
         std::cerr << "nave: " << e.what() << "\n";
         return 1;
