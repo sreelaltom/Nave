@@ -1,0 +1,58 @@
+{
+  "tokenizer": "tiktoken",
+  "tokenizer_version": "0.14.0",
+  "cases": {
+    "order": {
+      "o200k_base": {
+        "tokens": {
+          "full_source": 145,
+          "compact_full_source": 108,
+          "dependency_source": 113,
+          "contract_text": 43,
+          "contract_json": 85,
+          "source_and_contract_json": 210
+        },
+        "dependency_source_reduction_percent": 22.07,
+        "compact_source_reduction_percent": 25.52
+      },
+      "cl100k_base": {
+        "tokens": {
+          "full_source": 145,
+          "compact_full_source": 108,
+          "dependency_source": 113,
+          "contract_text": 43,
+          "contract_json": 81,
+          "source_and_contract_json": 206
+        },
+        "dependency_source_reduction_percent": 22.07,
+        "compact_source_reduction_percent": 25.52
+      }
+    },
+    "synthetic_100_units": {
+      "o200k_base": {
+        "tokens": {
+          "full_source": 2341,
+          "compact_full_source": 1832,
+          "dependency_source": 64,
+          "contract_text": 36,
+          "contract_json": 75,
+          "source_and_contract_json": 148
+        },
+        "dependency_source_reduction_percent": 97.27,
+        "compact_source_reduction_percent": 21.74
+      },
+      "cl100k_base": {
+        "tokens": {
+          "full_source": 2341,
+          "compact_full_source": 1832,
+          "dependency_source": 64,
+          "contract_text": 36,
+          "contract_json": 71,
+          "source_and_contract_json": 144
+        },
+        "dependency_source_reduction_percent": 97.27,
+        "compact_source_reduction_percent": 21.74
+      }
+    }
+  }
+}
