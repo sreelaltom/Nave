@@ -4,12 +4,13 @@ CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra -pedantic
 .PHONY: all test clean
 all: build/nave
 
-build/nave: src/main.cpp
+build/nave: src/main.cpp src/native_x64.hpp
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) $< -o $@
 
 test: build/nave
 	sh tests/native.sh
+	sh tests/docs.sh
 
 clean:
 	rm -rf build
