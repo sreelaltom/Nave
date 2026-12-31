@@ -1,0 +1,31 @@
+record User
+    name: Text
+    age: Int
+end
+
+unit Greet
+    user: User
+    out Text
+    => "Hello, " + user.name
+end
+
+unit Sum
+    values: List[Int]
+    out Int
+    var total = 0
+    for value in values
+        set total = total + value
+    end
+    => total
+end
+
+unit Main
+    out Text
+    let user = User("Alex", 24)
+    let values = [10, 20, 30]
+    if Sum(values) == 60
+        => Greet(user) + "!"
+    else
+        => "Unexpected total"
+    end
+end

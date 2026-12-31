@@ -11,6 +11,7 @@ struct X64 {
     struct Fixup { size_t at; string label; };
     vector<Fixup> fixups;
     size_t counter = 0;
+    bool dynamic = false;
 
     void b(std::initializer_list<uint8_t> data) { bytes.insert(bytes.end(),data); }
     void number(uint64_t n, int width) {
@@ -48,14 +49,37 @@ struct X64 {
         b({0xb8,60,0,0,0,0xbf}); number(code,4); b({0x0f,0x05});
     }
     void emit_ops(const vector<Op> &ops, const std::map<string,int32_t> &slots, const Program &p) {
-        if (ops.empty()) throw NativeUnsupported("direct backend does not support Decimal expressions");
+        if (ops.empty()) throw NativeUnsupported("direct backend does not support Text, records or lists");
         for (const auto &op : ops) {
-            if (op.kind == "const") { imm(std::stoull(op.arg)); push(); }
+            if (op.kind == "const" || op.kind == "float") { imm(std::stoull(op.arg)); push(); }
             else if (op.kind == "load") { load(slots.at(op.arg)); push(); }
             else if (op.kind == "call") {
                 call("unit:" + op.arg);
                 auto size = p.units.at(op.arg).inputs.size() * 8;
                 if (size) { b({0x48,0x81,0xc4}); number(size,4); }
+                push();
+            } else if (op.kind == "itof" || op.kind == "fneg") {
+                pop();
+                if (op.kind == "itof") b({0xf2,0x48,0x0f,0x2a,0xc0,0x66,0x48,0x0f,0x7e,0xc0});
+                else { b({0x48,0xb9}); number(uint64_t(1) << 63,8); b({0x48,0x31,0xc8}); }
+                push();
+            } else if (op.kind.size() > 1 && op.kind[0] == 'f') {
+                b({0x5b}); pop();
+                b({0x66,0x48,0x0f,0x6e,0xc0,0x66,0x48,0x0f,0x6e,0xcb});
+                string f = op.kind.substr(1);
+                if (f == "+" || f == "-" || f == "*") {
+                    uint8_t instruction = f == "+" ? 0x58 : f == "-" ? 0x5c : 0x59;
+                    b({0xf2,0x0f,instruction,0xc1,0x66,0x48,0x0f,0x7e,0xc0});
+                } else {
+                    static const std::map<string,uint8_t> cc = {
+                        {"==",0x94},{"!=",0x95},{"<",0x92},{"<=",0x96},{">",0x97},{">=",0x93}};
+                    auto it = cc.find(f);
+                    if (it == cc.end()) throw Error("unknown floating operation");
+                    b({0x66,0x0f,0x2e,0xc1,0x0f,it->second,0xc0});
+                    if (f == "==" || f == "<" || f == "<=") b({0x0f,0x9b,0xc2,0x20,0xd0});
+                    if (f == "!=") b({0x0f,0x9a,0xc2,0x08,0xd0});
+                    b({0x0f,0xb6,0xc0});
+                }
                 push();
             } else if (op.kind == "neg" || op.kind == "pos" || op.kind == "not") {
                 pop();
@@ -81,7 +105,10 @@ struct X64 {
     void block(const vector<Stmt> &body, std::map<string,int32_t> slots, Env env,
                Unit &u, Program &p, int32_t &locals) {
         for (const auto &s : body) {
+            if (s.kind != "let" && s.kind != "return" && s.kind != "if")
+                throw NativeUnsupported("direct backend does not support var, set or for yet");
             Value v = Expression(s.expr,s.line,env,u,p).evaluate();
+            if (s.kind == "return") v.ir = convert_ir(v,u.output);
             emit_ops(v.ir,slots,p);
             pop();
             if (s.kind == "let") {
@@ -185,32 +212,74 @@ struct X64 {
         b({0x80,0x7e,5,0}); condition(0x85,"runtime:bad-args");
         b({0x31,0xc0,0xc3});
     }
+    void external(const string &name) { b({0xff,0x15}); relative("got:" + name); }
+    void stack_store(size_t offset) { b({0x49,0x89,0x85}); number(offset,4); }
+    void decimal_argument(size_t argv_offset, size_t scratch) {
+        external("__errno_location");
+        stack_store(scratch+8);
+        b({0xc7,0x00,0,0,0,0});
+        b({0x49,0x8b,0xbc,0x24}); number(argv_offset,4); // rdi = argv[i]
+        b({0x49,0x8d,0xb5}); number(scratch,4); // rsi = &end
+        external("strtod");
+        b({0x66,0x48,0x0f,0x7e,0xc0}); // raw double bits in RAX
+        b({0x49,0x8b,0x95}); number(scratch+8,4);
+        b({0x83,0x3a,0}); condition(0x85,"runtime:bad-args");
+        b({0x49,0x8b,0x8d}); number(scratch,4);
+        b({0x49,0x8b,0x94,0x24}); number(argv_offset,4);
+        b({0x48,0x39,0xd1}); condition(0x84,"runtime:bad-args");
+        b({0x80,0x39,0}); condition(0x85,"runtime:bad-args");
+    }
     void program(Program &p, const string &entry) {
         const Unit &root = p.units.at(entry);
         vector<string> reachable = {entry};
         std::set<string> seen = {entry};
         for (size_t i = 0; i < reachable.size(); ++i) {
             const Unit &u = p.units.at(reachable[i]);
-            if (u.output == "Decimal") throw NativeUnsupported("direct backend does not support Decimal");
+            if (u.output == "Text" || !primitive(u.output)) throw NativeUnsupported("direct backend does not support Text, records or lists");
             for (const auto &input : u.inputs)
-                if (input.second == "Decimal") throw NativeUnsupported("direct backend does not support Decimal");
+                if (input.second == "Text" || !primitive(input.second)) throw NativeUnsupported("direct backend does not support Text, records or lists");
             for (const auto &dep : u.deps)
                 if (seen.insert(dep).second) reachable.push_back(dep);
         }
+        dynamic = root.output == "Decimal";
+        for (const auto &arg : root.inputs) if (arg.second == "Decimal") dynamic = true;
         // Save the initial stack pointer for argv while pushing entry arguments.
         b({0x49,0x89,0xe4,0x48,0xb8}); number(root.inputs.size()+1,8);
         b({0x49,0x39,0x04,0x24}); condition(0x85,"runtime:bad-args");
         bool need_int_parser = false, need_bool_parser = false;
+        size_t allocation = 0;
+        if (dynamic) {
+            allocation = ((root.inputs.size()*8 + 16 + 15) / 16) * 16;
+            b({0x48,0x81,0xec}); number(allocation,4);
+            b({0x49,0x89,0xe5}); // r13 = aligned argument workspace
+        }
         for (size_t i = 0; i < root.inputs.size(); ++i) {
-            b({0x49,0x8b,0xb4,0x24}); number(16 + 8*i,4); // mov rsi, [r12 + argv offset]
-            if (root.inputs[i].second == "Int") { call("runtime:parse-int"); need_int_parser = true; }
-            else { call("runtime:parse-bool"); need_bool_parser = true; }
-            push();
+            const string &type = root.inputs[i].second;
+            size_t offset = 16 + 8*i;
+            if (type == "Decimal") decimal_argument(offset,root.inputs.size()*8);
+            else {
+                b({0x49,0x8b,0xb4,0x24}); number(offset,4);
+                if (type == "Int") { call("runtime:parse-int"); need_int_parser = true; }
+                else { call("runtime:parse-bool"); need_bool_parser = true; }
+            }
+            if (dynamic) stack_store(i*8);
+            else push();
+        }
+        if (dynamic) {
+            for (size_t i = 0; i < root.inputs.size(); ++i) {
+                b({0x49,0x8b,0x85}); number(i*8,4); push();
+            }
         }
         call("unit:" + entry);
-        if (!root.inputs.empty()) { b({0x48,0x81,0xc4}); number(8*root.inputs.size(),4); }
+        size_t cleanup = 8*root.inputs.size() + allocation;
+        if (cleanup) { b({0x48,0x81,0xc4}); number(cleanup,4); }
         if (root.output == "Int") call("runtime:integer");
-        else {
+        else if (root.output == "Decimal") {
+            b({0x66,0x48,0x0f,0x6e,0xc0}); // xmm0 = result
+            b({0x48,0x8d,0x3d}); relative("data:format");
+            b({0xb8,1,0,0,0}); external("printf");
+            b({0x31,0xff}); external("exit");
+        } else {
             string is_false = fresh(), done = fresh();
             b({0x48,0x85,0xc0}); condition(0x84,is_false);
             write_bool("data:true",5); jump(done);
@@ -223,24 +292,81 @@ struct X64 {
         if (need_int_parser) parse_integer();
         if (need_bool_parser) parse_boolean();
         if (root.output == "Int") print_integer();
-        else {
+        else if (root.output == "Bool") {
             label("data:true"); b({'t','r','u','e',10});
             label("data:false"); b({'f','a','l','s','e',10});
         }
-        resolve();
+        if (root.output == "Decimal") {
+            label("data:format"); b({'%','.','1','7','g',10,0});
+        }
     }
-    void write_elf(const fs::path &output) const {
+    void write_elf(const fs::path &output) {
         vector<uint8_t> elf;
         auto n = [&](uint64_t value, int width) {
             for (int i = 0; i < width; ++i) elf.push_back(static_cast<uint8_t>(value >> (8*i)));
         };
+        const uint64_t base = 0x400000;
+        uint64_t meta_offset = 0, meta_size = 0, dynamic_offset = 0, dynamic_size = 0;
+        string interpreter = "/lib64/ld-linux-x86-64.so.2";
+        if (dynamic) {
+            if (!fs::exists(interpreter))
+                throw NativeUnsupported("Decimal native backend requires the glibc x86-64 loader");
+            meta_offset = (4096 + bytes.size() + 4095) & ~uint64_t(4095);
+            bytes.resize(meta_offset - 4096,0);
+            auto address = [&]() -> uint64_t { return base + 4096 + bytes.size(); };
+            auto align = [&]() { while (bytes.size() % 8) number(0,1); };
+            auto text = [&](const string &v) { bytes.insert(bytes.end(),v.begin(),v.end()); number(0,1); };
+            uint64_t strtab = address();
+            number(0,1);
+            auto str_offset = [&]() { return address() - strtab; };
+            uint64_t libc = str_offset(); text("libc.so.6");
+            vector<string> symbols = {"printf","strtod","exit","__errno_location"};
+            vector<uint64_t> names;
+            for (const auto &symbol : symbols) { names.push_back(str_offset()); text(symbol); }
+            uint64_t strsize = address() - strtab;
+            align();
+            uint64_t symtab = address();
+            for (int i=0; i<24; ++i) number(0,1);
+            for (auto name : names) {
+                number(name,4); number(0x12,1); number(0,1); number(0,2);
+                number(0,8); number(0,8);
+            }
+            uint64_t hash = address();
+            number(1,4); number(5,4); number(1,4);
+            for (uint32_t next : {0u,2u,3u,4u,0u}) number(next,4);
+            align();
+            vector<uint64_t> got;
+            for (const auto &symbol : symbols) {
+                label("got:" + symbol); got.push_back(address()); number(0,8);
+            }
+            uint64_t rela = address();
+            for (size_t i=0; i<got.size(); ++i) {
+                number(got[i],8); number(((i+1) << 32) | 6,8); number(0,8);
+            }
+            uint64_t relasz = address() - rela;
+            dynamic_offset = address() - base;
+            auto tag = [&](uint64_t key, uint64_t value) { number(key,8); number(value,8); };
+            tag(1,libc); tag(5,strtab); tag(10,strsize); tag(6,symtab); tag(11,24);
+            tag(4,hash); tag(7,rela); tag(8,relasz); tag(9,24); tag(0,0);
+            dynamic_size = address() - base - dynamic_offset;
+            meta_size = address() - base - meta_offset;
+        }
+        resolve();
         elf.insert(elf.end(),{0x7f,'E','L','F',2,1,1,0,0,0,0,0,0,0,0,0});
         n(2,2); n(62,2); n(1,4); n(0x401000,8); n(64,8); n(0,8);
-        n(0,4); n(64,2); n(56,2); n(1,2); n(0,2); n(0,2); n(0,2);
-        uint64_t total = 4096 + bytes.size();
-        n(1,4); n(5,4); n(0,8); n(0x400000,8); n(0x400000,8);
-        n(total,8); n(total,8); n(4096,8);
+        n(0,4); n(64,2); n(56,2); n(dynamic ? 4 : 1,2); n(0,2); n(0,2); n(0,2);
+        auto ph = [&](uint32_t type, uint32_t flags, uint64_t off, uint64_t size, uint64_t alignment) {
+            n(type,4); n(flags,4); n(off,8); n(base+off,8); n(base+off,8);
+            n(size,8); n(size,8); n(alignment,8);
+        };
+        if (dynamic) ph(3,4,0x200,interpreter.size()+1,1); // PT_INTERP
+        ph(1,5,0,dynamic ? meta_offset : 4096 + bytes.size(),4096);
+        if (dynamic) {
+            ph(1,6,meta_offset,meta_size,4096);
+            ph(2,6,dynamic_offset,dynamic_size,8);
+        }
         elf.resize(4096,0);
+        if (dynamic) std::copy(interpreter.begin(),interpreter.end(),elf.begin()+0x200);
         elf.insert(elf.end(),bytes.begin(),bytes.end());
         std::ofstream file(output,std::ios::binary | std::ios::trunc);
         file.write(reinterpret_cast<const char *>(elf.data()),static_cast<std::streamsize>(elf.size()));

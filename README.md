@@ -1,6 +1,6 @@
 # Nave
 
-Nave is an experimental, context-oriented programming language. The standalone compiler is written in C++17. It can emit Linux x86-64 executables directly for Int and Bool programs, with a C backend for other supported programs. Running the standalone compiler requires no Python.
+Nave is an experimental, context-oriented programming language. The standalone compiler is written in C++17. It emits Linux x86-64 executables directly for numeric programs, with a C backend for Text, records, lists and other supported hosts. Running the standalone compiler requires no Python.
 
 ## Build the compiler
 
@@ -28,39 +28,38 @@ On Windows, a compatible C++ compiler can build the bootstrap directly with `c++
 
 Read the [documentation index](docs/README.md) for the language reference, grammar, compiler guide and AI context workflow. Update these documents alongside language changes.
 
-## Language v0.2
+## Language v0.3
 
 ```nave
-unit Total
-    price: Decimal
-    quantity: Int
-    out Decimal
+record User
+    name: Text
+    age: Int
+end
 
-    => price * quantity
+unit Greet
+    user: User
+    out Text
+    => "Hello, " + user.name
 end
 
 unit Main
-    out Decimal
-    => Total(19.5, 3)
+    out Text
+    let user = User("Alex", 24)
+    => Greet(user)
 end
 ```
 
-- A unit declares inputs, then one output type. Calls use positional arguments.
-- `let` binds a local value. `=>` returns a value. Every path must return.
-- `if` requires a Boolean condition and an `else` block. Each block closes with `end`.
-- Types are `Int` (signed 64-bit on supported targets), `Decimal` (binary double precision), and `Bool` (`true` or `false`).
-- Expressions support parentheses, numeric `+`, `-`, `*`, unary signs, comparisons, `not` and unit calls. Integer values can be promoted to Decimal. Integer arithmetic wraps using the native compiler's `-fwrapv` behavior.
-- Each statement occupies one line. Indentation is for readability. `#` starts a comment.
+Nave supports Int, Decimal, Bool, Text, typed lists, records, unit calls, conditionals and iteration. Use `var` and `set` for mutable local values. See the [language reference](docs/language.md) for syntax and semantics.
 
-Decimal currently means binary floating point and is unsuitable for exact financial calculations. Numeric semantics remain open for revision.
+Decimal uses binary floating point and is unsuitable for exact financial calculations. Exact base-10 arithmetic remains planned.
 
 ## AI context
 
 ```sh
-nave context examples/order.nave --unit OrderTotal --deps --source --json
+nave context examples/collections.nave --unit Main --deps --source --json
 ```
 
-The command checks the file and returns contracts and direct dependencies. `--deps` includes transitive dependencies and `--source` adds their source. Omit these flags for a smaller summary.
+The command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
 
 ## Tests and benchmarks
 
@@ -72,7 +71,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap and is not self-hosted yet. The default backend tries direct Linux x86-64 code generation for Int and Bool programs, then falls back to C for unsupported programs or hosts. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). The prototype supports single-file programs and does not yet implement strings, collections, external capabilities, library bindings or web and mobile targets. Security and performance guarantees have not been established.
+The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports Int, Decimal and Bool. Text, records, lists, mutable locals and loops currently use the C backend. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished.
 
 ## Development roadmap
 
@@ -98,13 +97,16 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 
 ### v0.3 — Types and collections
 
-- [ ] Add Text literals, concatenation and text operations.
-- [ ] Add records with typed fields and field access.
-- [ ] Add lists with typed elements and indexing.
-- [ ] Add iteration over collections.
-- [ ] Specify numeric types and exact decimal behavior.
-- [ ] Extend native code generation, context output and tests for new types.
-- [ ] Benchmark AI editing accuracy and token use on representative tasks.
+- [x] Add Text literals, concatenation, equality and size.
+- [x] Add records with typed fields and field access.
+- [x] Add typed lists, indexing and bounds diagnostics.
+- [x] Add iteration and mutable local bindings.
+- [x] Specify integer and binary Decimal behavior and conversions.
+- [x] Add direct Decimal compilation on Linux x86-64.
+- [x] Extend C code generation, context output, documentation and tests for new types.
+- [x] Add token measurements and an AI editing task evaluation harness.
+- [ ] Measure AI editing accuracy with actual model-generated candidates.
+- [ ] Add exact base-10 decimal arithmetic.
 
 ### v0.4 — Modules
 
@@ -145,7 +147,7 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 - [ ] Add a package manager and library distribution.
 - [ ] Add a testing framework and documentation generator.
 - [ ] Add editor support, including a VS Code extension.
-- [ ] Add direct floating-point code generation.
+- [ ] Extend direct code generation to Text, records, lists and loops.
 - [ ] Add direct backends for other operating systems and architectures.
 - [ ] Evaluate native optimizations and compare performance on representative workloads.
 - [ ] Test AI comprehension, edit success and context cost against established languages.

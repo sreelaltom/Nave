@@ -101,10 +101,5 @@ PROGRAM
             [ "$direct" = "$via_c" ]
         done
     done
-    if "$nave" check examples/order.nave >/dev/null &&
-       "$nave" run examples/order.nave --backend native >/dev/null 2>&1; then
-        echo "Expected Decimal to require the C backend" >&2
-        exit 1
-    fi
     echo "Direct x86-64 backend tests passed"
 fi
