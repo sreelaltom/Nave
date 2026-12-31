@@ -1,31 +1,30 @@
 # Nave
 
-Nave is an experimental, context-oriented programming language. Its first compiler checks typed units and translates them to C for native execution. The compiler is written in Python using only the standard library.
+Nave is an experimental, context-oriented programming language. The standalone compiler is written in C++17 and translates checked Nave units to C for native compilation. Running the standalone compiler requires no Python.
 
-## Try it
+## Build the compiler
 
-Requirements are Python 3.10+ and a C compiler supporting GCC/Clang-style flags for native builds.
+On Linux or macOS, install a C++17 compiler and Make. Native program builds also require a GCC/Clang-compatible C compiler.
 
 ```sh
-python3 -m nave check examples/order.nave
-python3 -m nave run examples/order.nave
-python3 -m nave context examples/order.nave --unit OrderTotal
-python3 -m nave context examples/order.nave --unit OrderTotal --json
-python3 -m nave context examples/order.nave --unit OrderTotal --deps --source --json
-python3 -m nave build examples/order.nave -o order
+make
+./build/nave check examples/order.nave
+./build/nave run examples/order.nave
+```
+
+The example prints `63.5`. To use the short command in your current terminal
+
+```sh
+export PATH="$PWD/build:$PATH"
+nave check examples/order.nave
+nave run examples/order.nave --entry Total 4.5 2
+nave build examples/order.nave -o order
 ./order
-python3 -m unittest discover -s tests -v
 ```
 
-The example prints `63.5`. To invoke another unit with positional arguments in declaration order
+On Windows, a compatible C++ compiler can build the bootstrap directly with `c++ -std=c++17 -O2 src/main.cpp -o nave.exe`. Windows support has not yet been verified. Set `CC` to the C compiler executable path if needed.
 
-```sh
-python3 -m nave run examples/order.nave --entry Total 4.5 2
-```
-
-This prints `9`. Set `CC` to select a different C compiler. An optional editable install provides the `nave` command via `python3 -m pip install -e .`.
-
-## Language v0.1
+## Language v0.2
 
 ```nave
 unit Total
@@ -36,49 +35,45 @@ unit Total
     => price * quantity
 end
 
-unit Order
-    price: Decimal
-    quantity: Int
-    out Decimal
-
-    let subtotal = Total(price, quantity)
-    if quantity > 10
-        => subtotal * 0.9
-    else
-        => subtotal
-    end
-end
-
 unit Main
     out Decimal
-    => Order(12.5, 4)
+    => Total(19.5, 3)
 end
 ```
 
-- A unit declares inputs, then one output type. Inputs are positional when calling a unit.
-- `let` binds a local value. `=>` returns a value from the unit. Each path must return.
+- A unit declares inputs, then one output type. Calls use positional arguments.
+- `let` binds a local value. `=>` returns a value. Every path must return.
 - `if` requires a Boolean condition and an `else` block. Each block closes with `end`.
-- Types are `Int` (signed 64-bit on supported C targets), `Decimal` (binary double precision), and `Bool` (`true` or `false`).
-- Expressions support parentheses, numeric `+`, `-`, `*`, unary signs, comparisons, `not` for Booleans, and unit calls. Integer values can be promoted to Decimal. Integer arithmetic wraps using the native compiler's `-fwrapv` behavior.
+- Types are `Int` (signed 64-bit on supported targets), `Decimal` (binary double precision), and `Bool` (`true` or `false`).
+- Expressions support parentheses, numeric `+`, `-`, `*`, unary signs, comparisons, `not` and unit calls. Integer values can be promoted to Decimal. Integer arithmetic wraps using the native compiler's `-fwrapv` behavior.
 - Each statement occupies one line. Indentation is for readability. `#` starts a comment.
 
-The spelling Decimal currently denotes a binary floating-point value. It is unsuitable for exact financial calculations. The name and numeric semantics remain open for revision.
+Decimal currently means binary floating point and is unsuitable for exact financial calculations. Numeric semantics remain open for revision.
 
-## Context output
+## AI context
 
-`context` checks the file and prints contracts and direct unit dependencies. JSON output includes input types, output type, dependencies and the unit's source line. This lets a tool select relevant source for an AI task. Use `--deps` to include transitive dependencies and `--source` to include the selected units’ source. Without these flags the summary stays compact.
+```sh
+nave context examples/order.nave --unit OrderTotal --deps --source --json
+```
+
+The command checks the file and returns contracts and direct dependencies. `--deps` includes transitive dependencies and `--source` adds their source. Omit these flags for a smaller summary.
+
+## Tests and benchmarks
+
+```sh
+make test
+```
+
+The earlier Python implementation remains as a reference for the token benchmark and its test suite. It is optional for normal compiler use. See the [benchmark guide](benchmarks/README.md) for its Python dependencies and measured results.
 
 ## Current scope
 
-This is a single-file prototype. It supports native executables on systems with a compatible C compiler. It does not yet implement modules across files, strings, collections, external capabilities, library bindings, web or mobile targets, or a package manager. Explicit capabilities and independent evaluation remain design work. No security or performance guarantees have been established.
-
-## Token efficiency
-
-The [benchmark](benchmarks/README.md) measures actual token counts for source layouts and context bundles with two tiktoken encodings. Results are in [token-results.json](benchmarks/token-results.json). It does not measure AI editing accuracy.
+The compiler is a C++ bootstrap, written specifically for Nave. It is not self-hosted yet. Native executable generation uses the system C compiler. The prototype supports single-file programs and does not yet implement strings, collections, external capabilities, library bindings or web and mobile targets. Security and performance guarantees have not been established.
 
 ## Next milestones
 
-1. Test syntax and context summaries on representative AI editing tasks and measure tokens and success rates.
-2. Specify numeric semantics, richer types, modules, and precise diagnostics.
-3. Design external operations and interoperability, with independent review of the resulting runtime.
-4. Evaluate native performance and add web targets and application libraries incrementally.
+1. Expand types and collections, then add modules across files.
+2. Specify numeric semantics and improve diagnostics.
+3. Design external operations and interoperability.
+4. Evaluate native performance and add platform targets incrementally.
+5. Consider self-hosting once Nave can express its own compiler.
