@@ -126,8 +126,18 @@ grep -q 'list index out of bounds' "$tmp/error"
 "$nave" context examples/collections.nave --unit Main --deps --source --json > "$tmp/context"
 grep -q '"record":"User"' "$tmp/context"
 grep -q '"types":\["User"\]' "$tmp/context"
-if "$nave" run examples/collections.nave --backend native > "$tmp/error" 2>&1; then
-    echo "Expected direct backend to reject Text" >&2; exit 1
+if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] &&
+   [ -e /lib64/ld-linux-x86-64.so.2 ]; then
+    [ "$(CC=missing-compiler "$nave" run examples/collections.nave --backend native)" = "Hello, Alex!" ]
+    [ "$(CC=missing-compiler "$nave" run "$tmp/nested.nave" --backend native)" = 'A#1 B "done"' ]
+    [ "$(CC=missing-compiler "$nave" run "$tmp/list.nave" --backend native)" = '[[1, 2.5], []]' ]
+    [ "$(CC=missing-compiler "$nave" run "$tmp/record.nave" --backend native)" = '{name: Zoë, age: 24}' ]
+    [ "$(CC=missing-compiler "$nave" run "$tmp/text.nave" --backend native --entry Echo hello)" = 'hello!' ]
+    [ "$(CC=missing-compiler "$nave" run "$tmp/text.nave" --backend native)" = true ]
+    if "$nave" run "$tmp/bounds.nave" --backend native > "$tmp/error" 2>&1; then
+        echo "Expected native bounds error" >&2; exit 1
+    fi
+    grep -q 'list index out of bounds' "$tmp/error"
 fi
 echo "v0.3 types and collections tests passed"
 

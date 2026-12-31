@@ -109,6 +109,7 @@ struct Unit {
     vector<std::pair<string,string>> inputs;
     vector<Stmt> body;
     std::set<string> deps, type_deps;
+    bool needs_runtime = false;
 };
 struct Program {
     vector<string> source;
@@ -241,7 +242,7 @@ void track_type(Unit &u, const string &t, const Program &p) {
     if (list_type(t)) track_type(u,element_type(t),p);
     else if (p.records.count(t)) u.type_deps.insert(t);
 }
-struct Op { string kind, arg; };
+struct Op { string kind, arg; size_t count = 0; };
 struct Value { string type, code; vector<Op> ir = {}; };
 vector<Op> unary_ir(const Value &v, const string &op) {
     if (v.ir.empty()) return {};
@@ -262,6 +263,30 @@ vector<Op> binary_ir(const Value &a, const Value &b, const string &op) {
     auto right = convert_ir(b,floating ? "Decimal" : b.type);
     ir.insert(ir.end(),right.begin(),right.end());
     ir.push_back({floating ? "f" + op : op,""});
+    return ir;
+}
+vector<Op> raw_ir(const Value &a, const Value &b, const string &op) {
+    if (a.ir.empty() || b.ir.empty()) return {};
+    auto ir = a.ir;
+    ir.insert(ir.end(),b.ir.begin(),b.ir.end());
+    ir.push_back({op,""});
+    return ir;
+}
+vector<Op> post_ir(const Value &v, const string &op, const string &arg) {
+    if (v.ir.empty()) return {};
+    auto ir = v.ir;
+    ir.push_back({op,arg});
+    return ir;
+}
+vector<Op> aggregate_ir(const vector<Value> &values, const vector<string> &types,
+                        const string &op, const string &type) {
+    vector<Op> ir;
+    for (size_t i=0; i<values.size(); ++i) {
+        auto part = convert_ir(values[i],types[i]);
+        if (part.empty()) return {};
+        ir.insert(ir.end(),part.begin(),part.end());
+    }
+    ir.push_back({op,type,values.size()});
     return ir;
 }
 using Env = std::map<string,string>;
@@ -334,14 +359,16 @@ struct Expression {
         track_type(unit,type,program);
         string elem = element_type(type);
         string code = "n_make_" + mangle(type) + "(" + std::to_string(items.size()) + ", ";
-        if (items.empty()) return {type,code + "NULL)"};
+        unit.needs_runtime = true;
+        auto ir = aggregate_ir(items,vector<string>(items.size(),elem),"list",type);
+        if (items.empty()) return {type,code + "NULL)",ir};
         code += "(" + ctype(elem) + "[]){";
         for (size_t i = 0; i < items.size(); ++i) {
             if (!compatible(items[i].type,elem)) fail(line,"list expects " + elem + ", got " + items[i].type);
             if (i) code += ", ";
             code += items[i].code;
         }
-        return {type,code + "})"};
+        return {type,code + "})",ir};
     }
     Value primary() {
         Value v = atom();
@@ -355,7 +382,8 @@ struct Expression {
                 bool found = false;
                 for (const auto &f : record->second.fields) {
                     if (f.first == field) {
-                        v = {f.second,"(" + v.code + ").f_" + field};
+                        auto ir = post_ir(v,"field",v.type + ":" + field);
+                        v = {f.second,"(" + v.code + ").f_" + field,ir};
                         found = true;
                         break;
                     }
@@ -366,7 +394,9 @@ struct Expression {
                 expect("]");
                 if (!list_type(v.type) || index.type != "Int") fail(line,"indexing requires a List and Int");
                 program.used_types.insert(v.type);
-                v = {element_type(v.type),"n_idx_" + mangle(v.type) + "(" + v.code + ", " + index.code + ", " + std::to_string(line) + ")"};
+                auto ir = raw_ir(v,index,"index");
+                if (!ir.empty()) ir.back().count = static_cast<size_t>(line);
+                v = {element_type(v.type),"n_idx_" + mangle(v.type) + "(" + v.code + ", " + index.code + ", " + std::to_string(line) + ")",ir};
             } else break;
         }
         return v;
@@ -388,7 +418,11 @@ struct Expression {
         string t = peek();
         if (t.empty()) fail(line,"expected expression");
         ++pos;
-        if (t.front() == '"') return {"Text",c_text(decode_text(t,line))};
+        if (t.front() == '"') {
+            string value = decode_text(t,line);
+            unit.needs_runtime = true;
+            return {"Text",c_text(value),{{"text",value}}};
+        }
         if (t == "[") {
             if (take("]")) fail(line,"empty list needs a type, such as List[Int]()");
             vector<Value> items;
@@ -416,8 +450,9 @@ struct Expression {
                 if (t == "size") {
                     Value value = compare();
                     expect(")");
-                    if (value.type == "Text") return {"Int","n_text_size(" + value.code + ")"};
-                    if (list_type(value.type)) return {"Int","(" + value.code + ").len"};
+                    unit.needs_runtime = true;
+                    if (value.type == "Text") return {"Int","n_text_size(" + value.code + ")",post_ir(value,"size",value.type)};
+                    if (list_type(value.type)) return {"Int","(" + value.code + ").len",post_ir(value,"size",value.type)};
                     fail(line,"size requires Text or List");
                 }
                 auto rec = program.records.find(t);
@@ -437,7 +472,10 @@ struct Expression {
                     }
                     program.used_types.insert(t);
                     track_type(unit,t,program);
-                    return {t,code + "}"};
+                    unit.needs_runtime = true;
+                    vector<string> types;
+                    for (const auto &field : fields) types.push_back(field.second);
+                    return {t,code + "}",aggregate_ir(args,types,"record",t)};
                 }
                 auto it = program.units.find(t);
                 if (it == program.units.end()) fail(line,"unknown unit " + t);
@@ -450,13 +488,13 @@ struct Expression {
                 if (args.size() != target.inputs.size()) fail(line,t + " expects " + std::to_string(target.inputs.size()) + " arguments");
                 string code = "u_" + t + "(";
                 vector<Op> ir;
-                bool native = primitive(target.output) && target.output != "Text";
+                bool native = true;
                 for (size_t i = 0; i < args.size(); ++i) {
                     const string &expected = target.inputs[i].second;
                     if (!compatible(args[i].type,expected)) fail(line,t + " expects " + expected + ", got " + args[i].type);
                     if (i) code += ", ";
                     code += args[i].code;
-                    if (args[i].ir.empty() || expected == "Text" || !primitive(expected)) native = false;
+                    if (args[i].ir.empty()) native = false;
                     auto arg_ir = convert_ir(args[i],expected);
                     ir.insert(ir.end(),arg_ir.begin(),arg_ir.end());
                 }
@@ -468,7 +506,7 @@ struct Expression {
             auto it = env.find(t);
             if (it == env.end()) fail(line,"unknown value " + t);
             vector<Op> ir;
-            if (it->second == "Int" || it->second == "Bool" || it->second == "Decimal") ir.push_back({"load",t});
+            ir.push_back({"load",t});
             return {it->second,"n_" + t,std::move(ir)};
         }
         if (std::isdigit(static_cast<unsigned char>(t[0])) || t[0] == '.') {
@@ -508,7 +546,8 @@ struct Expression {
             string op = tokens[pos++].text;
             Value b = product();
             if (op == "+" && a.type == "Text" && b.type == "Text") {
-                a = {"Text","n_concat(" + a.code + ", " + b.code + ")"};
+                unit.needs_runtime = true;
+                a = {"Text","n_concat(" + a.code + ", " + b.code + ")",raw_ir(a,b,"concat")};
                 continue;
             }
             if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text");
@@ -522,8 +561,10 @@ struct Expression {
         if (ops.count(peek())) {
             string op = tokens[pos++].text;
             Value b = sum();
-            if (a.type == "Text" && b.type == "Text" && (op == "==" || op == "!="))
-                return {"Bool","(strcmp(" + a.code + ", " + b.code + ") " + op + " 0)"};
+            if (a.type == "Text" && b.type == "Text" && (op == "==" || op == "!=")) {
+                unit.needs_runtime = true;
+                return {"Bool","(strcmp(" + a.code + ", " + b.code + ") " + op + " 0)",raw_ir(a,b,"text" + op)};
+            }
             if ((!primitive(a.type) || !primitive(b.type) || a.type == "Text" || b.type == "Text"))
                 fail(line,"invalid comparison");
             if ((a.type == "Bool" || b.type == "Bool") &&
@@ -592,6 +633,7 @@ string compile(Program &p) {
         Unit &u = p.units.at(name);
         u.deps.clear();
         u.type_deps.clear();
+        u.needs_runtime = false;
         track_type(u,u.output,p);
         for (const auto &input : u.inputs) track_type(u,input.second,p);
         string params;

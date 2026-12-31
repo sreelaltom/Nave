@@ -1,4 +1,4 @@
-// Direct Linux x86-64 ELF backend for Int and Bool units.
+// Direct Linux x86-64 ELF backend for Nave units.
 // Included after the frontend definitions in main.cpp.
 #include <cstdint>
 #include <limits>
@@ -11,7 +11,8 @@ struct X64 {
     struct Fixup { size_t at; string label; };
     vector<Fixup> fixups;
     size_t counter = 0;
-    bool dynamic = false;
+    bool dynamic = false, complex = false;
+    std::map<string,string> literals;
 
     void b(std::initializer_list<uint8_t> data) { bytes.insert(bytes.end(),data); }
     void number(uint64_t n, int width) {
@@ -48,11 +49,77 @@ struct X64 {
     void exit_code(int code) {
         b({0xb8,60,0,0,0,0xbf}); number(code,4); b({0x0f,0x05});
     }
+    void address(const string &label_name) { b({0x48,0x8d,0x05}); relative(label_name); }
+    void text_address(const string &text) {
+        auto it = literals.find(text);
+        if (it == literals.end()) it = literals.emplace(text,fresh()).first;
+        address(it->second);
+    }
+    void emit_literals() {
+        for (const auto &item : literals) {
+            label(item.second);
+            bytes.insert(bytes.end(),item.first.begin(),item.first.end());
+            number(0,1);
+        }
+    }
+    void adjust_stack(size_t size) {
+        if (size) { b({0x48,0x81,0xc4}); number(size,4); }
+    }
+    void allocate(size_t size) {
+        b({0x48,0xbf}); number(size,8);
+        call("runtime:alloc");
+    }
+    void aggregate(size_t count, bool list) {
+        allocate((count + (list ? 1 : 0)) * 8);
+        if (list) {
+            b({0x48,0xb9}); number(count,8);
+            b({0x48,0x89,0x08});
+        }
+        for (size_t i=0; i<count; ++i) {
+            b({0x48,0x8b,0x8c,0x24}); number(8*(count-1-i),4);
+            b({0x48,0x89,0x88}); number(8*(i+(list ? 1 : 0)),4);
+        }
+        adjust_stack(8*count);
+        push();
+    }
     void emit_ops(const vector<Op> &ops, const std::map<string,int32_t> &slots, const Program &p) {
         if (ops.empty()) throw NativeUnsupported("direct backend does not support Text, records or lists");
         for (const auto &op : ops) {
             if (op.kind == "const" || op.kind == "float") { imm(std::stoull(op.arg)); push(); }
             else if (op.kind == "load") { load(slots.at(op.arg)); push(); }
+            else if (op.kind == "text") { text_address(op.arg); push(); }
+            else if (op.kind == "list" || op.kind == "record") aggregate(op.count,op.kind == "list");
+            else if (op.kind == "field") {
+                auto sep = op.arg.find(':');
+                const auto &fields = p.records.at(op.arg.substr(0,sep)).fields;
+                string field = op.arg.substr(sep+1);
+                size_t index = 0;
+                while (index < fields.size() && fields[index].first != field) ++index;
+                if (index == fields.size()) throw Error("unknown native field");
+                pop(); b({0x48,0x8b,0x80}); number(index*8,4); push();
+            } else if (op.kind == "index") {
+                b({0x59}); pop(); // index in RCX, list in RAX
+                string bad = fresh(), valid = fresh();
+                b({0x48,0x85,0xc9}); condition(0x88,bad);
+                b({0x48,0x3b,0x08}); condition(0x8c,valid);
+                label(bad);
+                string message = "nave:" + std::to_string(op.count) + ": list index out of bounds\n";
+                text_address(message);
+                b({0x48,0x89,0xc6,0xba}); number(message.size(),4);
+                jump("runtime:bounds");
+                label(valid);
+                b({0x48,0x8b,0x44,0xc8,0x08}); push();
+            } else if (op.kind == "size") {
+                if (op.arg == "Text") { b({0x5f}); call("runtime:text-size"); }
+                else { pop(); b({0x48,0x8b,0x00}); }
+                push();
+            } else if (op.kind == "concat") {
+                b({0x5b}); pop(); push(); b({0x53});
+                call("runtime:concat"); adjust_stack(16); push();
+            } else if (op.kind == "text==" || op.kind == "text!=") {
+                b({0x5e,0x5f}); call("runtime:strcmp");
+                b({0x85,0xc0,0x0f,static_cast<uint8_t>(op.kind == "text==" ? 0x94 : 0x95),0xc0,0x0f,0xb6,0xc0}); push();
+            }
             else if (op.kind == "call") {
                 call("unit:" + op.arg);
                 auto size = p.units.at(op.arg).inputs.size() * 8;
@@ -102,23 +169,43 @@ struct X64 {
             }
         }
     }
+    int32_t slot(int32_t &locals) {
+        if (locals >= INT32_MAX - 8) throw Error("too many native locals");
+        locals += 8;
+        return -locals;
+    }
     void block(const vector<Stmt> &body, std::map<string,int32_t> slots, Env env,
                Unit &u, Program &p, int32_t &locals) {
         for (const auto &s : body) {
-            if (s.kind != "let" && s.kind != "return" && s.kind != "if")
-                throw NativeUnsupported("direct backend does not support var, set or for yet");
             Value v = Expression(s.expr,s.line,env,u,p).evaluate();
             if (s.kind == "return") v.ir = convert_ir(v,u.output);
+            if (s.kind == "set") v.ir = convert_ir(v,env.at(s.name));
             emit_ops(v.ir,slots,p);
             pop();
-            if (s.kind == "let") {
-                if (locals >= INT32_MAX - 8) throw Error("too many native locals");
-                locals += 8;
-                slots[s.name] = -locals;
+            if (s.kind == "let" || s.kind == "var") {
+                int32_t offset = slot(locals);
+                slots[s.name] = offset;
                 env[s.name] = v.type;
-                store(-locals);
-            } else if (s.kind == "return") b({0xc9,0xc3});
-            else {
+                store(offset);
+            } else if (s.kind == "set") store(slots.at(s.name));
+            else if (s.kind == "return") b({0xc9,0xc3});
+            else if (s.kind == "for") {
+                int32_t collection = slot(locals), index = slot(locals), item = slot(locals);
+                store(collection);
+                b({0x31,0xc0}); store(index);
+                string loop = fresh(), end = fresh();
+                label(loop);
+                load(index); b({0x48,0x89,0xc1}); load(collection);
+                b({0x48,0x3b,0x08}); condition(0x8d,end);
+                b({0x48,0x8b,0x44,0xc8,0x08}); store(item);
+                auto inner_slots = slots;
+                auto inner_env = env;
+                inner_slots[s.name] = item;
+                inner_env[s.name] = element_type(v.type);
+                block(s.yes,inner_slots,inner_env,u,p,locals);
+                load(index); b({0x48,0xff,0xc0}); store(index);
+                jump(loop); label(end);
+            } else {
                 string otherwise = fresh(), end = fresh();
                 b({0x48,0x85,0xc0}); condition(0x84,otherwise);
                 block(s.yes,slots,env,u,p,locals);
@@ -229,19 +316,22 @@ struct X64 {
         b({0x48,0x39,0xd1}); condition(0x84,"runtime:bad-args");
         b({0x80,0x39,0}); condition(0x85,"runtime:bad-args");
     }
+#include "native_runtime.hpp"
     void program(Program &p, const string &entry) {
         const Unit &root = p.units.at(entry);
         vector<string> reachable = {entry};
         std::set<string> seen = {entry};
         for (size_t i = 0; i < reachable.size(); ++i) {
             const Unit &u = p.units.at(reachable[i]);
-            if (u.output == "Text" || !primitive(u.output)) throw NativeUnsupported("direct backend does not support Text, records or lists");
+            if (u.needs_runtime || u.output == "Text" || !primitive(u.output)) complex = true;
             for (const auto &input : u.inputs)
-                if (input.second == "Text" || !primitive(input.second)) throw NativeUnsupported("direct backend does not support Text, records or lists");
+                if (input.second == "Text" || !primitive(input.second)) complex = true;
             for (const auto &dep : u.deps)
                 if (seen.insert(dep).second) reachable.push_back(dep);
         }
-        dynamic = root.output == "Decimal";
+        for (const auto &input : root.inputs)
+            if (!primitive(input.second)) throw Error("entry arguments must be Int, Decimal, Bool or Text");
+        dynamic = complex || root.output == "Decimal";
         for (const auto &arg : root.inputs) if (arg.second == "Decimal") dynamic = true;
         // Save the initial stack pointer for argv while pushing entry arguments.
         b({0x49,0x89,0xe4,0x48,0xb8}); number(root.inputs.size()+1,8);
@@ -257,6 +347,7 @@ struct X64 {
             const string &type = root.inputs[i].second;
             size_t offset = 16 + 8*i;
             if (type == "Decimal") decimal_argument(offset,root.inputs.size()*8);
+            else if (type == "Text") { b({0x49,0x8b,0x84,0x24}); number(offset,4); }
             else {
                 b({0x49,0x8b,0xb4,0x24}); number(offset,4);
                 if (type == "Int") { call("runtime:parse-int"); need_int_parser = true; }
@@ -273,7 +364,12 @@ struct X64 {
         call("unit:" + entry);
         size_t cleanup = 8*root.inputs.size() + allocation;
         if (cleanup) { b({0x48,0x81,0xc4}); number(cleanup,4); }
-        if (root.output == "Int") call("runtime:integer");
+        if (complex) {
+            call("runtime:print:" + root.output);
+            print_literal("\n");
+            call("runtime:cleanup");
+            b({0x31,0xff}); external("exit");
+        } else if (root.output == "Int") call("runtime:integer");
         else if (root.output == "Decimal") {
             b({0x66,0x48,0x0f,0x6e,0xc0}); // xmm0 = result
             b({0x48,0x8d,0x3d}); relative("data:format");
@@ -291,14 +387,16 @@ struct X64 {
         for (const auto &name : reachable) function(p.units.at(name),p);
         if (need_int_parser) parse_integer();
         if (need_bool_parser) parse_boolean();
-        if (root.output == "Int") print_integer();
+        if (!complex && root.output == "Int") print_integer();
         else if (root.output == "Bool") {
             label("data:true"); b({'t','r','u','e',10});
             label("data:false"); b({'f','a','l','s','e',10});
         }
-        if (root.output == "Decimal") {
+        if (!complex && root.output == "Decimal") {
             label("data:format"); b({'%','.','1','7','g',10,0});
         }
+        if (complex) emit_runtime(root.output,p);
+        emit_literals();
     }
     void write_elf(const fs::path &output) {
         vector<uint8_t> elf;
@@ -320,7 +418,8 @@ struct X64 {
             number(0,1);
             auto str_offset = [&]() { return address() - strtab; };
             uint64_t libc = str_offset(); text("libc.so.6");
-            vector<string> symbols = {"printf","strtod","exit","__errno_location"};
+            vector<string> symbols = {"printf","strtod","exit","__errno_location",
+                                      "malloc","free","strlen","memcpy","strcmp"};
             vector<uint64_t> names;
             for (const auto &symbol : symbols) { names.push_back(str_offset()); text(symbol); }
             uint64_t strsize = address() - strtab;
@@ -332,13 +431,15 @@ struct X64 {
                 number(0,8); number(0,8);
             }
             uint64_t hash = address();
-            number(1,4); number(5,4); number(1,4);
-            for (uint32_t next : {0u,2u,3u,4u,0u}) number(next,4);
+            number(1,4); number(symbols.size()+1,4); number(1,4);
+            number(0,4);
+            for (size_t i=1; i<=symbols.size(); ++i) number(i == symbols.size() ? 0 : i+1,4);
             align();
             vector<uint64_t> got;
             for (const auto &symbol : symbols) {
                 label("got:" + symbol); got.push_back(address()); number(0,8);
             }
+            label("global:arena"); number(0,8);
             uint64_t rela = address();
             for (size_t i=0; i<got.size(); ++i) {
                 number(got[i],8); number(((i+1) << 32) | 6,8); number(0,8);
