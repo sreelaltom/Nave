@@ -1,0 +1,14 @@
+{
+  "o200k_base": {
+    "full_source": 146,
+    "contract_text": 14,
+    "contract_json": 31,
+    "source_bundle_json": 263
+  },
+  "cl100k_base": {
+    "full_source": 146,
+    "contract_text": 14,
+    "contract_json": 30,
+    "source_bundle_json": 257
+  }
+}

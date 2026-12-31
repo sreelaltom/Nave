@@ -1,28 +1,35 @@
 # Grammar
 
-The current C++ frontend reads one statement per line. Blank lines and comments are ignored. Leading and trailing whitespace are ignored. The following is a compact description of the implemented grammar.
+The C++ frontend reads one statement per line. Blank lines and comments are ignored. This is a compact description of the implemented syntax.
 
 ```text
-program    := unit+
+program    := (record | unit)+
+record     := "record" name NL field+ "end" NL
+field      := name ":" type NL
 unit       := "unit" name NL input* output block "end" NL
 input      := name ":" type NL
 output     := "out" type NL
-type       := "Int" | "Decimal" | "Bool"
+type       := "Int" | "Decimal" | "Bool" | "Text" | record-name
+            | "List[" type "]"
 block      := statement*
-statement  := "let" name "=" expression NL
+statement  := ("let" | "var" | "set") name "=" expression NL
             | "=>" expression NL
             | "if" expression NL block "else" NL block "end" NL
+            | "for" name "in" expression NL block "end" NL
 expression := sum (comparison sum)?
 sum        := product (("+" | "-") product)*
 product    := primary ("*" primary)*
-primary    := literal | name | call | "(" expression ")"
-            | ("+" | "-" | "not") primary
+primary    := ("+" | "-" | "not") primary | atom postfix*
+atom       := literal | name | call | list | "(" expression ")"
 call       := name "(" (expression ("," expression)*)? ")"
+list       := "[" expression ("," expression)* "]"
+            | type-list "(" (expression ("," expression)*)? ")"
+postfix    := "." name | "[" expression "]"
 comparison := "==" | "!=" | "<" | "<=" | ">" | ">="
 ```
 
-Names begin with a letter or underscore and continue with letters, digits or underscores. Keywords and type names cannot be used as names. Boolean literals are `true` and `false`. Numeric literals use base ten, with an optional decimal point or exponent for floating-point values.
+Names begin with a letter or underscore and continue with letters, digits or underscores. Keywords and type names are reserved. Numeric literals use base ten, with an optional decimal point or exponent for floating-point values. Text literals use double quotes and the escapes described in the language reference.
 
-Unary operators bind most tightly, followed by multiplication, addition and subtraction, then comparisons. Comparisons do not chain. Type checking additionally requires matching call arguments, Boolean conditions and a return compatible with the output type on every path.
+Unary operators bind most tightly, followed by multiplication, addition and subtraction, then comparisons. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
 
-This grammar describes syntax. The [language reference](language.md) describes scope and numeric behavior.
+Type annotations use the compact spelling `List[Int]`. See the [language reference](language.md) for behavior.

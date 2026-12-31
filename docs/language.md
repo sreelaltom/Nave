@@ -1,63 +1,79 @@
 # Language reference
 
-Nave programs are UTF-8 text files, conventionally ending in `.nave`. A file contains one or more units. Each unit declares its inputs and output before its body.
+Nave programs are UTF-8 text files, conventionally ending in `.nave`. A file contains units and optional record declarations. A unit declares its inputs and output before its body.
 
-## Units and calls
+## Units and records
 
 ```nave
-unit Total
-    price: Decimal
-    quantity: Int
-    out Decimal
+record User
+    name: Text
+    age: Int
+end
 
-    => price * quantity
+unit Greet
+    user: User
+    out Text
+    => "Hello, " + user.name
 end
 
 unit Main
-    out Decimal
-    => Total(19.5, 3)
+    out Text
+    let user = User("Alex", 24)
+    => Greet(user)
 end
 ```
 
-Input names and types appear in call order. Calls use positional arguments. A unit can call a unit declared later in the file, including itself. The default entry is `Main`. An entry with inputs receives command-line arguments in declaration order.
+Calls and record constructors use positional arguments in declaration order. Declarations may refer to types or units declared later in the file. Record fields are read using `value.field`. Records cannot contain themselves, directly or through other records or lists.
 
 ## Types
 
 | Type | Meaning |
 | --- | --- |
 | `Int` | Signed 64-bit integer on supported targets |
-| `Decimal` | Binary double-precision floating point |
+| `Decimal` | Binary64 floating point on supported targets |
 | `Bool` | `true` or `false` |
+| `Text` | UTF-8 text |
+| `List[T]` | An ordered list of values of type `T` |
+| Record name | A value with the declared typed fields |
 
-An `Int` can be passed where a `Decimal` is expected. The reverse conversion is not implicit. Integer addition, subtraction and multiplication wrap at 64 bits on the supported backends. The positive part of an integer literal must fit in signed 64 bits. Decimal values are not exact decimal arithmetic and are unsuitable for exact financial calculations.
+Integer addition, subtraction, multiplication and negation wrap modulo 2^64. An `Int` is promoted to `Decimal` when a Decimal is expected or mixed with an Int. There is no implicit conversion from Decimal to Int. Decimal uses binary floating-point rounding, so values such as 0.1 are generally approximate. It is unsuitable for exact base-10 financial calculations. Decimal arithmetic may produce infinities or NaNs. NaN compares unequal to itself. Exact base-10 arithmetic remains a future feature.
 
-## Local values and decisions
+## Text
+
+Text literals use double quotes. Supported escapes are `\"`, `\\`, `\n`, `\r` and `\t`. Text supports concatenation with `+` and equality or inequality with `==` and `!=`. Text equality compares UTF-8 bytes. `size(text)` counts Unicode code points in valid UTF-8, not grapheme clusters. Text cannot contain a null byte.
+
+## Lists and iteration
 
 ```nave
-unit Shipping
-    distance: Int
+unit Sum
+    values: List[Int]
     out Int
-
-    if distance <= 10
-        let cost = 5
-        => cost
-    else
-        => 12
+    var total = 0
+    for value in values
+        set total = total + value
     end
+    => total
 end
 
 unit Main
     out Int
-    => Shipping(8)
+    let values = [10, 20, 30]
+    => Sum(values) + values[0] + size(List[Int]())
 end
 ```
 
-`let` creates a local binding whose type is inferred from its expression. A binding cannot be redeclared in its scope. Bindings introduced inside a branch do not escape that branch. Each `if` requires an `else` and a `Bool` condition. Every path through a unit must return with `=>`. Statements after an unconditional return are rejected.
+List literals infer their element type. Use `List[Int]()` for an empty list or `List[Decimal](1, 2.5)` to specify the type. Lists may contain records or other lists. Numeric Int elements may be promoted to Decimal. Indexes start at zero. An out-of-range index stops the program with a diagnostic. `size(list)` returns the number of elements.
 
-## Expressions
+A `for` loop visits each element in order. The loop variable is local and immutable. Lists and record fields cannot be modified in place.
 
-Supported expressions include numeric and Boolean literals, names, calls, parentheses, unary `+`, `-` and `not`, arithmetic `+`, `-` and `*`, and comparisons `==`, `!=`, `<`, `<=`, `>` and `>=`. Booleans support equality and inequality comparisons. Use parentheses around a comparison when negating it, as in `not (a == b)`.
+## Local values and decisions
 
-Each statement occupies one line. Indentation is for readability. A `#` starts a comment extending to the end of the line.
+`let` binds an immutable local value. `var` binds a mutable local value, and `set` assigns to it without changing its type. A binding cannot be redeclared in its scope. Bindings introduced inside a branch or loop do not escape it.
 
-Text, lists, records, imports and external operations are planned. They are not supported by the current compiler.
+`if` requires a Bool condition and an `else` block. Each path through a unit must return with `=>`. A loop may execute zero times, so a return inside a loop alone does not satisfy this requirement.
+
+## Expressions and source layout
+
+Expressions support numeric and Boolean literals, Text and list literals, names, calls, field access, indexing, parentheses, unary `+`, `-` and `not`, arithmetic `+`, `-` and `*`, and comparisons `==`, `!=`, `<`, `<=`, `>` and `>=`. Use parentheses when negating a comparison, such as `not (a == b)`. Only numeric values support ordering.
+
+Each statement occupies one line. Indentation is for readability. A `#` outside a text literal starts a comment.

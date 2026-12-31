@@ -1,0 +1,11 @@
+record User
+    name: Text
+    age: Int
+end
+unit Describe
+    name: Text
+    age: Int
+    out Text
+    let user = User(name, age)
+    => user.name
+end

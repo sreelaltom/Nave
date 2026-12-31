@@ -1,0 +1,26 @@
+[
+  {
+    "id": "greeting",
+    "prompt": "Implement Greet so it returns Hello, followed by the supplied name. Preserve its contract.",
+    "cases": [
+      {"entry": "Greet", "args": ["Alex"], "output": "Hello, Alex"},
+      {"entry": "Greet", "args": ["Zoë"], "output": "Hello, Zoë"}
+    ]
+  },
+  {
+    "id": "record",
+    "prompt": "Implement Describe using the User record. Return the user's name followed by !. Preserve the contracts.",
+    "cases": [
+      {"entry": "Describe", "args": ["Alex", "24"], "output": "Alex!"},
+      {"entry": "Describe", "args": ["李", "30"], "output": "李!"}
+    ]
+  },
+  {
+    "id": "sum",
+    "prompt": "Implement Sum by adding every value in the list. Preserve the contracts.",
+    "cases": [
+      {"entry": "Main", "args": [], "output": "12"},
+      {"entry": "Empty", "args": [], "output": "0"}
+    ]
+  }
+]

@@ -2,16 +2,16 @@
 
 ## Build
 
-The compiler source uses C++17. On Linux or macOS, install a C++17 compiler and Make, then run `make` from the repository root. The binary is `build/nave`. A GCC/Clang-compatible C compiler is required when using the C backend.
+The compiler source uses C++17. On Linux or macOS, install a C++17 compiler and Make, then run `make` from the repository root. The binary is `build/nave`.
 
 ```sh
 make
-./build/nave check examples/fibonacci.nave
-./build/nave run examples/fibonacci.nave
+./build/nave check examples/collections.nave
+./build/nave run examples/collections.nave
 make test
 ```
 
-The example prints `55`. Add the repository's `build` directory to your shell's `PATH` to use `nave` from other directories.
+The example prints `Hello, Alex!`. Add the repository's `build` directory to your shell's `PATH` to use `nave` from other directories.
 
 ## Commands
 
@@ -22,24 +22,24 @@ nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c]
 nave context FILE [--unit NAME] [--deps] [--source] [--json]
 ```
 
-`check` parses and type-checks without building an executable. `run` builds a temporary executable and runs it. `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional.
+`check` parses and type-checks without building an executable. `run` builds a temporary executable and runs it. `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
 
 ## Backends
 
-- `auto` tries the direct backend and falls back to generated C when the program is unsupported.
-- `native` emits an ELF executable directly on Linux x86-64. It currently supports `Int` and `Bool` in units reachable from the entry. It does not invoke a C compiler.
-- `c` generates C and invokes `cc`, or the compiler executable selected by `CC`. It supports the current numeric types on platforms with compatible compiler flags.
+- `auto` tries the direct backend and falls back to generated C when unsupported.
+- `native` emits ELF executables directly on Linux x86-64 for Int, Decimal and Bool programs. Decimal command-line parsing and printing require the glibc x86-64 loader. Text, records, lists, `var`, `set`, `for` and `size` currently use the C backend.
+- `c` generates C and invokes `cc`, or the compiler executable selected by `CC`. This backend requires GCC/Clang-compatible flags.
 
-Use `--backend native` to require direct code generation and receive an error if a program or host is unsupported. The compiler itself still needs a C++ compiler when built from source.
+Use `--backend native` to require direct code generation and receive an error if the program or host is unsupported. The compiler itself still needs a C++ compiler when built from source.
 
 ```sh
 nave run examples/fibonacci.nave --backend native
-nave build examples/fibonacci.nave --backend native -o fib
-./fib
+nave build examples/order.nave --backend native -o order
+./order
 ```
 
 ## Implementation
 
-`src/main.cpp` contains the line parser, expression parser, type checker, dependency tracking, C code generation and CLI. `src/native_x64.hpp` contains the direct Linux x86-64 emitter and its small output runtime. The optional Python reference lives in `nave/`.
+`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` contains the direct x86-64 emitter. The C runtime keeps dynamically allocated text and list storage until program exit.
 
-The direct backend currently has no floating-point support. Other operating systems and architectures use the C backend when available. See the [roadmap](../README.md#development-roadmap) for planned work.
+The optional Python reference in `nave/` covers the original v0.1 subset and does not implement v0.3. Other operating systems and architectures currently require the C backend.
