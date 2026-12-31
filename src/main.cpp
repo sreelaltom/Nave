@@ -141,7 +141,21 @@ struct Program {
         if (order.empty()) fail(1,"expected at least one unit");
     }
 };
-struct Value { string type, code; };
+struct Op { string kind, arg; };
+struct Value { string type, code; vector<Op> ir = {}; };
+vector<Op> unary_ir(const Value &v, const string &op) {
+    if (v.ir.empty()) return {};
+    auto ir = v.ir;
+    ir.push_back({op,""});
+    return ir;
+}
+vector<Op> binary_ir(const Value &a, const Value &b, const string &op) {
+    if (a.ir.empty() || b.ir.empty()) return {};
+    auto ir = a.ir;
+    ir.insert(ir.end(),b.ir.begin(),b.ir.end());
+    ir.push_back({op,""});
+    return ir;
+}
 using Env = std::map<string,string>;
 struct Token { string text; };
 struct Expression {
@@ -196,15 +210,15 @@ struct Expression {
             Value v = primary();
             if (op == "not") {
                 if (v.type != "Bool") fail(line,"not requires Bool");
-                return {"Bool","(!" + v.code + ")"};
+                return {"Bool","(!" + v.code + ")",unary_ir(v,"not")};
             }
             if (v.type == "Bool") fail(line,"numeric unary operator requires a number");
-            return {v.type,"(" + op + "(" + v.code + "))"};
+            return {v.type,"(" + op + "(" + v.code + "))",unary_ir(v,op == "-" ? "neg" : "pos")};
         }
         string t = peek();
         if (t.empty()) fail(line,"expected expression");
         ++pos;
-        if (t == "true" || t == "false") return {"Bool",t == "true" ? "1" : "0"};
+        if (t == "true" || t == "false") return {"Bool",t == "true" ? "1" : "0",{{"const",t == "true" ? "1" : "0"}}};
         if (identifier(t)) {
             if (take("(")) {
                 auto it = program.units.find(t);
@@ -217,18 +231,26 @@ struct Expression {
                 }
                 if (args.size() != target.inputs.size()) fail(line,t + " expects " + std::to_string(target.inputs.size()) + " arguments");
                 string code = "u_" + t + "(";
+                vector<Op> ir;
+                bool native = target.output != "Decimal";
                 for (size_t i = 0; i < args.size(); ++i) {
                     const string &expected = target.inputs[i].second;
                     if (!compatible(args[i].type,expected)) fail(line,t + " expects " + expected + ", got " + args[i].type);
                     if (i) code += ", ";
                     code += args[i].code;
+                    if (args[i].ir.empty() || expected == "Decimal") native = false;
+                    ir.insert(ir.end(),args[i].ir.begin(),args[i].ir.end());
                 }
+                if (native) ir.push_back({"call",t});
+                else ir.clear();
                 unit.deps.insert(t);
-                return {target.output,code + ")"};
+                return {target.output,code + ")",ir};
             }
             auto it = env.find(t);
             if (it == env.end()) fail(line,"unknown value " + t);
-            return {it->second,"n_" + t};
+            vector<Op> ir;
+            if (it->second != "Decimal") ir.push_back({"load",t});
+            return {it->second,"n_" + t,std::move(ir)};
         }
         if (std::isdigit(static_cast<unsigned char>(t[0])) || t[0] == '.') {
             if (t.find_first_of(".eE") != string::npos) {
@@ -244,7 +266,7 @@ struct Expression {
                 size_t used = 0;
                 long long n = std::stoll(t,&used,10);
                 if (used != t.size()) fail(line,"invalid integer");
-                return {"Int",std::to_string(n) + "LL"};
+                return {"Int",std::to_string(n) + "LL",{{"const",std::to_string(n)}}};
             } catch (const std::exception &) { fail(line,"integer outside Int range"); }
         }
         fail(line,"unexpected token " + t);
@@ -254,7 +276,7 @@ struct Expression {
         while (take("*")) {
             Value b = primary();
             if (a.type == "Bool" || b.type == "Bool") fail(line,"expected numeric operands");
-            a = {a.type == "Decimal" || b.type == "Decimal" ? "Decimal" : "Int","(" + a.code + " * " + b.code + ")"};
+            a = {a.type == "Decimal" || b.type == "Decimal" ? "Decimal" : "Int","(" + a.code + " * " + b.code + ")",binary_ir(a,b,"*")};
         }
         return a;
     }
@@ -264,7 +286,7 @@ struct Expression {
             string op = tokens[pos++].text;
             Value b = product();
             if (a.type == "Bool" || b.type == "Bool") fail(line,"expected numeric operands");
-            a = {a.type == "Decimal" || b.type == "Decimal" ? "Decimal" : "Int","(" + a.code + " " + op + " " + b.code + ")"};
+            a = {a.type == "Decimal" || b.type == "Decimal" ? "Decimal" : "Int","(" + a.code + " " + op + " " + b.code + ")",binary_ir(a,b,op)};
         }
         return a;
     }
@@ -276,7 +298,7 @@ struct Expression {
             Value b = sum();
             if ((a.type == "Bool" || b.type == "Bool") &&
                 !(a.type == b.type && (op == "==" || op == "!="))) fail(line,"invalid comparison");
-            return {"Bool","(" + a.code + " " + op + " " + b.code + ")"};
+            return {"Bool","(" + a.code + " " + op + " " + b.code + ")",binary_ir(a,b,op)};
         }
         return a;
     }
@@ -402,6 +424,8 @@ void context(const Program &p, string name, bool deps, bool source, bool json) {
     if (json) std::cout << "]\n";
 }
 
+#include "native_x64.hpp"
+
 #ifndef _WIN32
 #include <sys/wait.h>
 #include <unistd.h>
@@ -477,7 +501,7 @@ string executable_source(const string &code, const Unit &entry) {
     else s += "puts(result ? \"true\" : \"false\");\n";
     return s + "return 0;\n}\n";
 }
-void build_native(const string &source, const fs::path &output, const fs::path &tmp) {
+void build_via_c(const string &source, const fs::path &output, const fs::path &tmp) {
     fs::path c = tmp / "program.c";
     std::ofstream file(c);
     file << source;
@@ -490,11 +514,11 @@ void build_native(const string &source, const fs::path &output, const fs::path &
     if (execute(command)) throw Error("native compilation failed; a GCC/Clang-compatible C compiler is required");
 }
 void usage() {
-    std::cout << "Nave 0.2 standalone compiler\n"
+    std::cout << "Nave standalone compiler\n"
               << "  nave check FILE\n"
               << "  nave context FILE [--unit NAME] [--deps] [--source] [--json]\n"
-              << "  nave run FILE [--entry NAME] [VALUES...]\n"
-              << "  nave build FILE [-\u006f OUTPUT] [--entry NAME]\n";
+              << "  nave run FILE [--entry NAME] [--backend auto|native|c] [VALUES...]\n"
+              << "  nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c]\n";
 }
 int main(int argc, char **argv) {
     try {
@@ -505,7 +529,7 @@ int main(int argc, char **argv) {
         if (command != "check" && command != "context" && command != "run" && command != "build")
             throw Error("unknown command " + command);
         if (argc < 3) throw Error("missing file");
-        string path = argv[2], selected, entry = "Main", output;
+        string path = argv[2], selected, entry = "Main", output, backend = "auto";
         bool deps = false, source = false, json = false;
         vector<string> values;
         for (int i = 3; i < argc; ++i) {
@@ -519,6 +543,7 @@ int main(int argc, char **argv) {
             else if (command == "context" && a == "--source") source = true;
             else if (command == "context" && a == "--json") json = true;
             else if ((command == "run" || command == "build") && a == "--entry") entry = next();
+            else if ((command == "run" || command == "build") && a == "--backend") backend = next();
             else if (command == "build" && (a == "-o" || a == "--output")) output = next();
             else if (command == "run") values.push_back(a);
             else throw Error("unexpected argument " + a);
@@ -533,18 +558,26 @@ int main(int argc, char **argv) {
             }
             if (!program.units.count(entry)) throw Error("unknown entry unit " + entry);
             if (command == "build" && output.empty()) throw Error("build requires -o OUTPUT");
-            string native = executable_source(code,program.units.at(entry));
+            if (backend != "auto" && backend != "native" && backend != "c")
+                throw Error("unknown backend " + backend);
             TempDir tmp;
 #ifdef _WIN32
             fs::path exe = tmp.path / "program.exe";
 #else
             fs::path exe = tmp.path / "program";
 #endif
-            if (command == "build") {
-                build_native(native,fs::absolute(output),tmp.path);
-                return 0;
+            fs::path destination = command == "build" ? fs::absolute(output) : exe;
+            bool built = false;
+            if (backend != "c") {
+                try {
+                    build_direct(program,entry,destination);
+                    built = true;
+                } catch (const NativeUnsupported &) {
+                    if (backend == "native") throw;
+                }
             }
-            build_native(native,exe,tmp.path);
+            if (!built) build_via_c(executable_source(code,program.units.at(entry)),destination,tmp.path);
+            if (command == "build") return 0;
             string cmd = shell_arg(exe.string());
             for (const auto &value : values) cmd += " " + shell_arg(value);
             return execute(cmd);

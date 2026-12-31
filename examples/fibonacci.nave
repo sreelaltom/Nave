@@ -1,0 +1,16 @@
+# Integer-only example for the direct Linux x86-64 backend.
+unit Fib
+    n: Int
+    out Int
+
+    if n < 2
+        => n
+    else
+        => Fib(n - 1) + Fib(n - 2)
+    end
+end
+
+unit Main
+    out Int
+    => Fib(10)
+end

@@ -1,10 +1,10 @@
 # Nave
 
-Nave is an experimental, context-oriented programming language. The standalone compiler is written in C++17 and translates checked Nave units to C for native compilation. Running the standalone compiler requires no Python.
+Nave is an experimental, context-oriented programming language. The standalone compiler is written in C++17. It can emit Linux x86-64 executables directly for Int and Bool programs, with a C backend for other supported programs. Running the standalone compiler requires no Python.
 
 ## Build the compiler
 
-On Linux or macOS, install a C++17 compiler and Make. Native program builds also require a GCC/Clang-compatible C compiler.
+On Linux or macOS, install a C++17 compiler and Make. The C backend requires a GCC/Clang-compatible C compiler. The direct backend needs no C compiler.
 
 ```sh
 make
@@ -22,7 +22,11 @@ nave build examples/order.nave -o order
 ./order
 ```
 
-On Windows, a compatible C++ compiler can build the bootstrap directly with `c++ -std=c++17 -O2 src/main.cpp -o nave.exe`. Windows support has not yet been verified. Set `CC` to the C compiler executable path if needed.
+On Windows, a compatible C++ compiler can build the bootstrap directly with `c++ -std=c++17 -O2 src/main.cpp -o nave.exe`. Windows support has not yet been verified. Set `CC` to the C compiler executable path if the C backend is needed.
+
+## Documentation
+
+Read the [documentation index](docs/README.md) for the language reference, grammar, compiler guide and AI context workflow. Update these documents alongside language changes.
 
 ## Language v0.2
 
@@ -68,7 +72,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap, written specifically for Nave. It is not self-hosted yet. Native executable generation uses the system C compiler. The prototype supports single-file programs and does not yet implement strings, collections, external capabilities, library bindings or web and mobile targets. Security and performance guarantees have not been established.
+The compiler is a C++ bootstrap and is not self-hosted yet. The default backend tries direct Linux x86-64 code generation for Int and Bool programs, then falls back to C for unsupported programs or hosts. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). The prototype supports single-file programs and does not yet implement strings, collections, external capabilities, library bindings or web and mobile targets. Security and performance guarantees have not been established.
 
 ## Development roadmap
 
@@ -88,6 +92,7 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 
 - [x] Build the standalone C++17 compiler.
 - [x] Run the compiler without Python.
+- [x] Emit Linux x86-64 ELF executables directly for Int and Bool programs.
 - [x] Test native builds, execution, diagnostics and context output.
 - [x] Keep the Python implementation as an optional reference.
 
@@ -140,6 +145,8 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 - [ ] Add a package manager and library distribution.
 - [ ] Add a testing framework and documentation generator.
 - [ ] Add editor support, including a VS Code extension.
+- [ ] Add direct floating-point code generation.
+- [ ] Add direct backends for other operating systems and architectures.
 - [ ] Evaluate native optimizations and compare performance on representative workloads.
 - [ ] Test AI comprehension, edit success and context cost against established languages.
 - [ ] Rewrite the compiler in Nave when the language can express it.
