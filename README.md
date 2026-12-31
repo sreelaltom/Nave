@@ -1,10 +1,10 @@
 # Nave
 
-Nave is an experimental, context-oriented programming language. The standalone compiler is written in C++17. It emits Linux x86-64 executables directly for numeric programs, with a C backend for Text, records, lists and other supported hosts. Running the standalone compiler requires no Python.
+Nave is an experimental, context-oriented programming language. The standalone compiler is written in C++17. It emits Linux x86-64 executables directly for all current language features. The C backend remains available for other supported hosts and comparison. Running the standalone compiler requires no Python.
 
 ## Build the compiler
 
-On Linux or macOS, install a C++17 compiler and Make. The C backend requires a GCC/Clang-compatible C compiler. The direct backend needs no C compiler.
+On Linux or macOS, install a C++17 compiler and Make. The C backend requires a GCC/Clang-compatible C compiler. The direct backend needs no C compiler. Text, collections and Decimal I/O on Linux x86-64 use the glibc runtime.
 
 ```sh
 make
@@ -71,7 +71,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports Int, Decimal and Bool. Text, records, lists, mutable locals and loops currently use the C backend. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished.
+The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Allocated values live until program exit. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished.
 
 ## Development roadmap
 
@@ -107,6 +107,14 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 - [x] Add token measurements and an AI editing task evaluation harness.
 - [ ] Measure AI editing accuracy with actual model-generated candidates.
 - [ ] Add exact base-10 decimal arithmetic.
+
+### v0.3.1 — Direct native runtime
+
+- [x] Generate Text operations and record values directly.
+- [x] Generate lists, indexing, loops and mutable locals directly.
+- [x] Add an allocation arena with cleanup at normal program exit.
+- [x] Run supported Linux x86-64 programs without a C compiler.
+- [x] Compare direct output with the C backend and test runtime diagnostics.
 
 ### v0.4 — Modules
 
@@ -147,7 +155,6 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 - [ ] Add a package manager and library distribution.
 - [ ] Add a testing framework and documentation generator.
 - [ ] Add editor support, including a VS Code extension.
-- [ ] Extend direct code generation to Text, records, lists and loops.
 - [ ] Add direct backends for other operating systems and architectures.
 - [ ] Evaluate native optimizations and compare performance on representative workloads.
 - [ ] Test AI comprehension, edit success and context cost against established languages.
