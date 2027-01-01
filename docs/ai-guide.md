@@ -77,7 +77,8 @@ Each file is imported by relative path. `T` stands for `Int` or `Text`.
 ```sh
 nave check FILE
 nave run FILE [--entry UNIT] [ARGUMENTS...]
+nave context FILE
 nave context FILE --unit NAME --edit
 ```
 
-`context --edit` prints one unit or record with the contracts it uses and the lines that use it. Select an imported one with `alias.Name`, or a private one with `path/file.nave::Name`. It works while the program has errors. Run `check` after every edit. It reports the first error in each unit as `file:line: message`.
+`context FILE` lists every unit, including imported ones, with its inputs and output. `context --edit` prints one unit or record with the contracts it uses and the lines that use it. Select an imported one with `alias.Name`, or a private one with `path/file.nave::Name`. It works while the program has errors. Run `check` after every edit. It reports the first error in each unit as `file:line: message`.
