@@ -19,7 +19,8 @@ The example prints `Hello, Alex!`. Add the repository's `build` directory to you
 nave check FILE
 nave run FILE [--entry NAME] [--backend auto|native|c] [VALUES...]
 nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c]
-nave context FILE [--unit NAME] [--deps] [--source] [--json]
+nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]
+nave context FILE --unit NAME --edit [--json]
 ```
 
 `check` parses and type-checks without building an executable. `run` builds a temporary executable and runs it. `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.

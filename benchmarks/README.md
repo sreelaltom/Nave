@@ -61,6 +61,12 @@ This is a single small CPU workload. Process startup is included, and the Python
 
 After `make`, run `python3 benchmarks/std_libraries.py`. It needs Python, a C compiler and Linux x86-64, and compares text building, ranges, sorting and replacement with equivalent Python programs. See the [recorded results](std-libraries-results.json). Times include process startup and come from one machine. Python's sort, sum and replace are implemented in C, while the Nave libraries are written in Nave. Context is reported in bytes, since token counts need tiktoken.
 
+### Edit context
+
+After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 101 units passed. The median edit context was 297 bytes, compared with 4,638 bytes for the file containing the unit.
+
+This shows that the types and contracts are complete. It does not show that an AI edits the unit correctly, and it excludes the language guide that a model needs. Most of these units are small library helpers. Sizes are in bytes because token counts need tiktoken.
+
 ### Code placement
 
 On one AMD Ryzen 7 5800H, shifting otherwise identical native code by nine different offsets changed the median time of recursive `fib(31)` and a self-tail-call loop by about 2 ms, or 15 to 20 percent. With each unit aligned to 64 bytes, the spread fell to 0.44 ms and 0.28 ms. Alignment to 16 or 32 bytes was less consistent. These are medians of 58 interleaved runs of two small workloads on one machine, including process startup. Treat small timing differences between compiler versions with caution.

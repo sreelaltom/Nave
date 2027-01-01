@@ -14,13 +14,25 @@ nave context examples/collections.nave --unit Main --deps --source --json
 
 JSON is an array of objects. Unit objects contain `unit`, `inputs`, `output`, `dependencies` and `line`. They may also contain `types`, the names of referenced records. Record objects contain `record`, `fields` and `line`. With `--source`, objects also contain `source`. The command checks the entire file before returning context.
 
+## Edit context
+
+To change one unit, request its edit context.
+
+```sh
+nave context examples/std/report.nave --unit Row --edit
+```
+
+The output contains the unit's source and file imports, a one-line contract for each unit it calls, the record types those contracts mention and each line that calls the unit. Names appear as the unit's own file would write them, so `text.Format(template: Text, values: List[Text]) out Text` can be called exactly as shown. Comments directly above a unit or record are included, so use them to state behavior that types cannot express.
+
+Add `--json` for machine-readable output. Select a private unit in another file by its displayed name, such as `pricing.nave::Helper`. Callers are found only in files reachable from the entry file, so pass the application's entry file. Called units are shown without their source, so request their own edit context when a comment does not explain enough.
+
 ## Editing workflow
 
-1. Retrieve the unit contract and relevant source.
-2. Read dependency units and record definitions when their behavior or fields matter.
+1. Retrieve the unit's edit context.
+2. Read the source of a used unit when its contract and comments are not enough.
 3. Edit the smallest relevant unit. Preserve its contract unless the task requires a change.
 4. Run `nave check FILE` and inspect diagnostics.
-5. Run relevant examples or tests and recheck affected callers when a contract changes.
+5. Run relevant examples or tests. When a contract changes, update the lines listed under callers.
 6. Refresh context after editing.
 
 Context follows imports across files, as described below. Automatic behavioral summaries remain planned. The [v0.3 benchmark](../benchmarks/README.md) measures context size and provides tasks for evaluating candidate edits.
