@@ -1,6 +1,6 @@
 # AI context guide
 
-Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. The guide covers the syntax, rules and library in about 5.5 KB. Keep it in step with language and library changes. `tests/docs.sh` checks its example and library list.
+Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. The guide covers the syntax, rules and library in under 6 KB. Keep it in step with language and library changes. `tests/docs.sh` checks its example and library list.
 
 Start with the requested unit's contract and dependency names.
 
@@ -26,15 +26,39 @@ nave context examples/std/report.nave --unit Row --edit
 
 The output contains the unit's source and file imports, a one-line contract for each unit it calls, the record types those contracts mention and each line that calls the unit. Names appear as the unit's own file would write them, so `text.Format(template: Text, values: List[Text]) out Text` can be called exactly as shown. Comments directly above a unit or record are included, so use them to state behavior that types cannot express.
 
-Add `--json` for machine-readable output. Select a private unit in another file by its displayed name, such as `pricing.nave::Helper`. Callers are found only in files reachable from the entry file, so pass the application's entry file. Called units are shown without their source, so request their own edit context when a comment does not explain enough.
+Add `--json` for machine-readable output. Select a unit in an imported file with its alias, such as `pricing.Total`, or by its displayed name, such as `pricing.nave::Helper`. Private units can be selected both ways. Called units are shown without their source, so request their own edit context when a comment does not explain enough.
+
+### Records
+
+Select a record the same way before changing its fields.
+
+```sh
+nave context examples/modules/main.nave --unit pricing.Item --edit
+```
+
+The output contains the record, the types of its fields and three lists of lines. `created by` lists the lines that construct it, which must change when a field is added, removed or moved. `fields read by` lists the lines that read a field. `named by` lists the remaining lines that mention the type.
+
+### Programs with errors
+
+Edit context works while the program has errors, so it is available in the middle of a change. It can still select any unit whose first line is valid, even when its body cannot be parsed. An `errors` section shows the errors in the selected declaration and in the lines that use it, and counts the others. `nave check` lists all of them. In a unit with an error, dependencies and field reads are found by name, so the list may include a line that reads a field with the same name from another record.
+
+### Other programs
+
+Uses are found only in files reachable from the entry file. If other programs in the same directories import an exported declaration's file, the output ends with their names under `also imported by`. Add `--also FILE`, once for each program, to include their lines.
+
+```sh
+nave context app/main.nave --unit prices.Total --edit --also tools/report.nave
+```
+
+The search covers the directory that holds all files of the program and everything below it, except hidden directories. It stops after 5,000 entries and then says that it is incomplete.
 
 ## Editing workflow
 
-1. Retrieve the unit's edit context.
+1. Retrieve the edit context of the unit or record.
 2. Read the source of a used unit when its contract and comments are not enough.
 3. Edit the smallest relevant unit. Preserve its contract unless the task requires a change.
-4. Run `nave check FILE` and inspect diagnostics.
-5. Run relevant examples or tests. When a contract changes, update the lines listed under callers.
+4. Run `nave check FILE`. It reports the first error in each unit, so one run shows most of the places to fix.
+5. Run relevant examples or tests. When a contract or record changes, update the lines listed in its context.
 6. Refresh context after editing.
 
 Context follows imports across files, as described below. Automatic behavioral summaries remain planned. The [v0.3 benchmark](../benchmarks/README.md) measures context size and provides tasks for evaluating candidate edits.

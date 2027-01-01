@@ -76,7 +76,7 @@ See the [module reference](docs/language.md#modules) for syntax and the [compile
 nave context examples/modules/main.nave --unit Main --deps --source --compact
 ```
 
-To change one unit, ask for its edit context. It contains the unit's source, the contracts it uses and the lines that call it.
+To change one unit or record, ask for its edit context. It contains the source, the contracts it uses and the lines that use it. It works while the program has errors.
 
 ```sh
 nave context examples/std/report.nave --unit Row --edit
@@ -164,6 +164,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Add the operations these libraries need: division, remainder, list append, text splitting and number conversion.
 - [x] Add `and` and `or`, `else if` chains and optional `else`.
 - [x] Add edit context: one unit's source with the contracts it uses and its callers.
+- [x] Support records and programs with errors in edit context, and report the first error in each unit.
 - [x] Add a compact language guide for AI models and measure its size.
 - [x] Document every language feature, built-in operation and library unit with examples that the test suite runs.
 - [ ] `std.time` — timestamps, durations and elapsed time.

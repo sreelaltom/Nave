@@ -412,12 +412,14 @@ Use `alias.Name` for exported units and types, including inside `List[alias.Type
 
 ## Error messages
 
-The compiler stops at the first mistake and prints `file:line: message`. Each statement below is checked by the test suite.
+The compiler prints one line, `file:line: message`, for the first mistake in each unit. It leaves out mistakes that only follow from another one, such as calls to a unit whose inputs are wrong, so run `nave check` again after fixing them. At most 20 mistakes are shown. Each statement below is checked by the test suite.
 
 | Statement | Message |
 | --- | --- |
 | `let x = nmae` | `unknown value nmae` |
 | `let x = Missing(1)` | `unknown unit Missing` |
+| `let x = text.Trim("a")` | `unknown value text, import a file as text if it is a module` |
+| `let x = Main(1)` | `Main expects 0 arguments, got 1: Main() out Int` |
 | `let x = "Total: " + 5` | `expected numeric operands or Text + Text` |
 | `let x = size(5)` | `size requires Text or List` |
 | `let x = [1, "a"]` | `list expects Int, got Text` |
@@ -428,9 +430,13 @@ The compiler stops at the first mistake and prints `file:line: message`. Each st
 | `let x = 1 and true` | `and requires Bool operands` |
 | `let size = 1` | `invalid or reserved name size` |
 | `set x = 1` | `cannot set immutable or unknown value x` |
+| `x = 1` | `use let for a new value or set to change a var` |
+| `while true` | `there is no while, use for with RangeInt or a unit that calls itself` |
+| `return 1` | `use => to return a value` |
+| `let x = [1, 2` | `missing ], a statement must fit on one line` |
 | `=> "text"` | `expected Int, got Text` |
 
-A unit that can finish without returning gives `Main does not return on every path`.
+A unit that can finish without returning gives `Main does not return on every path`. When an `end` is missing, the message names the block whose indentation does not match, so keep the indentation consistent.
 
 Some mistakes only appear while the program runs. It then prints a message on standard error and exits with status 1. Messages in this table start with `nave:`, the file and the line.
 

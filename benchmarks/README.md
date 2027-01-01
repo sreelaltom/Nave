@@ -63,7 +63,7 @@ After `make`, run `python3 benchmarks/std_libraries.py`. It needs Python, a C co
 
 ### Edit context
 
-After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 101 units passed. The median edit context was 297 bytes, compared with 4,638 bytes for the file containing the unit.
+After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 101 units passed. The median edit context was 326 bytes, compared with 4,638 bytes for the file containing the unit.
 
 This shows that the types and contracts are complete. It does not show that an AI edits the unit correctly, and it excludes the language guide that a model needs. Most of these units are small library helpers. Sizes are in bytes because token counts need tiktoken.
 
@@ -71,7 +71,7 @@ This shows that the types and contracts are complete. It does not show that an A
 
 One Claude Sonnet agent, which was told to use only [docs/ai-guide.md](../docs/ai-guide.md), wrote the eight programs in [guide_trial](guide_trial) without running a compiler. It saw the task descriptions but not the test cases. All eight compiled and passed on the first attempt. After `make`, run `python3 benchmarks/guide_trial.py` to grade them again, or pass a directory of new candidates. See the [recorded results](guide_trial/results.json).
 
-The guide is 5,460 bytes, compared with 27,105 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
+The guide is 5,667 bytes, compared with 27,858 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
 

@@ -38,10 +38,11 @@ end
 
 - Types: `Int` (64-bit, wraps), `Decimal` (binary float), `Bool`, `Text`, `List[T]`, records. No null, generics, lambdas, methods or classes.
 - `let` is immutable. `var` is changed with `set`. Types are inferred. A name cannot be declared again while it is in scope, including as a loop variable. Separate blocks and loop passes can reuse names.
+- Declarations can be in any order.
 - Unit and record arguments are positional. Records and list elements cannot be modified: build a new value.
 - Reserved names: the keywords and types shown here, plus `uses`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
 - Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.
-- There is no `while`, `break` or `continue`. Use `for x in list`, count with `for i in items.RangeInt(0, n)` from `std/collections.nave`, return early, or recurse. A unit that directly returns a call to itself uses no extra stack on the native backend.
+- There is no `while`, `break` or `continue`. Use `for x in list` (any list expression), count with `for i in items.RangeInt(0, n)` from `std/collections.nave`, return early, or recurse. A unit that directly returns a call to itself uses no extra stack on the native backend.
 - Operators, tightest first: unary `-` `not`, then `*` `/` `%`, `+` `-`, comparisons, `and`, `or`. Write `not (a == b)`. Comparisons do not chain.
 - Int `/` truncates and `%` takes the left sign. Int division by zero and an invalid list index stop the program. Int converts to Decimal automatically, never back: use `toInt`.
 - `+` joins two Texts only, so convert numbers with `toText`. `==` works on Int, Decimal, Bool and Text, not on records or lists. `<` works on numbers only.
@@ -79,4 +80,4 @@ nave run FILE [--entry UNIT] [ARGUMENTS...]
 nave context FILE --unit NAME --edit
 ```
 
-`context --edit` prints one unit with the contracts it uses and the lines that call it. Run `check` after every edit. It reports the first error as `file:line: message`.
+`context --edit` prints one unit or record with the contracts it uses and the lines that use it. Select an imported one with `alias.Name`, or a private one with `path/file.nave::Name`. It works while the program has errors. Run `check` after every edit. It reports the first error in each unit as `file:line: message`.

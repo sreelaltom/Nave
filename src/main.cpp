@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <set>
@@ -21,9 +22,9 @@ using std::string;
 using std::vector;
 
 struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
+struct ProblemsError : Error { using Error::Error; };
 struct Location { string path; int line; };
 vector<Location> locations;
-struct SourceError : Error { using Error::Error; };
 string source_location(int line) {
     if (line > 0 && static_cast<size_t>(line) <= locations.size()) {
         const auto &loc = locations[line-1];
@@ -31,8 +32,44 @@ string source_location(int line) {
     }
     return std::to_string(line);
 }
+struct SourceError : Error {
+    int line;
+    string message;
+    SourceError(int line, const string &message)
+        : Error(source_location(line) + ": " + message), line(line), message(message) {}
+};
+// Turns internal names into the names used in the file that contains a line.
+std::function<string(int,const string &)> readable = [](int, const string &message) { return message; };
 [[noreturn]] void fail(int line, const string &message) {
-    throw SourceError(source_location(line) + ": " + message);
+    throw SourceError(line,readable(line,message));
+}
+// Stop checking code that depends on a declaration with a reported mistake. An
+// empty message is not shown, because the mistake itself already is.
+[[noreturn]] void give_up(int line) { throw SourceError(line,""); }
+// The first mistake found on each line. Checking continues after a mistake, so
+// that one run shows the mistakes of every unit.
+std::map<int,string> problems;
+std::set<int> skipped; // Lines not checked because of a mistake elsewhere.
+void report(const SourceError &e) {
+    if (e.message.empty()) skipped.insert(e.line);
+    else problems.emplace(e.line,e.message);
+}
+void report(int line, const string &message) { problems.emplace(line,message); }
+bool has_problem(int first, int last) {
+    auto it = problems.lower_bound(first);
+    auto other = skipped.lower_bound(first);
+    return (it != problems.end() && it->first <= last) || (other != skipped.end() && *other <= last);
+}
+[[noreturn]] void fail_with_problems() {
+    const size_t limit = 20;
+    string text;
+    size_t shown = 0;
+    for (const auto &item : problems) {
+        if (shown == limit) break;
+        text += (shown++ ? "\nnave: " : "") + source_location(item.first) + ": " + item.second;
+    }
+    if (problems.size() > limit) text += "\nnave: " + std::to_string(problems.size() - limit) + " more errors";
+    throw ProblemsError(text);
 }
 string trim(const string &s) {
     auto a = s.find_first_not_of(" \t\r\n");
@@ -106,7 +143,12 @@ string decode_text(const string &token, int line) {
     }
     return out;
 }
-struct Record { string name; int line; vector<std::pair<string,string>> fields; };
+struct Record {
+    string name;
+    int line = 0, end = 0;
+    vector<std::pair<string,string>> fields;
+    bool broken = false; // A mistake in the fields was reported.
+};
 struct Line { string text; int number; };
 struct Stmt {
     string kind, name, expr;
@@ -120,6 +162,8 @@ struct Unit {
     vector<Stmt> body;
     std::set<string> deps, type_deps;
     bool needs_runtime = false;
+    bool broken = false; // A mistake in the contract was reported.
+    bool failed = false; // The body could not be checked to its end.
 };
 #include "modules.hpp"
 struct Program {
@@ -129,25 +173,29 @@ struct Program {
     std::map<string,Unit> units;
     std::map<string,Record> records;
     std::set<string> used_types;
+    std::map<string,std::set<int>> field_lines; // Lines reading a field of each record.
     size_t pos = 0;
     size_t temp_id = 0;
+    Unit *open = nullptr; // The unit being parsed.
+    int unclosed = 0;     // An if or for whose end seems to close an outer block.
 
     Modules modules;
-    explicit Program(const string &path) : modules(path) {
+    explicit Program(const string &path, const vector<string> &also = {}) : modules(path,also) {
         source = modules.source;
-        locations.clear();
-        std::map<size_t,int> local_lines;
+        readable = [this](int line, const string &message) {
+            bool known = line > 0 && static_cast<size_t>(line) <= modules.owners.size();
+            return known ? modules.readable(modules.owners[line-1],message) : message;
+        };
         for (size_t i=0; i<source.size(); ++i) {
-            size_t owner = modules.owners[i];
-            int local = ++local_lines[owner];
-            locations.push_back({modules.files[owner].path.string(),local});
-        }
-        for (size_t i=0; i<source.size(); ++i) {
-            string clean = modules.rewrite(modules.owners[i],source[i],static_cast<int>(i+1));
-            if (!clean.empty()) lines.push_back({clean,static_cast<int>(i+1)});
+            int line = static_cast<int>(i+1);
+            string clean = trim(strip_comment(source[i]));
+            try { clean = modules.rewrite(modules.owners[i],source[i],line); }
+            catch (const SourceError &e) { report(e); }
+            if (!clean.empty()) lines.push_back({clean,line});
         }
         parse();
     }
+    Program(const Program &) = delete;
     void check_alias(const string &name, int line) const {
         if (name.rfind("__nave_m",0) == 0) fail(line,"reserved module name " + name);
         size_t owner = modules.owners.at(line-1);
@@ -155,9 +203,51 @@ struct Program {
     }
     bool at(const string &s) const { return pos < lines.size() && lines[pos].text == s; }
     bool at_else() const { return at("else") || (pos < lines.size() && lines[pos].text.rfind("else ",0) == 0); }
+    // True where a declaration or file ends, whether or not its end was written.
+    bool at_boundary() const {
+        if (pos >= lines.size()) return true;
+        const string &text = lines[pos].text;
+        return text.rfind("unit ",0) == 0 || text.rfind("record ",0) == 0
+            || (pos && modules.owners[lines[pos].number-1] != modules.owners[lines[pos-1].number-1]);
+    }
+    size_t indent(int line) const { return source[line-1].find_first_not_of(" \t"); }
+    void close(int line) {
+        if (!unclosed && indent(lines[pos].number) < indent(line)) unclosed = line;
+        ++pos;
+    }
+    // Statements are single lines, so an open bracket is a mistake on this line.
+    string complete(const string &text, int line) const {
+        string open_brackets;
+        for (size_t i=0; i<text.size(); ++i) {
+            if (text[i] == '"') {
+                for (++i; i < text.size() && text[i] != '"'; ++i) if (text[i] == '\\') ++i;
+            } else if (text[i] == '(' || text[i] == '[') open_brackets += text[i] == '(' ? ')' : ']';
+            else if (!open_brackets.empty() && text[i] == open_brackets.back()) open_brackets.pop_back();
+        }
+        if (!open_brackets.empty())
+            fail(line,string("missing ") + open_brackets.back() + ", a statement must fit on one line");
+        return text;
+    }
+    // Explain statements that other languages have and Nave does not.
+    [[noreturn]] void unknown_statement(const Line &l) const {
+        size_t length = 0;
+        while (length < l.text.size() && ident_char(l.text[length])) ++length;
+        string word = l.text.substr(0,length), rest = trim(l.text.substr(length)), hint;
+        if (word == "while") hint = "there is no while, use for with RangeInt or a unit that calls itself";
+        else if (word == "break" || word == "continue") hint = "there is no " + word + ", use if, or return from a separate unit";
+        else if (word == "elif" || word == "elseif" || word == "elsif") hint = "use else if instead of " + word;
+        else if (word == "return") hint = "use => to return a value";
+        else if (word == "import") hint = "imports must precede declarations";
+        else if (!word.empty() && rest[0] == '=' && rest.rfind("==",0) != 0)
+            hint = "use let for a new value or set to change a var";
+        else if (!word.empty() && (rest[0] == '(' || rest[0] == '.'))
+            hint = "the result of this expression is not used, start the line with let, set or =>";
+        else hint = "expected let, var, set, for, if, or =>";
+        fail(l.number,hint);
+    }
     // Parse after an if line. An else-if chain nests in no and shares one end.
     Stmt conditional(const string &condition, int line) {
-        Stmt s{"if","",condition,line,{},{}};
+        Stmt s{"if","",complete(condition,line),line,{},{}};
         s.yes = block();
         if (at("else")) {
             ++pos;
@@ -169,13 +259,14 @@ struct Program {
             s.no.push_back(conditional(trim(rest.substr(3)),l.number));
             return s;
         }
-        if (!at("end")) fail(line,"missing if end");
-        ++pos;
+        if (at_else()) fail(lines[pos].number,"the if already has an else");
+        if (!at("end")) fail(line,"this if has no end");
+        close(line);
         return s;
     }
     vector<Stmt> block() {
         vector<Stmt> body;
-        while (pos < lines.size() && !at("end") && !at_else()) {
+        while (!at_boundary() && !at("end") && !at_else()) {
             Line l = lines[pos++];
             if (l.text.rfind("if ",0) == 0) {
                 body.push_back(conditional(trim(l.text.substr(3)),l.number));
@@ -185,10 +276,10 @@ struct Program {
                 string name = trim(l.text.substr(4,sep-4));
                 name_check(name,l.number);
                 check_alias(name,l.number);
-                Stmt s{"for",name,trim(l.text.substr(sep+4)),l.number,{},{}};
+                Stmt s{"for",name,complete(trim(l.text.substr(sep+4)),l.number),l.number,{},{}};
                 s.yes = block();
-                if (!at("end")) fail(l.number,"missing for end");
-                ++pos;
+                if (!at("end")) fail(l.number,"this for has no end");
+                close(l.number);
                 body.push_back(std::move(s));
             } else if (l.text.rfind("let ",0) == 0 || l.text.rfind("var ",0) == 0 || l.text.rfind("set ",0) == 0) {
                 auto eq = l.text.find('=', 4);
@@ -196,10 +287,10 @@ struct Program {
                 string name = trim(l.text.substr(4, eq - 4));
                 name_check(name,l.number);
                 if (l.text.rfind("set ",0) != 0) check_alias(name,l.number);
-                body.push_back({l.text.substr(0,3),name,trim(l.text.substr(eq+1)),l.number,{},{}});
+                body.push_back({l.text.substr(0,3),name,complete(trim(l.text.substr(eq+1)),l.number),l.number,{},{}});
             } else if (l.text.rfind("=>",0) == 0) {
-                body.push_back({"return","",trim(l.text.substr(2)),l.number,{},{}});
-            } else fail(l.number,"expected let, var, set, for, if, or =>");
+                body.push_back({"return","",complete(trim(l.text.substr(2)),l.number),l.number,{},{}});
+            } else unknown_statement(l);
         }
         return body;
     }
@@ -211,64 +302,121 @@ struct Program {
         if (!known_type(t)) fail(line,"unknown type " + t);
         used_types.insert(t);
     }
+    void parse_record(const Line &l) {
+        string name = trim(l.text.substr(7));
+        name_check(name,l.number);
+        if (records.count(name) || units.count(name)) fail(l.number,"duplicate name " + name);
+        Record &r = records[name];
+        r.name = name; r.line = r.end = l.number;
+        std::set<string> fields;
+        while (!at_boundary() && !at("end")) {
+            Line f = lines[pos++];
+            r.end = f.number;
+            auto colon = f.text.find(':');
+            if (colon == string::npos) fail(f.number,"expected field: Type");
+            string field = trim(f.text.substr(0,colon)), type = trim(f.text.substr(colon+1));
+            name_check(field,f.number);
+            if (!fields.insert(field).second) fail(f.number,"duplicate field " + field);
+            r.fields.emplace_back(field,type);
+        }
+        if (!at("end")) fail(l.number,"record " + name + " has no end");
+        r.end = lines[pos++].number;
+        if (r.fields.empty()) fail(l.number,"record needs at least one field");
+    }
+    void parse_unit(const Line &l) {
+        string name = trim(l.text.substr(5));
+        name_check(name,l.number);
+        if (units.count(name) || records.count(name)) fail(l.number,"duplicate name " + name);
+        Unit &u = units[name];
+        u.name = name; u.line = u.end = l.number;
+        order.push_back(name);
+        open = &u;
+        u.broken = true;
+        std::set<string> params;
+        while (!at_boundary()) {
+            const string &text = lines[pos].text;
+            auto colon = text.find(':');
+            if (colon == string::npos || text.rfind("=>",0) == 0) break;
+            Line p = lines[pos++];
+            string n = trim(p.text.substr(0,colon)), t = trim(p.text.substr(colon+1));
+            name_check(n,p.number);
+            check_alias(n,p.number);
+            if (!params.insert(n).second) fail(p.number,"duplicate input " + n);
+            u.inputs.emplace_back(n,t);
+        }
+        if (at_boundary() || lines[pos].text.rfind("out ",0) != 0)
+            fail(u.line,"unit " + name + " needs an out line with its output type after its inputs");
+        u.output = trim(lines[pos].text.substr(4));
+        u.broken = has_problem(u.line,lines[pos].number);
+        ++pos;
+        unclosed = 0;
+        u.body = block();
+        if (!at("end")) {
+            if (at_else()) fail(lines[pos].number,"else without a matching if");
+            if (unclosed) fail(unclosed,"this block seems to have no end, so unit " + name + " is not closed");
+            fail(u.line,"unit " + name + " has no end");
+        }
+        u.end = lines[pos++].number;
+    }
     void parse() {
+        string last;
         while (pos < lines.size()) {
+            size_t start = pos;
             Line l = lines[pos++];
-            if (l.text.rfind("record ",0) == 0) {
-                string name = trim(l.text.substr(7));
-                name_check(name,l.number);
-                if (records.count(name) || units.count(name)) fail(l.number,"duplicate name " + name);
-                Record r{name,l.number,{}};
-                std::set<string> fields;
-                while (pos < lines.size() && !at("end")) {
-                    Line f = lines[pos++];
-                    auto colon = f.text.find(':');
-                    if (colon == string::npos) fail(f.number,"expected field: Type");
-                    string field = trim(f.text.substr(0,colon)), type = trim(f.text.substr(colon+1));
-                    name_check(field,f.number);
-                    if (!fields.insert(field).second) fail(f.number,"duplicate field " + field);
-                    r.fields.emplace_back(field,type);
-                }
-                if (!at("end")) fail(l.number,"missing record end");
-                ++pos;
-                if (r.fields.empty()) fail(l.number,"record needs at least one field");
-                records.emplace(name,std::move(r));
-                continue;
+            bool unit = l.text.rfind("unit ",0) == 0;
+            open = nullptr;
+            try {
+                if (unit) parse_unit(l);
+                else if (l.text.rfind("record ",0) == 0) parse_record(l);
+                else fail(l.number,last.empty() ? "expected unit or record Name"
+                                                : "expected unit or record Name, check for an extra end above");
+                if (unit) last = open->name;
+                else last.clear();
+            } catch (const SourceError &e) {
+                // Continue at the next declaration. The lines up to there belong
+                // to the unit with the mistake.
+                report(e);
+                while (!at_boundary()) ++pos;
+                int end = lines[pos-1].number;
+                if (!unit && !last.empty() && modules.owners[units.at(last).line-1] == modules.owners[end-1]
+                    && lines[start].text.rfind("record ",0) != 0) open = &units.at(last);
+                if (open) {
+                    open->end = end;
+                    open->failed = true;
+                    last = open->name;
+                } else last.clear();
             }
-            if (l.text.rfind("unit ",0) != 0) fail(l.number,"expected unit or record Name");
-            string name = trim(l.text.substr(5));
-            name_check(name,l.number);
-            if (units.count(name) || records.count(name)) fail(l.number,"duplicate name " + name);
-            Unit u;
-            u.name = name; u.line = l.number;
-            std::set<string> params;
-            while (pos < lines.size()) {
-                auto colon = lines[pos].text.find(':');
-                if (colon == string::npos) break;
-                Line p = lines[pos++];
-                string n = trim(p.text.substr(0,colon)), t = trim(p.text.substr(colon+1));
-                name_check(n,p.number);
-                check_alias(n,p.number);
-                if (!params.insert(n).second) fail(p.number,"duplicate input " + n);
-                u.inputs.emplace_back(n,t);
-            }
-            if (pos >= lines.size() || lines[pos].text.rfind("out ",0) != 0)
-                fail(u.line,"missing output contract");
-            u.output = trim(lines[pos].text.substr(4));
-            ++pos;
-            u.body = block();
-            if (!at("end")) fail(u.line,"missing unit end");
-            u.end = lines[pos++].number;
-            order.push_back(name);
-            units.emplace(name,std::move(u));
         }
         if (order.empty()) fail(1,"expected at least one unit");
-        for (const auto &pair : records)
-            for (const auto &field : pair.second.fields) require_type(field.second,pair.second.line);
-        for (const auto &pair : units) {
-            require_type(pair.second.output,pair.second.line);
-            for (const auto &input : pair.second.inputs) require_type(input.second,pair.second.line);
+        auto require = [&](const string &type, int line, bool &broken) {
+            try { require_type(type,line); }
+            catch (const SourceError &e) {
+                if (!has_problem(line,line)) report(e);
+                broken = true;
+            }
+        };
+        for (auto &pair : records) {
+            Record &r = pair.second;
+            r.broken = has_problem(r.line,r.end);
+            for (const auto &field : r.fields)
+                if (!r.broken) require(field.second,declared_at(r.line,field.first),r.broken);
         }
+        for (auto &pair : units) {
+            Unit &u = pair.second;
+            for (const auto &input : u.inputs)
+                if (!u.broken) require(input.second,declared_at(u.line,input.first),u.broken);
+            if (!u.broken) require(u.output,u.line,u.broken);
+        }
+    }
+    // The line of an input or field, which starts with its name.
+    int declared_at(int line, const string &name) const {
+        for (size_t n = line; n < source.size(); ++n) {
+            string text = trim(strip_comment(source[n]));
+            auto colon = text.find(':');
+            if (colon != string::npos && trim(text.substr(0,colon)) == name) return static_cast<int>(n+1);
+            if (text == "end" || text.rfind("out ",0) == 0) break;
+        }
+        return line;
     }
 };
 void track_type(Unit &u, const string &t, const Program &p) {
@@ -323,6 +471,14 @@ vector<Op> aggregate_ir(const vector<Value> &values, const vector<string> &types
     return ir;
 }
 using Env = std::map<string,string>;
+string counted(size_t count, const string &noun) {
+    return std::to_string(count) + " " + noun + (count == 1 ? "" : "s");
+}
+string signature(const vector<std::pair<string,string>> &items) {
+    string text = "(";
+    for (size_t i=0; i<items.size(); ++i) text += (i ? ", " : "") + items[i].first + ": " + items[i].second;
+    return text + ")";
+}
 struct Token { string text; };
 struct Expression {
     vector<Token> tokens;
@@ -412,6 +568,8 @@ struct Expression {
                 ++pos;
                 auto record = program.records.find(v.type);
                 if (record == program.records.end()) fail(line,"field access requires a record");
+                if (record->second.broken) give_up(line);
+                program.field_lines[v.type].insert(line);
                 bool found = false;
                 for (const auto &f : record->second.fields) {
                     if (f.first == field) {
@@ -421,7 +579,11 @@ struct Expression {
                         break;
                     }
                 }
-                if (!found) fail(line,"unknown field " + field);
+                if (!found) {
+                    string names;
+                    for (const auto &f : record->second.fields) names += (names.empty() ? "" : ", ") + f.first;
+                    fail(line,"unknown field " + field + ", " + record->first + " has " + names);
+                }
             } else if (take("[")) {
                 Value index = compare();
                 expect("]");
@@ -508,11 +670,14 @@ struct Expression {
                         do { args.push_back(compare()); } while (take(","));
                         expect(")");
                     }
+                    if (rec->second.broken) give_up(line);
                     const auto &fields = rec->second.fields;
-                    if (args.size() != fields.size()) fail(line,t + " expects " + std::to_string(fields.size()) + " fields");
+                    if (args.size() != fields.size())
+                        fail(line,t + " expects " + counted(fields.size(),"field") + ", got " + std::to_string(args.size())
+                             + ": " + t + signature(fields));
                     string code = "(" + ctype(t) + "){";
                     for (size_t i = 0; i < args.size(); ++i) {
-                        if (!compatible(args[i].type,fields[i].second)) fail(line,t + " field " + fields[i].first + " expects " + fields[i].second);
+                        if (!compatible(args[i].type,fields[i].second)) fail(line,t + " field " + fields[i].first + " expects " + fields[i].second + ", got " + args[i].type);
                         if (i) code += ", ";
                         code += args[i].code;
                     }
@@ -531,13 +696,16 @@ struct Expression {
                     do { args.push_back(compare()); } while (take(","));
                     expect(")");
                 }
-                if (args.size() != target.inputs.size()) fail(line,t + " expects " + std::to_string(target.inputs.size()) + " arguments");
+                if (target.broken) give_up(line);
+                if (args.size() != target.inputs.size())
+                    fail(line,t + " expects " + counted(target.inputs.size(),"argument") + ", got " + std::to_string(args.size())
+                         + ": " + t + signature(target.inputs) + " out " + target.output);
                 string code = "u_" + t + "(";
                 vector<Op> ir;
                 bool native = true;
                 for (size_t i = 0; i < args.size(); ++i) {
                     const string &expected = target.inputs[i].second;
-                    if (!compatible(args[i].type,expected)) fail(line,t + " expects " + expected + ", got " + args[i].type);
+                    if (!compatible(args[i].type,expected)) fail(line,t + " input " + target.inputs[i].first + " expects " + expected + ", got " + args[i].type);
                     if (i) code += ", ";
                     code += args[i].code;
                     if (args[i].ir.empty()) native = false;
@@ -550,7 +718,8 @@ struct Expression {
                 return {target.output,code + ")",ir};
             }
             auto it = env.find(t);
-            if (it == env.end()) fail(line,"unknown value " + t);
+            if (it == env.end())
+                fail(line,"unknown value " + t + (peek() == "." ? ", import a file as " + t + " if it is a module" : ""));
             vector<Op> ir;
             ir.push_back({"load",t});
             return {it->second,"n_" + t,std::move(ir)};
@@ -754,6 +923,36 @@ string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
 }
 #include "c_runtime.hpp"
 
+struct Mention { string name; bool called; };
+// Names in a line outside text literals, except fields after a dot.
+vector<Mention> mentions(const string &text) {
+    vector<Mention> found;
+    for (size_t i=0; i<text.size();) {
+        if (text[i] == '"') {
+            for (++i; i < text.size() && text[i] != '"'; ++i) if (text[i] == '\\') ++i;
+            ++i;
+        } else if (ident_start(text[i])) {
+            size_t start = i++;
+            while (i < text.size() && ident_char(text[i])) ++i;
+            size_t next = i;
+            while (next < text.size() && std::isspace(static_cast<unsigned char>(text[next]))) ++next;
+            if (!start || text[start-1] != '.')
+                found.push_back({text.substr(start,i-start),next < text.size() && text[next] == '('});
+        } else ++i;
+    }
+    return found;
+}
+// Dependencies of a unit that was not checked to its end, read from its text.
+void scan_dependencies(Program &p, Unit &u) {
+    for (const auto &line : p.lines) {
+        if (line.number <= u.line || line.number > u.end) continue;
+        for (const auto &mention : mentions(line.text)) {
+            if (mention.called && p.units.count(mention.name)) u.deps.insert(mention.name);
+            if (p.records.count(mention.name)) track_type(u,mention.name,p);
+        }
+    }
+}
+// Generate C code. Mistakes are added to problems, one for each unit.
 string compile(Program &p) {
     string declarations, bodies;
     for (const auto &name : p.order) {
@@ -771,15 +970,36 @@ string compile(Program &p) {
             env[input.first] = input.second;
         }
         if (params.empty()) params = "void";
+        if (u.broken || u.failed || has_problem(u.line,u.end)) {
+            u.failed = true;
+            scan_dependencies(p,u);
+            continue;
+        }
         string signature = ctype(u.output) + " u_" + name + "(" + params + ")";
         bool returned;
-        string body = compile_block(u.body,env,u,p,returned,1);
-        if (!returned) fail(u.line,name + " does not return on every path");
+        string body;
+        try {
+            body = compile_block(u.body,env,u,p,returned,1);
+            if (!returned) fail(u.line,name + " does not return on every path");
+        } catch (const SourceError &e) {
+            report(e);
+            u.failed = true;
+            scan_dependencies(p,u);
+            continue;
+        }
         declarations += signature + ";\n";
         bodies += signature + " {\n" + body + "}\n\n";
     }
+    if (!problems.empty()) return "";
+    for (const auto &item : p.units)
+        if (item.second.failed) throw Error("internal error: a mistake in " + item.first + " was not reported");
     TypeEmitter types{p, {}, {}, {}};
-    return types.emit_all() + "\n" + declarations + "\n" + bodies;
+    try {
+        return types.emit_all() + "\n" + declarations + "\n" + bodies;
+    } catch (const SourceError &e) {
+        report(e);
+        return "";
+    }
 }
 string json_string(const string &s) {
     std::ostringstream out;
@@ -955,26 +1175,55 @@ vector<string> leading_comments(const Program &p, int line) {
     }
     return comments;
 }
-bool calls_unit(const string &text, const string &name) {
-    for (size_t i=0; i<text.size();) {
-        if (text[i] == '"') {
-            for (++i; i < text.size() && text[i] != '"'; ++i) if (text[i] == '\\') ++i;
-            ++i;
-        } else if (ident_start(text[i])) {
-            size_t start = i++;
-            while (i < text.size() && ident_char(text[i])) ++i;
-            if (text.substr(start,i-start) != name || (start && text[start-1] == '.')) continue;
-            while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
-            if (i < text.size() && text[i] == '(') return true;
-        } else ++i;
-    }
+bool calls(const string &text, const string &name) {
+    for (const auto &mention : mentions(text)) if (mention.called && mention.name == name) return true;
     return false;
 }
-// Everything needed to change one unit: its source, the contracts it uses, the
-// record types they mention and the lines that call it.
+// Files that import the module but are not part of this program. They may use the
+// declaration too. Searches the directory that contains all loaded modules.
+vector<string> outside_importers(const Program &p, size_t owner, bool &complete) {
+    fs::path top = p.modules.root_dir;
+    for (const auto &file : p.modules.files)
+        while (file.path.lexically_relative(top).generic_string().rfind("..",0) == 0) top = top.parent_path();
+    vector<string> found;
+    const fs::path &target = p.modules.files[owner].path;
+    size_t entries = 0;
+    std::error_code error;
+    fs::recursive_directory_iterator it(top,fs::directory_options::skip_permission_denied,error), end;
+    for (; !error && it != end; it.increment(error)) {
+        if (++entries > 5000) { complete = false; break; }
+        const fs::path &path = it->path();
+        std::error_code ignored;
+        if (it->is_directory(ignored)) {
+            if (path.filename().string()[0] == '.') it.disable_recursion_pending();
+            continue;
+        }
+        if (path.extension() != ".nave" || p.modules.by_path.count(fs::weakly_canonical(path,ignored).string())) continue;
+        std::ifstream input(path);
+        string line;
+        while (std::getline(input,line)) {
+            line = trim(strip_comment(line));
+            if (line.empty()) continue;
+            if (line.rfind("import ",0) != 0) break;
+            auto from = line.find('"'), to = line.find('"',from+1);
+            if (from == string::npos || to == string::npos) continue;
+            if (fs::weakly_canonical(path.parent_path() / line.substr(from+1,to-from-1),ignored) != target) continue;
+            found.push_back(p.modules.message_path(path));
+            break;
+        }
+    }
+    if (error) complete = false;
+    std::sort(found.begin(),found.end());
+    return found;
+}
+// Everything needed to change one unit or record. For a unit: its source, the
+// contracts it uses, the record types they mention and the lines that call it.
+// For a record: its source, the types of its fields and the lines that use it.
 void edit_context(const Program &p, const string &name, bool json) {
-    const Unit &target = p.units.at(name);
-    size_t owner = p.modules.owners.at(target.line-1);
+    const Unit *unit = p.units.count(name) ? &p.units.at(name) : nullptr;
+    const Record *record = unit ? nullptr : &p.records.at(name);
+    const int first = unit ? unit->line : record->line, last = unit ? unit->end : record->end;
+    size_t owner = p.modules.owners.at(first-1);
     const Module &module = p.modules.files[owner];
     auto place = [&](int line) {
         return p.modules.files[p.modules.owners.at(line-1)].display + ":" + std::to_string(locations.at(line-1).line);
@@ -984,31 +1233,77 @@ void edit_context(const Program &p, const string &name, bool json) {
         for (const auto &comment : leading_comments(p,line)) text += comment + "\n";
         return text;
     };
+    auto source_line = [&](int line) { return trim(strip_comment(p.source.at(line-1))); };
+    string source;
+    for (int line = first; line <= last; ++line) source += (line == first ? "" : "\n") + p.source.at(line-1);
+
     vector<string> uses, records;
-    std::set<string> seen;
+    std::set<string> seen{name};
     auto add_type = [&](string type) {
         while (list_type(type)) type = element_type(type);
         if (p.records.count(type) && seen.insert(type).second) records.push_back(type);
     };
-    for (const auto &type : target.type_deps) add_type(type);
-    for (const auto &dep : target.deps) {
-        if (dep == name) continue;
-        uses.push_back(dep);
-        for (const auto &input : p.units.at(dep).inputs) add_type(input.second);
-        add_type(p.units.at(dep).output);
-    }
+    if (unit) {
+        for (const auto &type : unit->type_deps) add_type(type);
+        for (const auto &dep : unit->deps) {
+            if (dep == name) continue;
+            uses.push_back(dep);
+            for (const auto &input : p.units.at(dep).inputs) add_type(input.second);
+            add_type(p.units.at(dep).output);
+        }
+    } else for (const auto &field : record->fields) add_type(field.second);
     for (size_t i=0; i<records.size(); ++i)
         for (const auto &field : p.records.at(records[i]).fields) add_type(field.second);
-    struct Call { string unit; int line; };
-    vector<Call> calls;
-    for (const auto &caller : p.order) {
-        const Unit &u = p.units.at(caller);
-        if (caller == name || !u.deps.count(name)) continue;
-        for (const auto &line : p.lines)
-            if (line.number > u.line && line.number < u.end && calls_unit(line.text,name))
-                calls.push_back({caller,line.number});
+
+    // Lines outside the declaration that refer to it.
+    struct Use { string owner; int line; };
+    vector<Use> callers, created, read, named;
+    auto scan = [&](const string &user, int from, int to, bool failed) {
+        if (user == name) return;
+        const std::set<int> *reads = nullptr;
+        if (record && p.field_lines.count(name)) reads = &p.field_lines.at(name);
+        bool may_read = failed && unit == nullptr && p.units.count(user) && p.units.at(user).type_deps.count(name);
+        auto start = std::lower_bound(p.lines.begin(),p.lines.end(),from,
+            [](const Line &line, int number) { return line.number < number; });
+        for (; start != p.lines.end() && start->number <= to; ++start) {
+            const string &text = start->text;
+            if (calls(text,name)) { (unit ? callers : created).push_back({user,start->number}); continue; }
+            if (unit) continue;
+            bool reads_field = reads && reads->count(start->number);
+            // A unit with a mistake has no complete types, so match field names.
+            if (may_read && !reads_field)
+                for (const auto &field : record->fields) {
+                    size_t at = 0;
+                    while ((at = text.find("." + field.first,at)) != string::npos) {
+                        at += field.first.size() + 1;
+                        if (at == text.size() || !ident_char(text[at])) { reads_field = true; break; }
+                    }
+                }
+            if (reads_field) { read.push_back({user,start->number}); continue; }
+            for (const auto &mention : mentions(text))
+                if (mention.name == name) { named.push_back({user,start->number}); break; }
+        }
+    };
+    for (const auto &item : p.order) {
+        const Unit &u = p.units.at(item);
+        if (record || u.deps.count(name)) scan(item,u.line+1,u.end,u.failed);
     }
-    auto source_line = [&](int line) { return trim(strip_comment(p.source.at(line-1))); };
+    if (record) for (const auto &item : p.records) scan(item.first,item.second.line+1,item.second.end,false);
+
+    // Mistakes inside this declaration and its uses matter most. Others are counted.
+    vector<int> mistakes;
+    std::set<int> related;
+    for (const auto *list : {&callers,&created,&read,&named}) for (const auto &use : *list) related.insert(use.line);
+    for (const auto &item : problems)
+        if ((item.first >= first && item.first <= last) || related.count(item.first)) mistakes.push_back(item.first);
+    size_t others = problems.size() - mistakes.size();
+    bool complete = true, exported = module.exports.count(p.modules.local_name(owner,name));
+    vector<string> outside;
+    if (exported) outside = outside_importers(p,owner,complete);
+
+    struct Section { const char *key, *title; const vector<Use> *uses; };
+    const vector<Section> sections = unit ? vector<Section>{{"callers","callers",&callers}}
+        : vector<Section>{{"created","created by",&created},{"read","fields read by",&read},{"named","named by",&named}};
     if (json) {
         auto fields = [&](const vector<std::pair<string,string>> &items) {
             string text = "{";
@@ -1020,67 +1315,97 @@ void edit_context(const Program &p, const string &name, bool json) {
             string text = joined(line);
             return text.empty() ? "" : ",\"comment\":" + json_string(text.substr(0,text.size()-1));
         };
-        std::cout << "{\"unit\":" << json_string(p.modules.local_name(owner,name))
-                  << ",\"location\":" << json_string(place(target.line)) << ",\"imports\":{";
+        std::cout << (unit ? "{\"unit\":" : "{\"record\":") << json_string(p.modules.local_name(owner,name))
+                  << ",\"location\":" << json_string(place(first)) << ",\"imports\":{";
         size_t i = 0;
         for (const auto &item : module.imports)
             std::cout << (i++ ? "," : "") << json_string(item.first) << ":" << json_string(p.modules.files[item.second].display);
-        std::cout << "}" << comment(target.line) << ",\"source\":" << json_string(source_for(p,target)) << ",\"uses\":[";
+        std::cout << "}" << comment(first) << ",\"source\":" << json_string(source) << ",\"problems\":[";
         i = 0;
-        for (const auto &dep : uses) {
-            const Unit &u = p.units.at(dep);
-            std::cout << (i++ ? "," : "") << "{\"unit\":" << json_string(p.modules.local_name(owner,dep))
-                      << ",\"inputs\":" << fields(u.inputs)
-                      << ",\"output\":" << json_string(p.modules.local_type(owner,u.output)) << comment(u.line) << "}";
+        for (int line : mistakes)
+            std::cout << (i++ ? "," : "") << "{\"location\":" << json_string(place(line))
+                      << ",\"message\":" << json_string(problems.at(line)) << "}";
+        std::cout << "],\"other_problems\":" << others;
+        if (unit) {
+            std::cout << ",\"uses\":[";
+            i = 0;
+            for (const auto &dep : uses) {
+                const Unit &u = p.units.at(dep);
+                std::cout << (i++ ? "," : "") << "{\"unit\":" << json_string(p.modules.local_name(owner,dep))
+                          << ",\"inputs\":" << fields(u.inputs)
+                          << ",\"output\":" << json_string(p.modules.local_type(owner,u.output)) << comment(u.line) << "}";
+            }
+            std::cout << "]";
         }
-        std::cout << "],\"types\":[";
+        std::cout << ",\"types\":[";
         i = 0;
         for (const auto &type : records) {
             const Record &r = p.records.at(type);
             std::cout << (i++ ? "," : "") << "{\"record\":" << json_string(p.modules.local_name(owner,type))
                       << ",\"fields\":" << fields(r.fields) << comment(r.line) << "}";
         }
-        std::cout << "],\"callers\":[";
+        std::cout << "]";
+        for (const auto &section : sections) {
+            std::cout << ",\"" << section.key << "\":[";
+            i = 0;
+            for (const auto &use : *section.uses)
+                std::cout << (i++ ? "," : "") << (p.units.count(use.owner) ? "{\"unit\":" : "{\"record\":")
+                          << json_string(p.modules.display_name(use.owner)) << ",\"location\":" << json_string(place(use.line))
+                          << ",\"source\":" << json_string(source_line(use.line)) << "}";
+            std::cout << "]";
+        }
+        std::cout << ",\"not_searched\":[";
         i = 0;
-        for (const auto &call : calls)
-            std::cout << (i++ ? "," : "") << "{\"unit\":" << json_string(p.modules.display_name(call.unit))
-                      << ",\"location\":" << json_string(place(call.line))
-                      << ",\"source\":" << json_string(source_line(call.line)) << "}";
-        std::cout << "]}\n";
+        for (const auto &file : outside) std::cout << (i++ ? "," : "") << json_string(file);
+        std::cout << "],\"search_complete\":" << (complete ? "true" : "false") << "}\n";
         return;
     }
-    std::cout << "# edit " << place(target.line) << "\n";
+    std::cout << "# edit " << place(first) << "\n";
     if (!module.imports.empty()) {
         std::cout << "# imports";
         for (const auto &item : module.imports)
             std::cout << " " << item.first << "=" << p.modules.files[item.second].display;
         std::cout << "\n";
     }
-    std::cout << joined(target.line) << source_for(p,target) << "\n";
+    std::cout << joined(first) << source << "\n";
+    if (!problems.empty()) {
+        std::cout << "\n# errors\n";
+        for (int line : mistakes) std::cout << place(line) << ": " << problems.at(line) << "\n";
+        if (others) std::cout << others << (mistakes.empty() ? "" : " more") << (others == 1 ? " error" : " errors") << " in other code, listed by nave check\n";
+    }
     if (!uses.empty()) std::cout << "\n# uses\n";
     for (const auto &dep : uses) {
         const Unit &u = p.units.at(dep);
         std::cout << joined(u.line) << p.modules.local_name(owner,dep) << "(";
         for (size_t i=0; i<u.inputs.size(); ++i)
             std::cout << (i ? ", " : "") << u.inputs[i].first << ": " << p.modules.local_type(owner,u.inputs[i].second);
-        std::cout << ") out " << p.modules.local_type(owner,u.output) << "\n";
+        std::cout << ") out " << (u.output.empty() ? "unknown" : p.modules.local_type(owner,u.output)) << "\n";
     }
     if (!records.empty()) std::cout << "\n# types\n";
     for (const auto &type : records) {
         const Record &r = p.records.at(type);
-        // Show a record from the unit's own file as written, so it can be edited.
+        // Show a record from the same file as written, so it can be edited.
         string shown = p.modules.local_name(owner,type);
-        if (p.modules.owners.at(r.line-1) == owner && module.exports.count(shown)) std::cout << joined(r.line) << "export ";
-        else std::cout << joined(r.line);
+        std::cout << joined(r.line);
+        if (p.modules.owners.at(r.line-1) == owner && module.exports.count(shown)) std::cout << "export ";
         std::cout << "record " << shown << "\n";
         for (const auto &field : r.fields)
             std::cout << "    " << field.first << ": " << p.modules.local_type(owner,field.second) << "\n";
         std::cout << "end\n";
     }
-    if (!calls.empty()) std::cout << "\n# callers\n";
-    for (const auto &call : calls)
-        std::cout << place(call.line) << " " << p.modules.local_name(p.modules.owners.at(call.line-1),call.unit)
-                  << ": " << source_line(call.line) << "\n";
+    for (const auto &section : sections) {
+        if (!section.uses->empty()) std::cout << "\n# " << section.title << "\n";
+        for (const auto &use : *section.uses)
+            std::cout << place(use.line) << " " << p.modules.local_name(p.modules.owners.at(use.line-1),use.owner)
+                      << ": " << source_line(use.line) << "\n";
+    }
+    if (!outside.empty()) {
+        std::cout << "\n# also imported by, add with --also to search\n";
+        const size_t limit = 5;
+        for (size_t i=0; i<outside.size() && i<limit; ++i) std::cout << outside[i] << "\n";
+        if (outside.size() > limit) std::cout << "and " << outside.size() - limit << " more\n";
+    }
+    if (!complete) std::cout << "\n# other programs were not fully searched\n";
 }
 
 #include "native_x64.hpp"
@@ -1245,7 +1570,7 @@ void usage() {
     std::cout << "Nave standalone compiler\n"
               << "  nave check FILE [--incremental]\n"
               << "  nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]\n"
-              << "  nave context FILE --unit NAME --edit [--json]\n"
+              << "  nave context FILE --unit NAME --edit [--also FILE] [--json]\n"
               << "  nave run FILE [--entry NAME] [--backend auto|native|c] [VALUES...]\n"
               << "  nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--incremental]\n";
 }
@@ -1260,7 +1585,7 @@ int main(int argc, char **argv) {
         if (argc < 3) throw Error("missing file");
         string path = argv[2], selected, entry = "Main", output, backend = "auto";
         bool deps = false, source = false, json = false, compact = false, incremental = false, edit = false;
-        vector<string> values;
+        vector<string> values, also;
         for (int i = 3; i < argc; ++i) {
             string a = argv[i];
             auto next = [&]() -> string {
@@ -1274,6 +1599,7 @@ int main(int argc, char **argv) {
             else if (command == "context" && a == "--json") json = true;
             else if (command == "context" && a == "--compact") compact = true;
             else if (command == "context" && a == "--edit") edit = true;
+            else if (command == "context" && a == "--also") also.push_back(next());
             else if ((command == "run" || command == "build") && a == "--entry") entry = next();
             else if ((command == "run" || command == "build") && a == "--backend") backend = next();
             else if (command == "build" && (a == "-o" || a == "--output")) output = next();
@@ -1281,7 +1607,8 @@ int main(int argc, char **argv) {
             else throw Error("unexpected argument " + a);
         }
         try {
-            Program program(path);
+            if (!also.empty() && !edit) throw Error("--also requires --edit");
+            Program program(path,also);
             fs::path cache;
             string cache_key;
             if (incremental) {
@@ -1295,6 +1622,8 @@ int main(int argc, char **argv) {
                 }
             }
             string code = compile(program);
+            // Edit context must stay available while a change is half done.
+            if (!problems.empty() && !edit) fail_with_problems();
             if (command == "check") {
                 if (incremental) save_cache(cache,cache_key);
                 std::cout << "OK\n"; return 0;
@@ -1303,21 +1632,25 @@ int main(int argc, char **argv) {
                 if (edit) {
                     if (selected.empty() || deps || source || compact)
                         throw Error("--edit requires --unit and can only be combined with --json");
-                    // Accept private units by the path::Name form used in context output.
-                    auto shown = std::find_if(program.modules.display_names.begin(),program.modules.display_names.end(),
-                        [&](const auto &item) { return item.second == selected; });
-                    selected = shown != program.modules.display_names.end() ? shown->first
-                                                                            : program.modules.resolve_root(selected);
-                    if (!program.units.count(selected)) throw Error("unknown unit " + selected);
+                    string found = program.modules.select(selected);
+                    if (!program.units.count(found) && !program.records.count(found)) {
+                        string other = program.modules.elsewhere(selected);
+                        // A declaration that could not be read has its own message.
+                        if (other.empty() && !problems.empty()) fail_with_problems();
+                        throw Error("unknown unit or record " + selected + (other.empty() ? "" : ", use " + other));
+                    }
+                    selected = found;
                     edit_context(program,selected,json); return 0;
                 }
                 if (compact && (!source || json)) throw Error("--compact requires --source and cannot be combined with --json");
+                string requested = selected;
                 if (!selected.empty()) selected = program.modules.resolve_root(selected);
-                if (!selected.empty() && !program.units.count(selected)) throw Error("unknown unit " + selected);
+                if (!selected.empty() && !program.units.count(selected)) throw Error("unknown unit " + requested);
                 context(program,selected,deps,source,json,compact); return 0;
             }
+            string requested = entry;
             entry = program.modules.resolve_root(entry);
-            if (!program.units.count(entry)) throw Error("unknown entry unit " + entry);
+            if (!program.units.count(entry)) throw Error("unknown entry unit " + requested);
             if (command == "build" && output.empty()) throw Error("build requires -o OUTPUT");
             if (backend != "auto" && backend != "native" && backend != "c")
                 throw Error("unknown backend " + backend);
@@ -1346,7 +1679,8 @@ int main(int argc, char **argv) {
             for (const auto &value : values) cmd += " " + shell_arg(value);
             return execute(cmd);
         } catch (const SourceError &) { throw; }
-          catch (const Error &e) { throw Error(path + ":" + e.what()); }
+          catch (const ProblemsError &) { throw; }
+          catch (const Error &e) { throw Error(path + ": " + e.what()); }
     } catch (const std::exception &e) {
         std::cerr << "nave: " << e.what() << "\n";
         return 1;
