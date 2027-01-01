@@ -1,4 +1,4 @@
-# Text helpers. Join currently uses repeated concatenation.
+# Text helpers.
 export unit IsEmpty
     text: Text
     out Bool
@@ -17,17 +17,7 @@ export unit Join
     values: List[Text]
     separator: Text
     out Text
-    var result = ""
-    var first = true
-    for value in values
-        if first
-            set result = value
-            set first = false
-        else
-            set result = result + separator + value
-        end
-    end
-    => result
+    => joinText(values, separator)
 end
 
 export unit JoinLines

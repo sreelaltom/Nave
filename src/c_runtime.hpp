@@ -62,6 +62,16 @@ struct TypeEmitter {
             code += "static " + e + " n_idx_" + tag + "(" + name + " x, long long i, const char *location) {\n";
             code += "    if (i < 0 || i >= x.len) { fprintf(stderr, \"nave:%s: list index out of bounds\\n\", location); exit(1); }\n";
             code += "    return x.data[i];\n}\n";
+            if (t == "List[Text]") {
+                code += "static const char *n_join_text(" + name + " x, const char *sep) {\n";
+                code += "    size_t n = 0, s = strlen(sep);\n";
+                code += "    for (long long i=0; i<x.len; ++i) n += strlen(x.data[i]) + (i ? s : 0);\n";
+                code += "    char *out = (char *)n_alloc(n+1), *p = out;\n";
+                code += "    for (long long i=0; i<x.len; ++i) {\n";
+                code += "        if (i) { memcpy(p,sep,s); p += s; }\n";
+                code += "        size_t len = strlen(x.data[i]); memcpy(p,x.data[i],len); p += len;\n";
+                code += "    } *p = 0; return out;\n}\n";
+            }
             code += "static void n_print_" + tag + "(" + name + " x) {\n";
             code += "    putchar('['); for (long long i=0; i<x.len; ++i) { if (i) fputs(\", \",stdout); ";
             code += "n_print_" + mangle(elem) + "(x.data[i]); } putchar(']');\n}\n";

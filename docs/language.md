@@ -66,6 +66,8 @@ List literals infer their element type. Use `List[Int]()` for an empty list or `
 
 A `for` loop visits each element in order. The loop variable is local and immutable. Lists and record fields cannot be modified in place.
 
+`joinText(values, separator)` takes a `List[Text]` and a `Text` separator. It returns the joined text, with an empty result for an empty list. The runtime allocates the result once. The standard library exposes this operation as `std.text.Join` through a relative module import.
+
 ## Local values and decisions
 
 `let` binds an immutable local value. `var` binds a mutable local value, and `set` assigns to it without changing its type. A binding cannot be redeclared in its scope. Bindings introduced inside a branch or loop do not escape it.

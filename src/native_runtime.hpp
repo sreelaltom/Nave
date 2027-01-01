@@ -101,10 +101,51 @@
         }
         b({0xc9,0xc3});
     }
+    void runtime_join_text() {
+        label("runtime:join-text");
+        b({0x55,0x48,0x89,0xe5,0x48,0x83,0xec,80});
+        // list, separator, separator length, index, total length, output,
+        // cursor, current text and current length occupy consecutive slots.
+        b({0x48,0x89,0x7d,0xf8,0x48,0x89,0x75,0xf0,0x48,0x89,0xf7});
+        call("runtime:strlen"); store(-24);
+        b({0x31,0xc0}); store(-32); store(-40);
+        string measure = fresh(), measured = fresh(), no_sep = fresh();
+        auto index_test = [&](const string &done) {
+            load(-32); b({0x48,0x89,0xc1}); load(-8);
+            b({0x48,0x3b,0x08}); condition(0x8d,done);
+        };
+        auto element = [&]() {
+            load(-32); b({0x48,0x89,0xc1}); load(-8);
+            b({0x48,0x8b,0x7c,0xc8,0x08});
+        };
+        auto increment = [&]() { b({0x48,0xff,0x45,0xe0}); };
+        label(measure); index_test(measured);
+        load(-32); b({0x48,0x85,0xc0}); condition(0x84,no_sep);
+        load(-40); b({0x48,0x03,0x45,0xe8}); store(-40);
+        label(no_sep); element(); call("runtime:strlen");
+        b({0x48,0x03,0x45,0xd8}); store(-40);
+        increment(); jump(measure);
+        label(measured);
+        load(-40); b({0x48,0xff,0xc0,0x48,0x89,0xc7});
+        call("runtime:alloc"); store(-48); store(-56);
+        b({0x31,0xc0}); store(-32);
+        string copy = fresh(), done = fresh(), copy_item = fresh();
+        label(copy); index_test(done);
+        load(-32); b({0x48,0x85,0xc0}); condition(0x84,copy_item);
+        load(-56); b({0x48,0x89,0xc7,0x48,0x8b,0x75,0xf0,0x48,0x8b,0x55,0xe8});
+        call("runtime:memcpy");
+        b({0x48,0x03,0x45,0xe8}); store(-56);
+        label(copy_item); element();
+        b({0x48,0x89,0x7d,0xc0}); call("runtime:strlen"); store(-72);
+        load(-56); b({0x48,0x89,0xc7,0x48,0x8b,0x75,0xc0,0x48,0x8b,0x55,0xb8});
+        call("runtime:memcpy"); b({0x48,0x03,0x45,0xb8}); store(-56);
+        increment(); jump(copy);
+        label(done); load(-56); b({0xc6,0x00,0x00}); load(-48); b({0xc9,0xc3});
+    }
     void emit_runtime(const string &root_type, const Program &p) {
         for (const string name : {"malloc","free","strlen","memcpy","strcmp","printf"})
             lib_wrapper(name);
-        runtime_alloc(); runtime_concat();
+        runtime_alloc(); runtime_concat(); runtime_join_text();
         std::set<string> types = {"Text"};
         collect_print_type(root_type,p,types);
         for (const auto &t : types) print_type(t,p);

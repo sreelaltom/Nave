@@ -46,7 +46,7 @@ bool identifier(const string &s) {
     return std::all_of(s.begin(), s.end(), ident_char);
 }
 const std::set<string> reserved = {"unit","out","end","let","if","else","uses",
-                                  "true","false","not","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","import","export","as"};
+                                  "true","false","not","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","import","export","as"};
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
 }
@@ -468,6 +468,18 @@ struct Expression {
         if (t == "true" || t == "false") return {"Bool",t == "true" ? "1" : "0",{{"const",t == "true" ? "1" : "0"}}};
         if (identifier(t)) {
             if (take("(")) {
+                if (t == "joinText") {
+                    Value values = compare();
+                    expect(",");
+                    Value separator = compare();
+                    expect(")");
+                    if (values.type != "List[Text]" || separator.type != "Text")
+                        fail(line,"joinText requires List[Text] and Text");
+                    program.used_types.insert(values.type);
+                    unit.needs_runtime = true;
+                    return {"Text","n_join_text(" + values.code + ", " + separator.code + ")",
+                            raw_ir(values,separator,"join-text")};
+                }
                 if (t == "size") {
                     Value value = compare();
                     expect(")");

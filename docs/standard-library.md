@@ -38,7 +38,7 @@ Import `std/text.nave` using a relative path. See [the text example](../examples
 | `Join(values, separator)` | Joins a `List[Text]`, inserting the separator between elements. An empty list produces empty text. |
 | `JoinLines(values)` | Joins elements with a newline. |
 
-`Join` currently concatenates repeatedly. Large inputs can incur quadratic copying and allocation. Searching, splitting, formatting and a bulk join runtime operation remain planned.
+`Join` uses the `joinText` runtime operation to measure the result and allocate it once. Searching, splitting and formatting remain planned.
 
 Run `python3 benchmarks/std_text.py` after `make` to measure a small context example and local join timings. Optional `tiktoken` provides token counts. The [recorded results](../benchmarks/std-text-results.json) include process startup time and do not establish general performance or AI comprehension.
 
