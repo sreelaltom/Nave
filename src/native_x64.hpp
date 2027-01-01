@@ -130,7 +130,7 @@ struct X64 {
         }
         return out;
     }
-    void emit_ops(const vector<Op> &input, const std::map<string,int32_t> &slots, const Program &p) {
+    void emit_ops(const vector<Op> &input, const std::map<string,int32_t> &slots, Program &p) {
         const auto ops = fold_constants(input);
         if (ops.empty()) throw NativeUnsupported("direct backend does not support Text, records or lists");
         for (size_t i=0; i<ops.size(); ++i) {
@@ -147,12 +147,39 @@ struct X64 {
                         load(slots.at(op.arg));
                         if (operation == "+") b({0x48,0x05});
                         else if (operation == "-") b({0x48,0x2d});
+                        else if (operation == "*" && immediate == 0) {
+                            b({0x31,0xc0}); push(); i += 2; continue;
+                        }
+                        else if (operation == "*" && (immediate & (immediate-1)) == 0) {
+                            unsigned shift = 0;
+                            while ((uint64_t(1) << shift) != immediate) ++shift;
+                            if (shift) b({0x48,0xc1,0xe0,static_cast<uint8_t>(shift)});
+                            push(); i += 2; continue;
+                        }
                         else if (operation == "*") b({0x48,0x69,0xc0});
                         else b({0x48,0x3d});
                         number(immediate,4);
                         if (!arithmetic) b({0x0f,cc.at(operation),0xc0,0x0f,0xb6,0xc0});
                         push(); i += 2; continue;
                     }
+                }
+            }
+            // Keep scalar operands in registers and use the second local
+            // directly from memory, avoiding two stack temporaries.
+            if (op.kind == "load" && i+2 < ops.size() && ops[i+1].kind == "load") {
+                const string &operation = ops[i+2].kind;
+                static const std::map<string,uint8_t> cc = {
+                    {"==",0x94},{"!=",0x95},{"<",0x9c},{"<=",0x9e},{">",0x9f},{">=",0x9d}};
+                bool arithmetic = operation == "+" || operation == "-" || operation == "*";
+                if (arithmetic || cc.count(operation)) {
+                    load(slots.at(op.arg));
+                    if (operation == "+") b({0x48,0x03,0x85});
+                    else if (operation == "-") b({0x48,0x2b,0x85});
+                    else if (operation == "*") b({0x48,0x0f,0xaf,0x85});
+                    else b({0x48,0x3b,0x85});
+                    number(static_cast<uint32_t>(slots.at(ops[i+1].arg)),4);
+                    if (!arithmetic) b({0x0f,cc.at(operation),0xc0,0x0f,0xb6,0xc0});
+                    push(); i += 2; continue;
                 }
             }
             if (op.kind == "const" || op.kind == "float") { imm(std::stoull(op.arg)); push(); }
@@ -186,11 +213,41 @@ struct X64 {
             } else if (op.kind == "concat") {
                 b({0x5b}); pop(); push(); b({0x53});
                 call("runtime:concat"); adjust_stack(16); push();
+            } else if (op.kind == "join-text") {
+                pop(); b({0x48,0x89,0xc6}); pop(); b({0x48,0x89,0xc7});
+                call("runtime:join-text"); push();
             } else if (op.kind == "text==" || op.kind == "text!=") {
                 b({0x5e,0x5f}); call("runtime:strcmp");
                 b({0x85,0xc0,0x0f,static_cast<uint8_t>(op.kind == "text==" ? 0x94 : 0x95),0xc0,0x0f,0xb6,0xc0}); push();
             }
             else if (op.kind == "call") {
+                Unit &target = p.units.at(op.arg);
+                if (target.body.size() == 1 && target.body[0].kind == "return" &&
+                    (target.output == "Int" || target.output == "Bool")) {
+                    Env parameters;
+                    for (const auto &arg : target.inputs) parameters[arg.first] = arg.second;
+                    // Expression only reads the declared parameters. Restrict
+                    // inlining to scalar, side-effect-free operations.
+                    auto value = Expression(target.body[0].expr,target.body[0].line,
+                        parameters,target,p).evaluate();
+                    static const std::set<string> pure = {
+                        "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not"};
+                    bool eligible = !value.ir.empty() && value.ir.size() <= 16 &&
+                        value.type == target.output;
+                    for (const auto &part : value.ir) if (!pure.count(part.kind)) eligible = false;
+                    if (eligible) {
+                        std::map<string,int32_t> args;
+                        for (size_t j=0; j<target.inputs.size(); ++j)
+                            args[target.inputs[j].first] = static_cast<int32_t>(8 + 8*(target.inputs.size()-1-j));
+                        b({0x55,0x48,0x89,0xe5});
+                        emit_ops(value.ir,args,p);
+                        pop();
+                        b({0x5d});
+                        adjust_stack(8*target.inputs.size());
+                        push();
+                        continue;
+                    }
+                }
                 call("unit:" + op.arg);
                 auto size = p.units.at(op.arg).inputs.size() * 8;
                 if (size) { b({0x48,0x81,0xc4}); number(size,4); }
@@ -244,10 +301,31 @@ struct X64 {
         locals += 8;
         return -locals;
     }
+    static bool mentions(const vector<Stmt> &body, size_t start, const string &name) {
+        for (size_t i=start; i<body.size(); ++i) {
+            const auto &s = body[i];
+            for (size_t j=0; j<s.expr.size();) {
+                if (!ident_start(s.expr[j])) { ++j; continue; }
+                size_t begin = j++;
+                while (j<s.expr.size() && ident_char(s.expr[j])) ++j;
+                if (s.expr.substr(begin,j-begin) == name) return true;
+            }
+            if (s.name == name || mentions(s.yes,0,name) || mentions(s.no,0,name)) return true;
+        }
+        return false;
+    }
     void block(const vector<Stmt> &body, std::map<string,int32_t> slots, Env env,
                Unit &u, Program &p, int32_t &locals) {
-        for (const auto &s : body) {
+        for (size_t statement=0; statement<body.size(); ++statement) {
+            const auto &s = body[statement];
             Value v = Expression(s.expr,s.line,env,u,p).evaluate();
+            if (s.kind == "let" && !v.ir.empty() && !mentions(body,statement+1,s.name)) {
+                static const std::set<string> pure = {
+                    "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not"};
+                bool removable = true;
+                for (const auto &part : v.ir) if (!pure.count(part.kind)) removable = false;
+                if (removable) continue;
+            }
             if (s.kind == "if") {
                 auto condition_ir = fold_constants(v.ir);
                 if (condition_ir.size() == 1 && condition_ir[0].kind == "const") {
@@ -258,6 +336,18 @@ struct X64 {
             }
             if (s.kind == "return") v.ir = convert_ir(v,u.output);
             if (s.kind == "set") v.ir = convert_ir(v,env.at(s.name));
+            if (s.kind == "return" && !v.ir.empty() &&
+                v.ir.back().kind == "call" && v.ir.back().arg == u.name) {
+                v.ir.pop_back();
+                if (!v.ir.empty()) emit_ops(v.ir,slots,p);
+                // Arguments have all been evaluated before replacing any input.
+                for (size_t i=u.inputs.size(); i>0; --i) {
+                    pop();
+                    store(slots.at(u.inputs[i-1].first));
+                }
+                jump("tail:" + u.name);
+                continue;
+            }
             emit_ops(v.ir,slots,p);
             pop();
             if (s.kind == "let" || s.kind == "var") {
@@ -281,7 +371,7 @@ struct X64 {
                 inner_slots[s.name] = item;
                 inner_env[s.name] = element_type(v.type);
                 block(s.yes,inner_slots,inner_env,u,p,locals);
-                load(index); b({0x48,0xff,0xc0}); store(index);
+                b({0x48,0xff,0x85}); number(static_cast<uint32_t>(index),4);
                 jump(loop); label(end);
             } else {
                 string otherwise = fresh(), end = fresh();
@@ -298,6 +388,7 @@ struct X64 {
         label("unit:" + u.name);
         b({0x55,0x48,0x89,0xe5,0x48,0x81,0xec});
         size_t allocation = bytes.size(); number(0,4);
+        label("tail:" + u.name);
         std::map<string,int32_t> slots;
         Env env;
         for (size_t i = 0; i < u.inputs.size(); ++i) {

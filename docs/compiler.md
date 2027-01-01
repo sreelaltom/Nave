@@ -60,4 +60,6 @@ Incremental checking and building are opt-in. A sidecar `.nave-cache` file recor
 
 The Linux x86-64 backend folds constant integer and Boolean expressions and removes branches with a constant condition. Both branches are type checked before native emission. Integer folding follows the language's wrapping arithmetic. Decimal expressions, function calls and runtime operations are left intact.
 
-This pass does not yet provide general dead-code elimination, function inlining or register allocation. Recursive Fibonacci mostly exercises calls and dynamic values, so it should not be used to measure the benefit of constant folding.
+The backend also removes unused scalar local bindings with pure expressions, inlines small scalar return expressions, and converts direct self-tail calls into jumps. It reuses registers for selected scalar expressions and uses shifts for multiplication by powers of two. General register allocation and broader loop optimization remain planned.
+
+Recursive Fibonacci mostly exercises calls and dynamic values, so it should not be used to measure the benefit of constant folding.
