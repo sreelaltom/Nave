@@ -385,6 +385,9 @@ struct X64 {
         }
     }
     void function(Unit &u, Program &p) {
+        // Start each unit on a cache line, so speed does not depend on the size
+        // of preceding code. The code segment itself is page aligned.
+        while (bytes.size() % 64) b({0xcc});
         label("unit:" + u.name);
         b({0x55,0x48,0x89,0xe5,0x48,0x81,0xec});
         size_t allocation = bytes.size(); number(0,4);
