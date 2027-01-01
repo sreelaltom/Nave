@@ -9,7 +9,7 @@ field      := name ":" type NL
 unit       := "unit" name NL input* uses? output (block | external) "end" NL
 input      := name ":" type NL
 uses       := "uses" ("nothing" | capability ("," capability)*) NL
-capability := "console" | "files" | "clock" | "native"
+capability := "console" | "files" | "network" | "clock" | "native"
 output     := "out" type NL
 external   := "from" '"nave"' "call" name NL
             | "from" '"' library '"' "call" kind name NL

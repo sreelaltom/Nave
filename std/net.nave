@@ -1,0 +1,269 @@
+import "core.nave" as core
+import "encoding.nave" as encoding
+
+unit StartListen
+    host: Text
+    port: Int
+    uses network
+    out Int
+    from "nave" call net_listen
+end
+
+unit ListenPort
+    id: Int
+    uses network
+    out Int
+    from "nave" call net_port
+end
+
+unit TakeClient
+    id: Int
+    timeout: Int
+    uses network
+    out Int
+    from "nave" call net_accept
+end
+
+unit StartConnect
+    host: Text
+    port: Int
+    timeout: Int
+    uses network
+    out Int
+    from "nave" call net_connect
+end
+
+unit Address
+    id: Int
+    uses network
+    out Text
+    from "nave" call net_peer
+end
+
+unit TakeText
+    id: Int
+    limit: Int
+    timeout: Int
+    uses network
+    out Text
+    from "nave" call net_receive
+end
+
+unit TakeHex
+    id: Int
+    limit: Int
+    timeout: Int
+    uses network
+    out Text
+    from "nave" call net_receive_hex
+end
+
+unit TakeLine
+    id: Int
+    limit: Int
+    timeout: Int
+    uses network
+    out Text
+    from "nave" call net_receive_line
+end
+
+unit PutText
+    id: Int
+    text: Text
+    timeout: Int
+    uses network
+    out Bool
+    from "nave" call net_send
+end
+
+unit PutHex
+    id: Int
+    hex: Text
+    timeout: Int
+    uses network
+    out Bool
+    from "nave" call net_send_hex
+end
+
+unit End
+    id: Int
+    uses network
+    out Bool
+    from "nave" call net_close
+end
+
+# The message of the last failed operation, or empty text.
+unit Problem
+    uses nothing
+    out Text
+    from "nave" call last_error
+end
+
+# A place where clients can connect.
+export record Listener
+    id: Int
+    port: Int
+end
+
+# A TCP connection. timeout is in milliseconds and holds for each operation.
+# Change it with Connection(connection, timeout: 5000).
+export record Connection
+    id: Int
+    timeout: Int
+end
+
+export record ResultListener
+    ok: Bool
+    value: Listener
+    error: Text
+end
+
+export record ResultConnection
+    ok: Bool
+    value: Connection
+    error: Text
+end
+
+unit Place
+    host: Text
+    port: Int
+    out Text
+    => host + ":" + toText(port) + ": "
+end
+
+unit Opened
+    id: Int
+    place: Text
+    out ResultConnection
+    if id == 0
+        => ResultConnection(false, Connection(0, 0), place + Problem())
+    end
+    => ResultConnection(true, Connection(id, 30000), "")
+end
+
+# Host "127.0.0.1" accepts only clients on this computer and "0.0.0.0" accepts all.
+# Port 0 lets the system choose, and the listener holds the port it chose.
+export unit Listen
+    host: Text
+    port: Int
+    uses network
+    out ResultListener
+    let id = StartListen(host, port)
+    if id == 0
+        => ResultListener(false, Listener(0, 0), Place(host, port) + Problem())
+    end
+    let chosen = ListenPort(id)
+    => ResultListener(true, Listener(id, chosen), "")
+end
+
+# Waits for the next client, for at most timeout milliseconds.
+export unit Accept
+    listener: Listener
+    timeout: Int
+    uses network
+    out ResultConnection
+    let id = TakeClient(listener.id, timeout)
+    => Opened(id, "")
+end
+
+export unit Connect
+    host: Text
+    port: Int
+    uses network
+    out ResultConnection
+    let id = StartConnect(host, port, 30000)
+    => Opened(id, Place(host, port))
+end
+
+# The address of the other side, such as "127.0.0.1", or "" when it is unknown.
+export unit Peer
+    connection: Connection
+    uses network
+    out Text
+    => Address(connection.id)
+end
+
+unit Checked
+    text: Text
+    out core.ResultText
+    let error = Problem()
+    if error != ""
+        => core.ErrText(error)
+    end
+    => core.OkText(text)
+end
+
+# What has arrived, at most 64 KB. It can be a part of what was sent, or several parts together.
+# The error is "end of input" when the other side has finished.
+export unit Receive
+    connection: Connection
+    uses network
+    out core.ResultText
+    let text = TakeText(connection.id, 65536, connection.timeout)
+    => Checked(text)
+end
+
+# One line without its line break, at most 1 MB.
+export unit ReceiveLine
+    connection: Connection
+    uses network
+    out core.ResultText
+    let line = TakeLine(connection.id, 1048576, connection.timeout)
+    => Checked(line)
+end
+
+# Like Receive, for data that is not text.
+export unit ReceiveBytes
+    connection: Connection
+    uses network
+    out encoding.ResultBytes
+    let hex = TakeHex(connection.id, 65536, connection.timeout)
+    let error = Problem()
+    if error != ""
+        => encoding.ResultBytes(false, List[Int](), error)
+    end
+    => encoding.FromHex(hex)
+end
+
+unit Sent
+    ok: Bool
+    out core.ResultBool
+    if ok
+        => core.OkBool(true)
+    end
+    => core.ErrBool(Problem())
+end
+
+export unit Send
+    connection: Connection
+    text: Text
+    uses network
+    out core.ResultBool
+    let ok = PutText(connection.id, text, connection.timeout)
+    => Sent(ok)
+end
+
+export unit SendBytes
+    connection: Connection
+    bytes: List[Int]
+    uses network
+    out core.ResultBool
+    let ok = PutHex(connection.id, encoding.ToHex(bytes), connection.timeout)
+    => Sent(ok)
+end
+
+# Gives false when the connection was closed before.
+export unit Close
+    connection: Connection
+    uses network
+    out Bool
+    => End(connection.id)
+end
+
+# Stops accepting clients. Connections that were accepted stay open.
+export unit StopListening
+    listener: Listener
+    uses network
+    out Bool
+    => End(listener.id)
+end

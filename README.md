@@ -29,7 +29,7 @@ On Windows, a compatible C++ compiler can build the bootstrap directly with `c++
 - [Getting started](docs/getting-started.md) builds a first program step by step.
 - [Language reference](docs/language.md) describes every feature with examples.
 - [Standard library](docs/standard-library.md) lists every library unit with an example.
-- [Interoperability](docs/interoperability.md) explains how programs reach files, the console and C libraries.
+- [Interoperability](docs/interoperability.md) explains how programs reach files, the console, the network and C libraries.
 - [Documentation index](docs/README.md) also covers the grammar, compiler and AI guides.
 
 The test suite runs the examples in the first three documents. Update these documents alongside language changes.
@@ -97,6 +97,39 @@ nave run examples/interop/zlib.nave README.md
 
 External units call functions in C libraries. Capabilities make effects visible but are not a sandbox. See [Interoperability](docs/interoperability.md).
 
+## HTTP servers
+
+A server waits for a request, answers it and repeats with its new state.
+
+```nave
+import "std/http.nave" as http
+
+unit Serve
+    server: http.Server
+    visits: Int
+    uses network
+    out Text
+    let request = http.Next(server)
+    if not request.ok
+        => request.error
+    end
+    do http.Respond(request.value, http.Reply(200, "Visit " + toText(visits)))
+    => Serve(server, visits + 1)
+end
+
+unit Main
+    uses network
+    out Text
+    let server = http.Listen("127.0.0.1", 8080)
+    if not server.ok
+        => server.error
+    end
+    => Serve(server.value, 1)
+end
+```
+
+The [example backend](examples/backend) is a JSON API that keeps tasks in a file. HTTPS is not supported, so a public server needs another server in front of it. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits.
+
 ## AI context
 
 ```sh
@@ -109,7 +142,7 @@ To change one unit or record, ask for its edit context. It contains the source, 
 nave context examples/std/report.nave --unit Row --edit
 ```
 
-Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, time, JSON and exact numbers.
+Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, time, JSON and exact numbers.
 
 Without `--edit`, the command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
 
@@ -204,7 +237,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 #### Application libraries planned for later milestones
 
-- [ ] `std.net` and `std.http` — networking and HTTP client/server support for v0.6.
+- [x] `std.net`, `std.url` and `std.http` — TCP connections, URLs, and an HTTP server and client.
 - [ ] `db` packages — database drivers and query interfaces using existing libraries where useful.
 - [ ] `web` packages — browser integration and frontend utilities for v0.7.
 - [ ] `ui` packages — desktop interface bindings and application components for v0.8.
@@ -224,10 +257,11 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 ### v0.6 — Backend applications
 
-- [ ] Add a standard library for common application tasks.
-- [ ] Add HTTP server and API support.
-- [ ] Build and test a small backend example.
-- [ ] Benchmark native execution time, memory use and compilation time.
+- [x] Add a standard library for common backend tasks: HTTP, URLs, JSON, files, time and exact numbers. Databases are listed above.
+- [x] Add HTTP server and API support.
+- [x] Build and test a small [backend example](examples/backend).
+- [x] Benchmark native execution time, memory use and compilation time.
+- [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications
 

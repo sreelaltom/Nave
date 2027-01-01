@@ -1,0 +1,168 @@
+import "../../std/core.nave" as core
+import "../../std/json.nave" as json
+import "../../std/text.nave" as text
+
+export record Task
+    id: Int
+    title: Text
+    done: Bool
+end
+
+# next is the id for the next new task.
+export record Tasks
+    items: List[Task]
+    next: Int
+end
+
+export record ResultTask
+    ok: Bool
+    value: Task
+    error: Text
+end
+
+export record ResultTasks
+    ok: Bool
+    value: Tasks
+    error: Text
+end
+
+export unit Empty
+    out Tasks
+    => Tasks(List[Task](), 1)
+end
+
+export unit Add
+    tasks: Tasks
+    title: Text
+    out Tasks
+    let task = Task(tasks.next, title, false)
+    => Tasks(append(tasks.items, task), tasks.next + 1)
+end
+
+export unit Find
+    tasks: Tasks
+    id: Int
+    out ResultTask
+    for task in tasks.items
+        if task.id == id
+            => ResultTask(true, task, "")
+        end
+    end
+    => ResultTask(false, Task(0, "", false), "no task " + toText(id))
+end
+
+# Puts a task in the place of the one with the same id.
+export unit Update
+    tasks: Tasks
+    changed: Task
+    out Tasks
+    var items = List[Task]()
+    for task in tasks.items
+        if task.id == changed.id
+            set items = append(items, changed)
+        else
+            set items = append(items, task)
+        end
+    end
+    => Tasks(tasks, items: items)
+end
+
+export unit Remove
+    tasks: Tasks
+    id: Int
+    out Tasks
+    var items = List[Task]()
+    for task in tasks.items
+        if not (task.id == id)
+            set items = append(items, task)
+        end
+    end
+    => Tasks(tasks, items: items)
+end
+
+export unit ShowTask
+    task: Task
+    out Text
+    let id = json.Field("id", toText(task.id))
+    let title = json.Field("title", json.Quote(task.title))
+    => json.Object([id, title, json.Field("done", toText(task.done))])
+end
+
+export unit ShowItems
+    items: List[Task]
+    out Text
+    var shown = List[Text]()
+    for task in items
+        set shown = append(shown, ShowTask(task))
+    end
+    => json.Array(shown)
+end
+
+export unit ToFile
+    tasks: Tasks
+    out Text
+    => json.Object([json.Field("next", toText(tasks.next)), json.Field("tasks", ShowItems(tasks.items))]) + "\n"
+end
+
+unit Bad
+    error: Text
+    out ResultTasks
+    => ResultTasks(false, Empty(), error)
+end
+
+unit ReadTask
+    document: json.Document
+    position: Int
+    out ResultTask
+    let id = json.Member(document, position, "id")
+    let title = json.Member(document, position, "title")
+    let done = json.Member(document, position, "done")
+    if not (id.present and title.present and done.present)
+        => ResultTask(false, Task(0, "", false), "id, title or done is missing")
+    end
+    let number = text.ParseInt(document.nodes[id.value].value)
+    let name = document.nodes[title.value]
+    let state = document.nodes[done.value]
+    if not number.ok or name.kind != "text" or state.kind != "bool"
+        => ResultTask(false, Task(0, "", false), "id, title or done is invalid")
+    end
+    => ResultTask(true, Task(number.value, name.value, state.value == "true"), "")
+end
+
+export unit FromFile
+    content: Text
+    out ResultTasks
+    let parsed = json.Parse(content)
+    let document = parsed.value
+    if not parsed.ok
+        => Bad(parsed.error)
+    end
+    let next = json.IntAt(document, "next")
+    let list = json.Find(document, "tasks")
+    if not next.ok or not list.present
+        => Bad("next or tasks is missing")
+    end
+    var items = List[Task]()
+    for position in json.Children(document, list.value)
+        let task = ReadTask(document, position)
+        if not task.ok
+            => Bad("task " + toText(size(items)) + ": " + task.error)
+        end
+        set items = append(items, task.value)
+    end
+    => ResultTasks(true, Tasks(items, next.value), "")
+end
+
+# Checks a title that a client sent.
+export unit CheckTitle
+    title: core.ResultText
+    out core.ResultText
+    if not title.ok
+        => core.ErrText("title must be a text")
+    end
+    let trimmed = text.Trim(title.value)
+    if trimmed == "" or size(trimmed) > 200
+        => core.ErrText("title must have 1 to 200 characters")
+    end
+    => core.OkText(trimmed)
+end

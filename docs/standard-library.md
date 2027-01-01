@@ -9,6 +9,9 @@ The standard library is a set of modules in the `std` directory. They are writte
 - [Encoding](#encoding) converts between Text, bytes, hexadecimal and Base64.
 - [IO](#io) reads standard input, writes to the console and works with open files.
 - [FS](#fs) reads, writes and manages files and directories, and handles paths.
+- [HTTP](#http) answers and sends HTTP requests.
+- [URL](#url) splits, escapes and builds URLs and queries.
+- [Net](#net) connects programs over TCP.
 - [Time](#time) reads clocks and converts dates and durations.
 - [JSON](#json) parses and writes JSON.
 - [Exact](#exact) calculates with exact base-10 numbers, such as amounts of money.
@@ -305,6 +308,7 @@ Units above `JoinPath` need `uses files`. Paths are relative to the working dire
 | --- | --- | --- | --- |
 | `Read(path)` | A whole UTF-8 file | `fs.Read("no.txt")` | `{ok: false, value: , error: no.txt: No such file or directory}` |
 | `Write(path, content)` | Creates or replaces a file. Gives the number of bytes | `fs.Write("new.txt", "é")` | `{ok: true, value: 2, error: }` |
+| `Replace(path, content)` | Replaces a file in one step, so that a crash leaves the old content or the new. Gives the path | `fs.Replace("notes.txt", "x")` | `{ok: true, value: notes.txt, error: }` |
 | `Append(path, content)` | Adds to the end of a file, or creates it | `fs.Append("notes.txt", "x")` | `{ok: true, value: 1, error: }` |
 | `ReadBytes(path)` | A whole file as `encoding.ResultBytes` | `fs.ReadBytes("notes.txt")` | `{ok: true, value: [111, 110, 101, 10, 116, 119, 111, 10], error: }` |
 | `WriteBytes(path, bytes)` | Creates or replaces a file | `fs.WriteBytes("new.bin", [0, 255])` | `{ok: true, value: 2, error: }` |
@@ -322,7 +326,135 @@ Units above `JoinPath` need `uses files`. Paths are relative to the working dire
 | `Parent(path)` | The part before the last slash | `fs.Parent("logs/a.txt")` | `logs` |
 | `Extension(path)` | The last dot of the name and what follows | `fs.Extension("logs/a.txt")` | `.txt` |
 
-`Write` replaces a file in place, so a crash or a full disk can leave it incomplete. Write to another name and use `Remove` and `Rename` when that matters. `Read` loads the whole file. Use [IO](#io) to read a large file line by line, which only keeps the lines that the program still uses.
+`Write` replaces a file in place, so a crash or a full disk can leave it incomplete. Use `Replace` when that matters. It writes to the path with `.part` added, waits until the system has stored the content, and then renames it. `Read` loads the whole file. Use [IO](#io) to read a large file line by line, which only keeps the lines that the program still uses.
+
+## HTTP
+
+A server waits for requests with `Next` and answers each one with `Respond`. Units that wait or send need `uses network`. The others only calculate.
+
+| Record | Fields |
+| --- | --- |
+| `Request` | `method`, `path` and `query` (Text, as sent, without the `?`), `headers`, `body: Text`, and `id` for the library |
+| `Response` | `status: Int`, `headers`, `body: Text` |
+| `Header` | `name: Text`, `value: Text`. Received names have small letters |
+| `Server` | `id`, `port: Int`, and `limit: Int`, the largest request body in bytes, first 1048576 |
+| `Call` | `method`, `url`, `headers`, `body`, `timeout: Int` in milliseconds, and `limit: Int`, the largest response body in bytes |
+
+`ResultServer`, `ResultRequest` and `ResultResponse` have the fields `ok`, `value` and `error`. In the examples, `server` is the result of `http.Listen("127.0.0.1", 0)` and `request` of `http.Next(server.value)`.
+
+| Unit | Behavior | Example | Result |
+| --- | --- | --- | --- |
+| `Listen(host, port)` | Starts a server. Host `127.0.0.1` accepts only this computer and `0.0.0.0` accepts all. Port 0 lets the system choose | `http.Listen("127.0.0.1", 0)` | The server as a `ResultServer` |
+| `Next(server)` | Waits for a complete request from any client. Fails only when the server cannot go on | `http.Next(server.value)` | The request as a `ResultRequest` |
+| `Respond(request, response)` | Sends the answer. Gives false when the client has gone or the request was answered before | `http.Respond(request.value, http.Reply(200, "hi"))` | Sends a response, then gives true |
+| `Close(server)` | Stops the server and closes its connections | `http.Close(server.value)` | Stops, then gives true |
+| `QueryOf(request, name)` | The first decoded value of a name in the query, as a `MaybeText` | `http.QueryOf(http.Request(1, "GET", "/find", "q=a+b", List[http.Header](), ""), "q")` | `{present: true, value: a b}` |
+| `HeaderOf(headers, name)` | The first header with a name in any case, as a `MaybeText` | `http.HeaderOf([http.Header("accept", "text/html")], "Accept")` | `{present: true, value: text/html}` |
+| `Reply(status, body)` | A response with plain text | `http.Reply(200, "hi")` | `{status: 200, headers: [{name: Content-Type, value: text/plain; charset=utf-8}], body: hi}` |
+| `ReplyJson(status, json)` | A response with a finished JSON document | `http.ReplyJson(404, "{}")` | `{status: 404, headers: [{name: Content-Type, value: application/json}], body: {}}` |
+| `WithHeader(response, name, value)` | Adds a header | `http.WithHeader(http.Response(303, List[http.Header](), ""), "Location", "/")` | `{status: 303, headers: [{name: Location, value: /}], body: }` |
+| `Get(url)` | Requests a URL. Every status is `ok: true` | `http.Get("http://127.0.0.1:8080/")` | The response as a `ResultResponse` |
+| `PostJson(url, json)` | Sends a JSON document | `http.PostJson("http://127.0.0.1:8080/", "{}")` | The response as a `ResultResponse` |
+| `NewCall(method, url)` | A request to change before `Send`, with a timeout of 30 seconds and a limit of 10 MB | `http.NewCall("PUT", "http://a.example/")` | `{method: PUT, url: http://a.example/, headers: [], body: , timeout: 30000, limit: 10485760}` |
+| `Send(outgoing)` | Sends a `Call` and waits for the response | `http.Send(http.Call(http.NewCall("PUT", "http://127.0.0.1:8080/"), body: "x", timeout: 5000))` | The response as a `ResultResponse` |
+
+A server is a unit that returns a call to itself and passes its state along. Decide on the answer in a unit without `uses`, as it can be tested without a server.
+
+```nave args="true"
+import "std/http.nave" as http
+
+unit Route
+    request: http.Request
+    visits: Int
+    out http.Response
+    if request.path == "/"
+        => http.Reply(200, "Visit " + toText(visits))
+    end
+    => http.Reply(404, "Not found")
+end
+
+unit Serve
+    server: http.Server
+    visits: Int
+    uses network
+    out Text
+    let request = http.Next(server)
+    if not request.ok
+        => request.error
+    end
+    do http.Respond(request.value, Route(request.value, visits))
+    => Serve(server, visits + 1)
+end
+
+unit Main
+    test: Bool
+    uses network
+    out Text
+    if test
+        let request = http.Request(0, "GET", "/", "", List[http.Header](), "")
+        => Route(request, 3).body
+    end
+    let server = http.Listen("127.0.0.1", 8080)
+    if not server.ok
+        => server.error
+    end
+    => Serve(server.value, 1)
+end
+```
+
+```output
+Visit 3
+```
+
+The [example backend](../examples/backend) is a larger server, with a JSON API that keeps its data in a file.
+
+What the library does by itself:
+
+- It keeps connections open between requests, accepts chunked bodies, answers `Expect: 100-continue`, and adds `Content-Length` and `Connection`. Responses to `HEAD` have no body.
+- It refuses requests that are not valid, with status 400, 417, 501 or 505, and closes the connection. This includes messages that another program could read differently, such as two lengths or line feeds without a carriage return. Bodies over the limit get 413, and a first line and headers of more than 32 KB get 431.
+- A slow client does not delay the others. A request that takes longer than 30 seconds to arrive gets 408, and connections that are idle for 60 seconds are closed. Up to 1,000 connections can be open, and the one that has been idle longest makes room for a new one. When all of them are in the middle of a request, new clients are turned away.
+- `Respond` answers 500 and gives false when a header has an invalid name or a line break in its value, so text from a client cannot add headers.
+
+Limits:
+
+- There is no HTTPS. Put a server that handles it, such as nginx or Caddy, in front of a public one. The client gives an error for `https://`.
+- Bodies and headers are UTF-8 text without null characters. Images and other binary uploads get status 400, and a client gets an error for such a response.
+- Requests are answered one after another, so a long calculation delays all clients.
+- A program cannot react to being stopped, for example with Ctrl+C. Store data before answering, with `fs.Replace`.
+- There is no support for cookies, compression, HTTP/2 or WebSocket. The client opens a connection for each request and does not follow redirects. Looking up a host name can take longer than the timeout.
+
+## URL
+
+| Unit | Behavior | Example | Result |
+| --- | --- | --- | --- |
+| `Segments(path)` | The decoded parts of a path. `/` has none. Invalid escapes stay as written | `url.Segments("/tasks/a%20b")` | `[tasks, a b]` |
+| `ParseQuery(query)` | The decoded pairs of a query, as `Parameter` records. A plus is a space | `url.ParseQuery("a=1&b=x+y")` | `[{name: a, value: 1}, {name: b, value: x y}]` |
+| `BuildQuery(parameters)` | The opposite | `url.BuildQuery([url.Parameter("q", "a b&c")])` | `q=a%20b%26c` |
+| `Encode(value)` | Escapes everything but letters, digits and `-._~` | `url.Encode("a/é")` | `a%2F%C3%A9` |
+| `Decode(value)` | Replaces escapes. Incomplete ones and bytes that are not text are errors | `url.Decode("a%2Fb")` | `{ok: true, value: a/b, error: }` |
+| `Parse(url)` | Splits an `http` or `https` URL. The port defaults to 80 or 443, and a fragment is dropped | `url.Parse("http://a.example:8080/b?c=d")` | `{ok: true, value: {scheme: http, host: a.example, port: 8080, target: /b?c=d}, error: }` |
+
+A decoded segment can contain `/` or be `..`, so check it before using it in a file path.
+
+## Net
+
+TCP connections for other protocols. Every unit needs `uses network`. In the examples, `listener` is the result of `net.Listen("127.0.0.1", 0)` and `connection` of `net.Connect("127.0.0.1", 80)`.
+
+| Unit | Behavior | Example | Result |
+| --- | --- | --- | --- |
+| `Connect(host, port)` | Connects to a server, as a `ResultConnection` | `net.Connect("127.0.0.1", 80)` | The connection, or an error when nothing listens there |
+| `Listen(host, port)` | Waits for clients at a port, as a `ResultListener`. Port 0 lets the system choose | `net.Listen("127.0.0.1", 0)` | The listener and its port |
+| `Accept(listener, timeout)` | The next client, or the error `timed out` after so many milliseconds | `net.Accept(listener.value, 1000)` | The connection as a `ResultConnection` |
+| `Receive(connection)` | The text that has arrived, at most 64 KB | `net.Receive(connection.value)` | The text as a ResultText |
+| `ReceiveLine(connection)` | One line without `\n` or `\r\n`, at most 1 MB | `net.ReceiveLine(connection.value)` | The line as a ResultText |
+| `ReceiveBytes(connection)` | The bytes that have arrived, at most 64 KB, as `encoding.ResultBytes` | `net.ReceiveBytes(connection.value)` | The bytes |
+| `Send(connection, text)` | Sends all of a text | `net.Send(connection.value, "a")` | `ok` as a ResultBool |
+| `SendBytes(connection, bytes)` | Sends bytes | `net.SendBytes(connection.value, [0, 255])` | `ok` as a ResultBool |
+| `Peer(connection)` | Address of the other side, such as `127.0.0.1` | `net.Peer(connection.value)` | The address |
+| `Close(connection)` | Ends the connection. Gives false when it was closed before | `net.Close(connection.value)` | Whether it was open |
+| `StopListening(listener)` | Accepts no more clients. Accepted ones stay connected | `net.StopListening(listener.value)` | `true` |
+
+TCP is a stream, so `Receive` can give a part of what was sent or several parts together. Use lines or lengths to find where a message ends. The error is `end of input` when the other side has finished. Receiving, sending and connecting give up after 30 seconds. Change that with `net.Connection(connection, timeout: 5000)`. These units handle one connection at a time, so a server for several clients is easier to write with [HTTP](#http).
 
 ## Time
 
@@ -376,7 +508,7 @@ In the examples, `document` is the parsed value of `{"a": {"b": [1, 2.5, true, "
 | `Object(fields)` | JSON for an object. Each `Field` has a name and a value that is already JSON | `json.Object([json.Field("n", "1")])` | `{"n":1}` |
 | `Array(values)` | JSON for an array of values that are already JSON | `json.Array(["1", json.Quote("a")])` | `[1,"a"]` |
 
-Names that contain a dot cannot be used in a path, so use `Member` for them. Each lookup searches the document, so visit long arrays with `Children`. Keep amounts of money as JSON texts, or read the number as written from the node's `value` and pass it to `exact.Parse`. A null character, written `\u0000`, is an error because Text cannot hold it.
+Names that contain a dot cannot be used in a path, so use `Member` for them. Each lookup searches the document, so visit long arrays with `Children`. After a failed `Parse`, lookups find nothing. Keep amounts of money as JSON texts, or read the number as written from the node's `value` and pass it to `exact.Parse`. A null character, written `\u0000`, is an error because Text cannot hold it.
 
 ```nave
 import "std/json.nave" as json

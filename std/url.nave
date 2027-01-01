@@ -1,0 +1,214 @@
+import "core.nave" as core
+import "encoding.nave" as encoding
+import "text.nave" as text
+
+# One name=value pair of a query.
+export record Parameter
+    name: Text
+    value: Text
+end
+
+# target is the path with the query, as a request sends it.
+export record Url
+    scheme: Text
+    host: Text
+    port: Int
+    target: Text
+end
+
+export record ResultUrl
+    ok: Bool
+    value: Url
+    error: Text
+end
+
+unit IsUnreserved
+    code: Int
+    out Bool
+    if code >= 97 and code <= 122 or code >= 65 and code <= 90 or code >= 48 and code <= 57
+        => true
+    end
+    => code == 45 or code == 46 or code == 95 or code == 126
+end
+
+# Makes any text safe as one part of a path or query. Everything but letters, digits and - . _ ~ is escaped.
+export unit Encode
+    value: Text
+    out Text
+    let digits = splitText("0123456789ABCDEF", "")
+    var pieces = List[Text]()
+    for byte in encoding.ToUtf8(value)
+        if IsUnreserved(byte)
+            set pieces = append(pieces, encoding.FromCodePoints([byte]).value)
+        else
+            set pieces = append(append(append(pieces, "%"), digits[byte / 16]), digits[byte % 16])
+        end
+    end
+    => joinText(pieces, "")
+end
+
+unit HexValue
+    code: Int
+    out Int
+    if code >= 48 and code <= 57
+        => code - 48
+    else if code >= 97 and code <= 102
+        => code - 87
+    else if code >= 65 and code <= 70
+        => code - 55
+    end
+    => -1
+end
+
+# Replaces escapes such as %20. Incomplete escapes and bytes that are not text are errors.
+export unit Decode
+    value: Text
+    out core.ResultText
+    if not text.Contains(value, "%")
+        => core.OkText(value)
+    end
+    var bytes = List[Int]()
+    var left = 0
+    var high = 0
+    for byte in encoding.ToUtf8(value)
+        let digit = HexValue(byte)
+        if left > 0 and digit < 0
+            => core.ErrText("invalid escape")
+        else if left == 2
+            set high = digit
+            set left = 1
+        else if left == 1
+            set bytes = append(bytes, high * 16 + digit)
+            set left = 0
+        else if byte == 37
+            set left = 2
+        else
+            set bytes = append(bytes, byte)
+        end
+    end
+    if left > 0
+        => core.ErrText("invalid escape")
+    end
+    => encoding.FromUtf8(bytes)
+end
+
+# An invalid value stays as it is written.
+unit Lenient
+    value: Text
+    out Text
+    let decoded = Decode(value)
+    if decoded.ok
+        => decoded.value
+    end
+    => value
+end
+
+# The decoded parts of a path between slashes. "/" gives no parts. Invalid escapes stay as written.
+# A decoded part can hold "/" or "..", so check it before using it as a file name.
+export unit Segments
+    path: Text
+    out List[Text]
+    var parts = List[Text]()
+    var first = true
+    if path == "/" or path == ""
+        => parts
+    end
+    for part in splitText(path, "/")
+        if not first or part != ""
+            set parts = append(parts, Lenient(part))
+        end
+        set first = false
+    end
+    => parts
+end
+
+# The decoded pairs of "a=1&b=2". A plus is a space. A name without "=" has an empty value.
+export unit ParseQuery
+    query: Text
+    out List[Parameter]
+    var parameters = List[Parameter]()
+    for pair in splitText(text.Replace(query, "+", " "), "&")
+        if pair != ""
+            let parts = splitText(pair, "=")
+            let value = text.Slice(pair, size(parts[0]) + 1, size(pair))
+            set parameters = append(parameters, Parameter(Lenient(parts[0]), Lenient(value)))
+        end
+    end
+    => parameters
+end
+
+export unit BuildQuery
+    parameters: List[Parameter]
+    out Text
+    var pairs = List[Text]()
+    for parameter in parameters
+        set pairs = append(pairs, Encode(parameter.name) + "=" + Encode(parameter.value))
+    end
+    => joinText(pairs, "&")
+end
+
+unit BadUrl
+    error: Text
+    out ResultUrl
+    => ResultUrl(false, Url("", "", 0, ""), error)
+end
+
+unit IsVisible
+    value: Text
+    out Bool
+    for code in encoding.CodePoints(value)
+        if code <= 32 or code == 127
+            => false
+        end
+    end
+    => true
+end
+
+# Splits an absolute URL such as "http://example.com:8080/a?b=1". The port defaults to 80, or 443 for https.
+# A fragment is dropped. Names and passwords in the URL are refused.
+export unit Parse
+    url: Text
+    out ResultUrl
+    let whole = splitText(url, "#")[0]
+    let parts = splitText(whole, "://")
+    let scheme = parts[0]
+    if size(parts) == 1 or scheme != "http" and scheme != "https"
+        => BadUrl("URL must start with http:// or https://")
+    else if not IsVisible(whole)
+        => BadUrl("URL contains a space or control character")
+    end
+    let rest = text.Slice(whole, size(scheme) + 3, size(whole))
+    let authority = splitText(splitText(rest, "/")[0], "?")[0]
+    let after = text.Slice(rest, size(authority), size(rest))
+    var target = after
+    if not text.StartsWith(after, "/")
+        set target = "/" + after
+    end
+    if text.Contains(authority, "@")
+        => BadUrl("URL contains a name or password")
+    end
+    var host = splitText(authority, ":")[0]
+    var port = text.Slice(authority, size(host), size(authority))
+    if text.StartsWith(authority, "[")
+        let bracketed = splitText(authority, "]")
+        set host = text.Slice(bracketed[0], 1, size(authority))
+        set port = text.Slice(authority, size(bracketed[0]) + 1, size(authority))
+        if size(bracketed) != 2
+            => BadUrl("URL has an invalid host")
+        end
+    end
+    if host == ""
+        => BadUrl("URL has no host")
+    end
+    if port == "" or port == ":"
+        if scheme == "https"
+            => ResultUrl(true, Url(scheme, host, 443, target), "")
+        end
+        => ResultUrl(true, Url(scheme, host, 80, target), "")
+    end
+    let number = text.ParseInt(text.Slice(port, 1, size(port)))
+    if not text.StartsWith(port, ":") or not number.ok or number.value < 1 or number.value > 65535
+        => BadUrl("URL has an invalid port")
+    end
+    => ResultUrl(true, Url(scheme, host, number.value, target), "")
+end

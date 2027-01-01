@@ -43,6 +43,9 @@ import "std/core.nave" as core
 import "std/encoding.nave" as encoding
 import "std/io.nave" as io
 import "std/fs.nave" as fs
+import "std/net.nave" as net
+import "std/url.nave" as url
+import "std/http.nave" as http
 import "std/time.nave" as time
 import "std/json.nave" as json
 import "std/exact.nave" as exact
@@ -55,6 +58,11 @@ evaluate() {
     case $2 in
         *document*) before='let parsed = json.Parse("{\"a\": {\"b\": [1, 2.5, true, \"x\"]}}")
     let document = parsed.value';;
+        *request.value*) before='let server = http.Listen("127.0.0.1", 0)
+    let request = http.Next(server.value)';;
+        *server.value*) before='let server = http.Listen("127.0.0.1", 0)';;
+        *listener.value*) before='let listener = net.Listen("127.0.0.1", 0)';;
+        *connection.value*) before='let connection = net.Connect("127.0.0.1", 80)';;
         *file.value*) before='let file = io.OpenRead("notes.txt")';;
         *log.value*) before='let log = io.OpenAppend("log.txt")';;
     esac
@@ -71,7 +79,7 @@ evaluate() {
 # Library rows: unit, behavior, example, result. The unit gives the result type.
 rows=0
 : > "$tmp/documented"
-for module in text math items core encoding io fs time json exact; do
+for module in text math items core encoding io fs net url http time json exact; do
     file=$module
     if [ "$module" = items ]; then file=collections; fi
     cells standard-library "| \`$module." > "$tmp/rows"
@@ -88,16 +96,16 @@ for module in text math items core encoding io fs time json exact; do
         # The outermost call of the example decides its type.
         outer=${example#"$module".}; outer=${outer%%(*}
         type=$(awk -v name="$outer" '/^export unit / { on=$3==name } on && / out / { print $2; exit }' "std/$file.nave")
-        case $type in Int|Decimal|Bool|Text|List*|*.*) ;; *) type=$module.$type;; esac
+        case $type in Int|Decimal|Bool|Text|'List[Int]'|'List[Text]'|*.*) ;; List*) type="List[$module.${type#List?}";; *) type=$module.$type;; esac
         uses=$(awk -v name="$name" '/^export unit / { on=$3==name } on && /^ +uses / && $2 != "nothing" { print; exit } on && / out / { exit }' "std/$file.nave")
-        case $row in *'` |') expected=$(cell "$row" 4);; *) expected=words;; esac
+        case ${row##*' | '} in '`'*'` |') expected=$(cell "$row" 4);; *) expected=words;; esac
         evaluate "$type" "$example" "$expected" "${uses:+$uses
 }"
         echo "$file $name" >> "$tmp/documented"
         rows=$((rows+1))
     done < "$tmp/rows"
 done
-for file in text math collections core encoding io fs time json exact; do
+for file in text math collections core encoding io fs net url http time json exact; do
     sed -n "s/^export unit /$file /p" "std/$file.nave"
 done | sort > "$tmp/exported"
 sort "$tmp/documented" | diff - "$tmp/exported"
@@ -131,5 +139,5 @@ while IFS= read -r row; do
     [ "$(cat "$tmp/err")" = "nave:$tmp/row.nave:3: $(cell "$row" 2)" ]
     rows=$((rows+1))
 done < "$tmp/rows"
-[ "$programs" -ge 25 ] && [ "$rows" -ge 160 ]
+[ "$programs" -ge 27 ] && [ "$rows" -ge 200 ]
 echo "$programs documented programs and $rows table examples passed"

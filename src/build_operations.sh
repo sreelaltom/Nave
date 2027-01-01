@@ -17,7 +17,7 @@ state=$(sed -n 's/^const size_t operation_state_size = \([0-9]*\);/\1/p' src/ope
 {
     echo '#define _GNU_SOURCE'
     echo '#define N_TABLE'
-    for file in src/heap.hpp src/operations.hpp; do sed -n '/R"NAVE(/,/^)NAVE"/p' $file | sed '1d;$d'; done
+    for file in src/heap.hpp src/operations.hpp src/network.hpp; do sed -n '/R"NAVE(/,/^)NAVE"/p' $file | sed '1d;$d'; done
     echo "_Static_assert(offsetof(n_ops, heap) == $symbols * 8, \"operation_symbols and n_ops differ\");"
     echo "_Static_assert(sizeof(n_ops) <= $symbols * 8 + $state, \"operation_state_size is too small\");"
 } | sed 's/^#define N_OP(type).*/#define N_OP(type) type/; s/N_SLOW N_OP/N_OP/' > "$tmp/operations.c"

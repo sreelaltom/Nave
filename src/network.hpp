@@ -1,0 +1,684 @@
+// Sockets and HTTP message framing for the runtime operations. This C source
+// follows operations.hpp, and heap.hpp explains how it serves both backends.
+//
+// All sockets are non-blocking. http_next waits for every connection of a server
+// at once and returns one that holds a complete request, so that slow clients do
+// not delay others. It answers malformed, oversized and overdue requests itself.
+// Everything else about HTTP is written in Nave, in std/http.nave.
+string network_source() {
+    return R"NAVE(
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+enum { N_SOCKETS = 1024, N_HEAD_LIMIT = 32768, N_PART = 16384 };
+enum { N_IDLE_TIME = 60000, N_REQUEST_TIME = 30000, N_DRAIN_TIME = 2000 };
+// The program holds N_OPEN and N_READY. The other connections belong to a server.
+enum { N_LISTENS = 1, N_OPEN, N_READY, N_READING, N_WRITING, N_DRAINING };
+enum { N_CHUNKED = -1, N_TO_END = -2 };
+typedef struct n_socket {
+    int fd, state, server;
+    int closing;            // Close after the response.
+    int no_body, old;       // A HEAD request, and a request with HTTP/1.0.
+    int asked;              // The client waits for a 100 response.
+    long long id, deadline;
+    n_bytes in, out;
+    size_t sent;
+    size_t scanned, head;   // Bytes searched for the end of the head, and its size.
+    size_t body, raw;       // Decoded size of the body, and where the unused bytes start.
+    long long length;       // Of the body, or one of the values above.
+} n_socket;
+
+static long long n_now(n_ops *r) {
+    struct timespec now;
+    N_C(clock_gettime)(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+// Ids are not repeated, so an old one cannot reach a newer connection.
+static n_socket *n_new_socket(n_ops *r, int fd, int state) {
+    for (int i = 0; i < N_SOCKETS; ++i) {
+        if (r->sockets[i]) continue;
+        n_socket *s = (n_socket *)N_C(malloc)(sizeof(n_socket));
+        if (!s) { n_stop(r, "allocation failed"); return NULL; }
+        for (size_t j = 0; j < sizeof(*s); ++j) ((char *)s)[j] = 0;
+        s->fd = fd;
+        s->state = state;
+        s->id = ++r->socket_count * N_SOCKETS + i + 1;
+        r->sockets[i] = s;
+        if (i >= r->socket_top) r->socket_top = i + 1;
+        return s;
+    }
+    N_C(close)(fd);
+    r->error = "too many open connections";
+    return NULL;
+}
+static void n_end_socket(n_ops *r, int i) {
+    n_socket *s = r->sockets[i];
+    N_C(close)(s->fd);
+    N_C(free)(s->in.data);
+    N_C(free)(s->out.data);
+    N_C(free)(s);
+    r->sockets[i] = NULL;
+    while (r->socket_top && !r->sockets[r->socket_top - 1]) --r->socket_top;
+}
+static n_socket *n_socket_at(n_ops *r, long long id, int state) {
+    r->error = NULL;
+    if (!r->sockets) {
+        r->sockets = (n_socket **)N_C(malloc)(N_SOCKETS * sizeof(n_socket *));
+        if (!r->sockets) n_stop(r, "allocation failed");
+        for (int i = 0; i < N_SOCKETS; ++i) r->sockets[i] = NULL;
+    }
+    n_socket *s = id > 0 ? r->sockets[(id - 1) % N_SOCKETS] : NULL;
+    if (s && s->id == id && s->state == state) return s;
+    if (id) r->error = "connection is not open";
+    return NULL;
+}
+// Wait for an event until a deadline.
+static int n_wait(n_ops *r, int fd, short events, long long deadline) {
+    for (;;) {
+        struct pollfd item = {fd, events, 0};
+        long long left = deadline - n_now(r);
+        int count = N_C(poll)(&item, 1, left < 0 ? 0 : left > INT_MAX ? INT_MAX : (int)left);
+        if (count > 0) return 1;
+        if (!count && left <= INT_MAX) { r->error = "timed out"; return 0; }
+        if (count < 0 && N_ERRNO != EINTR) return n_failed(r);
+    }
+}
+static int n_would_block(n_ops *r) { (void)r; int code = N_ERRNO; return code == EAGAIN || code == EWOULDBLOCK; }
+// Bytes received, 0 at the end, -1 for an error and -2 when nothing has arrived.
+static long long n_receive(n_ops *r, n_socket *s) {
+    n_room(r, &s->in, N_PART);
+    ssize_t size;
+    do size = N_C(recv)(s->fd, s->in.data + s->in.size, s->in.capacity - s->in.size, 0); while (size < 0 && N_ERRNO == EINTR);
+    if (size < 0) { if (n_would_block(r)) return -2; n_failed(r); return -1; }
+    s->in.size += (size_t)size;
+    return size;
+}
+static void n_consume(n_ops *r, n_socket *s, size_t size) {
+    s->in.size -= size;
+    if (s->in.size) N_C(memmove)(s->in.data, s->in.data + size, s->in.size);
+    else if (s->in.capacity > 4 * N_PART) { N_C(free)(s->in.data); s->in.data = NULL; s->in.capacity = 0; }
+}
+static struct addrinfo *n_addresses(n_ops *r, const char *host, long long port, int passive) {
+    struct addrinfo want, *found = NULL;
+    for (size_t i = 0; i < sizeof(want); ++i) ((char *)&want)[i] = 0;
+    want.ai_family = AF_UNSPEC;
+    want.ai_socktype = SOCK_STREAM;
+    want.ai_flags = (passive ? AI_PASSIVE : 0) | AI_NUMERICSERV;
+    if (port < 0 || port > 65535) { r->error = "port must be 0 to 65535"; return NULL; }
+    int code = N_C(getaddrinfo)(*host ? host : NULL, n_int_text(r, port), &want, &found);
+    if (code) { r->error = code == EAI_SYSTEM ? N_C(strerror)(N_ERRNO) : N_C(gai_strerror)(code); return NULL; }
+    return found;
+}
+static void n_option(n_ops *r, int fd, int level, int name) {
+    int on = 1;
+    (void)r;
+    N_C(setsockopt)(fd, level, name, &on, sizeof(on));
+}
+N_OP(long long) n_op_net_listen(n_ops *r, const char *host, long long port) {
+    n_socket_at(r, 0, 0);
+    struct addrinfo *all = n_addresses(r, host, port, 1);
+    if (!all) return 0;
+    long long id = 0;
+    for (struct addrinfo *a = all; a && !id; a = a->ai_next) {
+        int fd = N_C(socket)(a->ai_family, a->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a->ai_protocol);
+        if (fd < 0) { n_failed(r); continue; }
+        n_option(r, fd, SOL_SOCKET, SO_REUSEADDR);
+        if (N_C(bind)(fd, a->ai_addr, a->ai_addrlen) || N_C(listen)(fd, 1024)) { n_failed(r); N_C(close)(fd); continue; }
+        n_socket *s = n_new_socket(r, fd, N_LISTENS);
+        if (!s) break;
+        id = s->id;
+        r->error = NULL;
+    }
+    N_C(freeaddrinfo)(all);
+    return id;
+}
+// The port of a listener, which the system chooses for port 0.
+N_OP(long long) n_op_net_port(n_ops *r, long long id) {
+    n_socket *s = n_socket_at(r, id, N_LISTENS);
+    union { struct sockaddr any; struct sockaddr_in four; struct sockaddr_in6 six; struct sockaddr_storage space; } address;
+    socklen_t size = sizeof(address);
+    if (!s) return -1;
+    if (N_C(getsockname)(s->fd, &address.any, &size)) return n_failed(r) - 1;
+    const unsigned char *port = (const unsigned char *)(address.any.sa_family == AF_INET6 ? &address.six.sin6_port : &address.four.sin_port);
+    return port[0] * 256 + port[1];
+}
+N_OP(long long) n_op_net_accept(n_ops *r, long long id, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_LISTENS);
+    long long deadline = n_now(r) + timeout;
+    if (!s) return 0;
+    for (;;) {
+        if (!n_wait(r, s->fd, POLLIN, deadline)) return 0;
+        int fd = N_C(accept4)(s->fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (fd < 0) {
+            if (n_would_block(r) || N_ERRNO == EINTR || N_ERRNO == ECONNABORTED) continue;
+            return n_failed(r);
+        }
+        n_option(r, fd, IPPROTO_TCP, TCP_NODELAY);
+        n_socket *made = n_new_socket(r, fd, N_OPEN);
+        return made ? made->id : 0;
+    }
+}
+N_OP(long long) n_op_net_connect(n_ops *r, const char *host, long long port, long long timeout) {
+    n_socket_at(r, 0, 0);
+    struct addrinfo *all = n_addresses(r, host, port, 0);
+    if (!all) return 0;
+    long long id = 0, deadline = n_now(r) + timeout;
+    for (struct addrinfo *a = all; a && !id; a = a->ai_next) {
+        int fd = N_C(socket)(a->ai_family, a->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a->ai_protocol), code = 0;
+        socklen_t size = sizeof(code);
+        if (fd < 0) { n_failed(r); continue; }
+        int ok = !N_C(connect)(fd, a->ai_addr, a->ai_addrlen);
+        if (!ok && N_ERRNO == EINPROGRESS) {
+            if (n_wait(r, fd, POLLOUT, deadline)) {
+                N_C(getsockopt)(fd, SOL_SOCKET, SO_ERROR, &code, &size);
+                if (code) r->error = N_C(strerror)(code);
+                else ok = 1;
+            }
+        } else if (!ok) n_failed(r);
+        if (!ok) { N_C(close)(fd); continue; }
+        n_option(r, fd, IPPROTO_TCP, TCP_NODELAY);
+        n_socket *s = n_new_socket(r, fd, N_OPEN);
+        if (!s) break;
+        id = s->id;
+        r->error = NULL;
+    }
+    N_C(freeaddrinfo)(all);
+    return id;
+}
+// The address of the other side, such as 127.0.0.1.
+N_OP(const char *) n_op_net_peer(n_ops *r, long long id) {
+    union { struct sockaddr any; struct sockaddr_storage space; } address;
+    socklen_t size = sizeof(address);
+    char host[NI_MAXHOST];
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    if (!s) s = n_socket_at(r, id, N_READY);
+    if (!s) return "";
+    if (N_C(getpeername)(s->fd, &address.any, &size)) { n_failed(r); return ""; }
+    if (N_C(getnameinfo)(&address.any, size, host, sizeof(host), NULL, 0, NI_NUMERICHOST)) return "";
+    return n_piece(r, host, N_C(strlen)(host));
+}
+// Wait until something arrives. 0 at the end or after an error.
+static int n_more(n_ops *r, n_socket *s, long long deadline) {
+    for (;;) {
+        long long size = n_receive(r, s);
+        if (size > 0) return 1;
+        if (!size) { r->error = "end of input"; return 0; }
+        if (size == -1 || !n_wait(r, s->fd, POLLIN, deadline)) return 0;
+    }
+}
+// Up to limit bytes of whole characters.
+N_OP(const char *) n_op_net_receive(n_ops *r, long long id, long long limit, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    long long deadline = n_now(r) + timeout;
+    if (!s) return "";
+    if (limit < 4) limit = 4;
+    for (;;) {
+        size_t size = 0;
+        while (size < s->in.size) {
+            const unsigned char *at = (const unsigned char *)s->in.data + size;
+            size_t left = s->in.size - size, expected = *at < 0x80 ? 1 : *at < 0xe0 ? 2 : *at < 0xf0 ? 3 : 4;
+            if (size + expected > (size_t)limit || left < expected) break;
+            if (!n_sequence(at, left)) { r->error = *at ? "not valid UTF-8 text" : "contains a null byte"; return ""; }
+            size += expected;
+        }
+        if (size) {
+            const char *text = n_piece(r, s->in.data, size);
+            n_consume(r, s, size);
+            return text;
+        }
+        if (!n_more(r, s, deadline)) {
+            if (s->in.size && r->error && r->error[0] == 'e') r->error = "not valid UTF-8 text";
+            return "";
+        }
+    }
+}
+N_OP(const char *) n_op_net_receive_hex(n_ops *r, long long id, long long limit, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    if (!s || (!s->in.size && !n_more(r, s, n_now(r) + timeout))) return "";
+    n_bytes part = {NULL, 0, 0};
+    size_t size = s->in.size < (size_t)limit ? s->in.size : limit < 1 ? 1 : (size_t)limit;
+    n_add(r, &part, s->in.data, size);
+    n_consume(r, s, size);
+    return n_hex(r, &part);
+}
+// A line of at most limit bytes without its line break.
+N_OP(const char *) n_op_net_receive_line(n_ops *r, long long id, long long limit, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    long long deadline = n_now(r) + timeout;
+    size_t at = 0;
+    if (!s) return "";
+    for (;;) {
+        while (at < s->in.size && s->in.data[at] != '\n') ++at;
+        int found = at < s->in.size;
+        if ((long long)at > limit) { r->error = "line is too long"; return ""; }
+        if (!found && n_more(r, s, deadline)) continue;
+        if (!found && (!s->in.size || r->error[0] != 'e')) return "";
+        size_t size = at && s->in.data[at - 1] == '\r' ? at - 1 : at;
+        r->error = NULL;
+        const char *line = n_valid(r, s->in.data, size) ? n_piece(r, s->in.data, size) : "";
+        n_consume(r, s, at + (size_t)found);
+        return line;
+    }
+}
+static int n_send(n_ops *r, long long id, const char *data, size_t size, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    long long deadline = n_now(r) + timeout;
+    if (!s) return 0;
+    while (size) {
+        ssize_t part = N_C(send)(s->fd, data, size, MSG_NOSIGNAL);
+        if (part >= 0) { data += part; size -= (size_t)part; }
+        else if (n_would_block(r)) { if (!n_wait(r, s->fd, POLLOUT, deadline)) return 0; }
+        else if (N_ERRNO != EINTR) return n_failed(r);
+    }
+    return 1;
+}
+N_OP(int) n_op_net_send(n_ops *r, long long id, const char *text, long long timeout) {
+    return n_send(r, id, text, N_C(strlen)(text), timeout);
+}
+N_OP(int) n_op_net_send_hex(n_ops *r, long long id, const char *hex, long long timeout) {
+    size_t size;
+    const char *data = n_unhex(r, hex, &size);
+    return n_send(r, id, data, size, timeout);
+}
+N_OP(int) n_op_net_close(n_ops *r, long long id) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    if (!s) s = n_socket_at(r, id, N_READY);
+    if (!s) s = n_socket_at(r, id, N_LISTENS);
+    if (!s) return 0;
+    int i = (int)((id - 1) % N_SOCKETS);
+    if (s->state == N_LISTENS)
+        for (int j = r->socket_top; j-- > 0;)
+            if (j < N_SOCKETS && r->sockets[j] && r->sockets[j]->state >= N_READY && r->sockets[j]->server == i + 1) n_end_socket(r, j);
+    n_end_socket(r, i);
+    return 1;
+}
+
+static int n_digit(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+static int n_name_character(char c) {
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return 1;
+    for (const char *p = "!#$%&'*+-.^_`|~"; *p; ++p) if (*p == c) return 1;
+    return 0;
+}
+// Compare without regard to case. word has small letters.
+static int n_same(const char *data, size_t size, const char *word) {
+    for (; size && *word; ++data, ++word, --size) if ((*data >= 'A' && *data <= 'Z' ? *data + 32 : *data) != *word) return 0;
+    return !size && !*word;
+}
+static int n_listed(const char *data, size_t size, const char *word) {
+    size_t start = 0;
+    for (size_t i = 0; i <= size; ++i) {
+        if (i < size && data[i] != ',') continue;
+        size_t from = start, to = i;
+        while (from < to && (data[from] == ' ' || data[from] == '\t')) ++from;
+        while (to > from && (data[to-1] == ' ' || data[to-1] == '\t')) --to;
+        if (n_same(data + from, to - from, word)) return 1;
+        start = i + 1;
+    }
+    return 0;
+}
+// Check the head of a message and find out how long its body is. Anything that
+// other software could read differently is refused. Returns 0 or a status.
+static int n_read_head(n_socket *s, int reply) {
+    const char *d = s->in.data;
+    size_t size = s->head - 2, at = 0;
+    int hosts = 0, lengths = 0, encodings = 0, close = 0, keep = 0;
+    for (size_t i = 0; i < size; ++i) {
+        unsigned char c = (unsigned char)d[i];
+        if (c == '\r' && d[i+1] == '\n') { ++i; continue; }
+        if ((c < 32 && c != '\t') || c == 127) return 400;
+    }
+    while (d[at] != '\r') ++at;
+    if (reply) {
+        if (at < 12 || !n_same(d, 7, "http/1.") || n_digit(d[7]) < 0 || d[8] != ' ' || (at > 12 && d[12] != ' ')) return 400;
+        for (int i = 9; i < 12; ++i) if (d[i] < '0' || d[i] > '9') return 400;
+        s->old = d[7] == '0';
+        if (d[9] == '1' || (d[9] == '2' && d[10] == '0' && d[11] == '4') || (d[9] == '3' && d[10] == '0' && d[11] == '4')) s->no_body = 1;
+    } else {
+        size_t a = 0, b;
+        while (a < at && n_name_character(d[a])) ++a;
+        if (!a || a == at || d[a] != ' ') return 400;
+        for (b = a + 1; b < at && d[b] != ' '; ++b) if (d[b] == '\t') return 400;
+        if (b == a + 1 || at - b != 9 || d[b+1] != 'H' || d[b+2] != 'T' || d[b+3] != 'T' || d[b+4] != 'P' || d[b+5] != '/' || d[b+7] != '.') return 400;
+        if (d[b+6] != '1' || (d[b+8] != '0' && d[b+8] != '1')) return d[b+6] > '1' && d[b+6] <= '9' ? 505 : 400;
+        s->old = d[b+8] == '0';
+        s->no_body = a == 4 && d[0] == 'H' && d[1] == 'E' && d[2] == 'A' && d[3] == 'D';
+    }
+    s->length = reply ? N_TO_END : 0;
+    for (at += 2; at < size;) {
+        size_t name = at, from, to;
+        while (n_name_character(d[at])) ++at;
+        if (at == name || d[at] != ':') return 400;
+        size_t count = at - name;
+        from = ++at;
+        while (d[at] != '\r') ++at;
+        to = at;
+        at += 2;
+        while (from < to && (d[from] == ' ' || d[from] == '\t')) ++from;
+        while (to > from && (d[to-1] == ' ' || d[to-1] == '\t')) --to;
+        if (n_same(d + name, count, "host")) ++hosts;
+        else if (n_same(d + name, count, "content-length")) {
+            if (lengths++ || from == to || to - from > 18) return 400;
+            s->length = 0;
+            for (size_t i = from; i < to; ++i) {
+                if (d[i] < '0' || d[i] > '9') return 400;
+                s->length = s->length * 10 + (d[i] - '0');
+            }
+        } else if (n_same(d + name, count, "transfer-encoding")) {
+            if (encodings++) return 400;
+            if (!n_same(d + from, to - from, "chunked")) return 501;
+        } else if (n_same(d + name, count, "connection")) {
+            close |= n_listed(d + from, to - from, "close");
+            keep |= n_listed(d + from, to - from, "keep-alive");
+        } else if (!reply && n_same(d + name, count, "expect")) {
+            if (!n_same(d + from, to - from, "100-continue")) return 417;
+            s->asked = !s->old;
+        }
+    }
+    if (encodings) {
+        if (lengths || s->old) return 400;
+        s->length = N_CHUNKED;
+    }
+    if (!reply && (hosts > 1 || (!hosts && !s->old))) return 400;
+    s->closing = close || (s->old && !keep);
+    if (reply && s->no_body) s->length = 0;
+    return 0;
+}
+// Look for a complete message. 1 when there is one, 0 to wait for more, and
+// otherwise the status that describes the problem. reply is 2 for HEAD requests.
+static int n_frame(n_ops *r, n_socket *s, long long limit, int reply, int ended) {
+    if (!s->head) {
+        size_t blank = 0;
+        while (!s->scanned && blank + 1 < s->in.size && s->in.data[blank] == '\r' && s->in.data[blank+1] == '\n') blank += 2;
+        if (blank) n_consume(r, s, blank);
+        size_t i = s->scanned;
+        while (i + 3 < s->in.size && !(s->in.data[i] == '\r' && s->in.data[i+1] == '\n' && s->in.data[i+2] == '\r' && s->in.data[i+3] == '\n')) {
+            ++i;
+        }
+        // A line feed alone is refused at once, as the end may never come.
+        for (size_t j = s->scanned; j < i + 3 && j < s->in.size; ++j) if (s->in.data[j] == '\n' && (!j || s->in.data[j-1] != '\r')) return 400;
+        if (i > N_HEAD_LIMIT) return 431;
+        s->scanned = i;
+        if (i + 3 >= s->in.size) return 0;
+        s->head = i + 4;
+        s->no_body = reply == 2;
+        int status = n_read_head(s, reply);
+        if (status) return status;
+        if (s->length > limit) return 413;
+        s->raw = s->head;
+    }
+    if (s->length >= 0) {
+        if (s->in.size - s->head < (size_t)s->length) return 0;
+        s->body = (size_t)s->length;
+        s->raw = s->head + s->body;
+        return 1;
+    }
+    if (s->length == N_TO_END) {
+        if ((long long)(s->in.size - s->head) > limit) return 413;
+        if (!ended) return 0;
+        s->body = s->in.size - s->head;
+        s->raw = s->in.size;
+        s->closing = 1;
+        return 1;
+    }
+    // Chunks are moved together as they arrive.
+    int result = 0;
+    size_t at = s->raw;
+    char *d = s->in.data;
+    for (;;) {
+        size_t end = at, size = 0, digits = 0;
+        while (end + 1 < s->in.size && d[end] != '\r' && d[end] != '\n' && end - at < 1024) ++end;
+        if (end - at >= 1024) { result = 400; break; }
+        if (end + 1 >= s->in.size) break;
+        if (d[end] != '\r' || d[end+1] != '\n') { result = 400; break; }
+        while (at + digits < end && n_digit(d[at + digits]) >= 0 && digits < 15) size = size * 16 + (size_t)n_digit(d[at + digits++]);
+        if (!digits || (at + digits < end && d[at + digits] != ';')) { result = 400; break; }
+        end += 2;
+        if (!size) {
+            // Fields after the last chunk are ignored.
+            size_t line = end;
+            for (;;) {
+                size_t stop = line;
+                while (stop + 1 < s->in.size && d[stop] != '\r' && d[stop] != '\n') ++stop;
+                if (stop - end > 8192) { result = 431; break; }
+                if (stop + 1 >= s->in.size) break;
+                if (d[stop] != '\r' || d[stop+1] != '\n') { result = 400; break; }
+                if (stop == line) { at = stop + 2; result = 1; break; }
+                line = stop + 2;
+            }
+            break;
+        }
+        if ((long long)(s->body + size) > limit) { result = 413; break; }
+        if (s->in.size < end + size + 2) break;
+        if (d[end + size] != '\r' || d[end + size + 1] != '\n') { result = 400; break; }
+        N_C(memmove)(d + s->head + s->body, d + end, size);
+        s->body += size;
+        at = end + size + 2;
+    }
+    size_t place = s->head + s->body;
+    if (at > place) {
+        N_C(memmove)(d + place, d + at, s->in.size - at);
+        s->in.size -= at - place;
+    }
+    s->raw = place;
+    return result;
+}
+static void n_reset(n_ops *r, n_socket *s) {
+    n_consume(r, s, s->raw);
+    s->scanned = s->head = s->body = s->raw = 0;
+    s->length = s->asked = 0;
+    s->state = N_READING;
+    s->deadline = n_now(r) + (s->in.size ? N_REQUEST_TIME : N_IDLE_TIME);
+}
+// Send what can be sent now. Returns 0 if the connection was closed.
+static int n_flush(n_ops *r, int i) {
+    n_socket *s = r->sockets[i];
+    while (s->sent < s->out.size) {
+        ssize_t part = N_C(send)(s->fd, s->out.data + s->sent, s->out.size - s->sent, MSG_NOSIGNAL);
+        if (part > 0) { s->sent += (size_t)part; s->deadline = n_now(r) + N_REQUEST_TIME; }
+        else if (part < 0 && n_would_block(r)) return 1;
+        else if (!part || N_ERRNO != EINTR) { n_failed(r); n_end_socket(r, i); return 0; }
+    }
+    s->sent = s->out.size = 0;
+    if (s->out.capacity > 4 * N_PART) { N_C(free)(s->out.data); s->out.data = NULL; s->out.capacity = 0; }
+    if (!s->closing) { n_reset(r, s); return 1; }
+    // Closing with unread input would make the system discard the response.
+    N_C(shutdown)(s->fd, SHUT_WR);
+    s->state = N_DRAINING;
+    s->deadline = n_now(r) + N_DRAIN_TIME;
+    return 1;
+}
+static void n_add_text(n_ops *r, n_bytes *b, const char *text) { n_add(r, b, text, N_C(strlen)(text)); }
+// head ends with a line break, and the lines about length and connection follow.
+static int n_answer(n_ops *r, int i, const char *head, const char *body) {
+    n_socket *s = r->sockets[i];
+    size_t size = N_C(strlen)(body);
+    int bare = head[9] == '1' || (head[9] == '2' && head[11] == '4' && head[10] == '0') || (head[9] == '3' && head[10] == '0' && head[11] == '4');
+    n_add_text(r, &s->out, head);
+    if (!bare) {
+        n_add_text(r, &s->out, "Content-Length: ");
+        n_add_text(r, &s->out, n_int_text(r, (long long)size));
+        n_add_text(r, &s->out, "\r\n");
+    }
+    n_add_text(r, &s->out, s->closing ? "Connection: close\r\n\r\n" : s->old ? "Connection: keep-alive\r\n\r\n" : "\r\n");
+    if (!bare && !s->no_body) n_add(r, &s->out, body, size);
+    s->state = N_WRITING;
+    s->deadline = n_now(r) + N_REQUEST_TIME;
+    return n_flush(r, i);
+}
+static void n_refuse(n_ops *r, int i, int status) {
+    const char *text = status == 408 ? "408 Request Timeout" : status == 413 ? "413 Content Too Large" : status == 417 ? "417 Expectation Failed" :
+        status == 431 ? "431 Request Header Fields Too Large" : status == 501 ? "501 Not Implemented" :
+        status == 505 ? "505 HTTP Version Not Supported" : "400 Bad Request";
+    r->sockets[i]->closing = 1;
+    const char *head = n_concat(r, n_concat(r, "HTTP/1.1 ", text), "\r\nContent-Type: text/plain; charset=utf-8\r\n");
+    n_answer(r, i, head, n_concat(r, text + 4, "\n"));
+}
+// Look at new input of a server connection. Returns 1 if a request is complete.
+static int n_advance(n_ops *r, int i, long long limit) {
+    n_socket *s = r->sockets[i];
+    int status = s->in.size ? n_frame(r, s, limit, 0, 0) : 0;
+    if (status == 1 && (!n_valid(r, s->in.data, s->head) || !n_valid(r, s->in.data + s->head, s->body))) status = 400;
+    if (status > 1) n_refuse(r, i, status);
+    if (status == 1) s->state = N_READY;
+    if (!status && s->head && s->asked) {
+        s->asked = 0;
+        N_C(send)(s->fd, "HTTP/1.1 100 Continue\r\n\r\n", 25, MSG_NOSIGNAL);
+    }
+    return status == 1;
+}
+// Close the connection that has been idle longest, to make room.
+static int n_evict(n_ops *r) {
+    int oldest = -1;
+    for (int i = 0; i < r->socket_top; ++i) {
+        n_socket *s = r->sockets[i];
+        if (s && ((s->state == N_READING && !s->in.size) || s->state == N_DRAINING) &&
+            (oldest < 0 || s->deadline < r->sockets[oldest]->deadline)) oldest = i;
+    }
+    if (oldest >= 0) n_end_socket(r, oldest);
+    return oldest >= 0;
+}
+static void n_accept_all(n_ops *r, int server) {
+    n_socket *listener = r->sockets[server];
+    for (int count = 0; count < 64; ++count) {
+        int fd = N_C(accept4)(listener->fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (fd < 0) {
+            int code = N_ERRNO;
+            if (code == EINTR || code == ECONNABORTED) continue;
+            // Out of descriptors or memory. Try again soon instead of at once.
+            if (!n_would_block(r) && !n_evict(r)) listener->deadline = n_now(r) + 100;
+            return;
+        }
+        n_option(r, fd, IPPROTO_TCP, TCP_NODELAY);
+        if (r->socket_top == N_SOCKETS) {
+            int full = 1;
+            for (int i = 0; i < N_SOCKETS && full; ++i) full = r->sockets[i] != NULL;
+            if (full && !n_evict(r)) { N_C(close)(fd); return; }
+        }
+        n_socket *s = n_new_socket(r, fd, N_READING);
+        if (!s) return;
+        s->server = server + 1;
+        s->deadline = n_now(r) + N_IDLE_TIME;
+    }
+}
+// Serve the connections of a listener until one holds a complete request.
+N_OP(long long) n_op_http_next(n_ops *r, long long id, long long limit) {
+    struct pollfd items[N_SOCKETS];
+    short places[N_SOCKETS];
+    n_socket *listener = n_socket_at(r, id, N_LISTENS);
+    int server = (int)((id - 1) % N_SOCKETS);
+    if (!listener) return 0;
+    for (;;) {
+        // Start after the connection that was served last, so that each gets its turn.
+        int top = r->socket_top, count = 0;
+        for (int j = 1; j <= top; ++j) {
+            int i = (r->turn + j) % top;
+            n_socket *s = r->sockets[i];
+            if (s && s->server == server + 1 && s->state == N_READING && s->in.size && n_advance(r, i, limit)) {
+                r->turn = i;
+                r->error = NULL;
+                return s->id;
+            }
+        }
+        long long now = n_now(r), deadline = now + N_IDLE_TIME;
+        for (int i = 0; i < r->socket_top; ++i) {
+            n_socket *s = r->sockets[i];
+            short events = POLLIN;
+            if (!s || (i != server && (s->server != server + 1 || s->state == N_READY))) continue;
+            if (i == server) {
+                if (s->deadline > now) { if (s->deadline < deadline) deadline = s->deadline; continue; }
+            } else {
+                if (s->deadline < deadline) deadline = s->deadline;
+                if (s->state == N_WRITING) events = POLLOUT;
+            }
+            items[count].fd = s->fd;
+            items[count].events = events;
+            items[count].revents = 0;
+            places[count++] = (short)i;
+        }
+        int found = N_C(poll)(items, (nfds_t)count, deadline > now ? (int)(deadline - now) : 0);
+        if (found < 0 && N_ERRNO != EINTR) return n_failed(r);
+        now = n_now(r);
+        for (int k = 0; k < count; ++k) {
+            int i = places[k];
+            n_socket *s = r->sockets[i];
+            if (!s || s->fd != items[k].fd) continue;
+            if (i == server) { if (found > 0 && items[k].revents) n_accept_all(r, server); continue; }
+            if (found > 0 && items[k].revents) {
+                if (s->state == N_WRITING) { n_flush(r, i); continue; }
+                int fresh = !s->in.size;
+                long long size = n_receive(r, s);
+                if (!size || size == -1) { n_end_socket(r, i); continue; }
+                if (s->state == N_DRAINING) s->in.size = 0;
+                else if (size > 0 && fresh) s->deadline = now + N_REQUEST_TIME;
+            }
+            if (s->deadline > now) continue;
+            if (s->state == N_READING && s->in.size && !n_advance(r, i, limit)) {
+                if (r->sockets[i] == s && s->state == N_READING) n_refuse(r, i, 408);
+            } else if (s->state != N_READY) n_end_socket(r, i);
+        }
+    }
+}
+// Answer a request. A connection that is gone is not an error of the program.
+N_OP(int) n_op_http_respond(n_ops *r, long long id, const char *head, const char *body) {
+    n_socket *s = n_socket_at(r, id, N_READY);
+    return s && s->server && n_answer(r, (int)((id - 1) % N_SOCKETS), head, body);
+}
+// Wait for a response on a connection to a server.
+N_OP(int) n_op_http_receive(n_ops *r, long long id, int headless, long long limit, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    long long deadline = n_now(r) + timeout;
+    int ended = 0;
+    if (!s) return 0;
+    for (;;) {
+        int status = n_frame(r, s, limit, headless ? 2 : 1, ended);
+        if (status == 1 && s->in.data[9] == '1' && s->in.data[10] == '0') {
+            n_consume(r, s, s->raw);
+            s->scanned = s->head = s->body = s->raw = 0;
+            continue;
+        }
+        if (status == 1) {
+            if (!n_valid(r, s->in.data, s->head) || !n_valid(r, s->in.data + s->head, s->body)) return 0;
+            s->state = N_READY;
+            r->error = NULL;
+            return 1;
+        }
+        if (status) { r->error = status == 413 ? "response is too large" : "response is not valid HTTP"; return 0; }
+        if (ended) { r->error = "connection ended before the response was complete"; return 0; }
+        if (!n_more(r, s, deadline)) {
+            if (r->error[0] != 'e') return 0;
+            ended = 1;
+        }
+    }
+}
+// The first line, and then name:value for each field. Names get small letters
+// and values lose the spaces around them.
+N_OP(const char *) n_op_http_head(n_ops *r, long long id) {
+    n_socket *s = n_socket_at(r, id, N_READY);
+    if (!s) return "";
+    const char *d = s->in.data;
+    size_t at = 0, end = s->head - 4, size = 0;
+    char *text = n_keep(r, s->head);
+    while (at < end && d[at] != '\r') text[size++] = d[at++];
+    while (at < end) {
+        text[size++] = '\n';
+        for (at += 2; d[at] != ':'; ++at) text[size++] = d[at] >= 'A' && d[at] <= 'Z' ? (char)(d[at] + 32) : d[at];
+        text[size++] = d[at++];
+        while (at < end && (d[at] == ' ' || d[at] == '\t')) ++at;
+        size_t start = size;
+        while (at < end && d[at] != '\r') text[size++] = d[at++];
+        while (size > start && (text[size-1] == ' ' || text[size-1] == '\t')) --size;
+    }
+    text[size] = 0;
+    return text;
+}
+N_OP(const char *) n_op_http_body(n_ops *r, long long id) {
+    n_socket *s = n_socket_at(r, id, N_READY);
+    return s ? n_piece(r, s->in.data + s->head, s->body) : "";
+}
+)NAVE";
+}

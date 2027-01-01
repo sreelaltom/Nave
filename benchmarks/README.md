@@ -63,7 +63,7 @@ After `make`, run `python3 benchmarks/std_libraries.py`. It needs Python, a C co
 
 ### Edit context
 
-After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 237 units passed, including units with capabilities and external units. The median edit context was 461 bytes, compared with 6,149 bytes for the file containing the unit.
+After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 317 units passed, including units with capabilities, external units and the example backend. The median edit context was 630 bytes, compared with 6,291 bytes for the file containing the unit.
 
 This shows that the types and contracts are complete. It does not show that an AI edits the unit correctly, and it excludes the language guide that a model needs. Most of these units are small library helpers. Sizes are in bytes because token counts need tiktoken.
 
@@ -83,7 +83,7 @@ On 3,000 random programs, the direct backend printed the values that a Python mo
 
 One Claude Sonnet agent, which was told to use only [docs/ai-guide.md](../docs/ai-guide.md), wrote the eight programs in [guide_trial](guide_trial) without running a compiler. It saw the task descriptions but not the test cases. All eight compiled and passed on the first attempt. After `make`, run `python3 benchmarks/guide_trial.py` to grade them again, or pass a directory of new candidates. See the [recorded results](guide_trial/results.json).
 
-The guide is now 7,126 bytes, and its [library page](../docs/ai-libraries.md) 3,905 bytes, compared with 50,481 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
+The guide is now 7,150 bytes, and its [library page](../docs/ai-libraries.md) 6,956 bytes, compared with 60,986 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
 
@@ -126,6 +126,32 @@ JSON also gained from a scanner that takes whole strings instead of single chara
 The program waits during a collection. The longest wait among two million small steps was 0.3 ms with little in use, and 4 ms (C) to 10 ms (direct) with a million records in use. Programs that run for hours and memory that becomes fragmented have not been tested.
 
 To look for values that are freed too early, about 2,800 random programs on the direct backend, and a tenth of them on the C backend, ran with a collection at every or every seventh opportunity and matched a Python model. The whole test suite also passes with `NAVE_GC_STRESS=40`. Three deliberately broken collectors were detected. This testing found one real error, in which GCC kept only an address calculated from that of a list. The random programs now include that case.
+
+### HTTP backend
+
+`python3 benchmarks/http_backend.py` measures the [example backend](../examples/backend) with 20 tasks on both backends, and [the same API](v06/tasks_server.py) with Python's `http.server`. Each figure is the median of 3 runs of 2 seconds on one machine with 16 processors. A [load generator](v06/load.c) with one thread on the same computer keeps 32 connections open and sends the next request after each response.
+
+| Measure | Nave, direct backend | Nave, C backend | Python |
+| --- | --- | --- | --- |
+| Read one task | 67,600 requests/s, 0.5 ms | 75,800 requests/s, 0.4 ms | 4,000 requests/s, 5.4 ms |
+| Read one task, one connection | 25,400 requests/s | 41,100 requests/s | 3,700 requests/s |
+| List 20 tasks | 34,400 requests/s, 0.9 ms | 67,600 requests/s, 0.5 ms | 3,000 requests/s, 8.5 ms |
+| Change a task and store the file | 10,300 requests/s, 3.1 ms | 24,700 requests/s, 1.3 ms | 1,600 requests/s, 19.8 ms |
+| Peak memory | 6.7 MB | 6.6 MB | 24.9 MB |
+| Time until it listens | 2 ms | 2 ms | 54 ms |
+| Compilation | 31 ms | 2,790 ms | none |
+| Executable | 104 KB | 152 KB | |
+
+Times in milliseconds are median latencies. What these figures do not show:
+
+- Python's `http.server` is a simple server for one process. Frameworks made for production, and other languages, have not been compared.
+- The files were on `tmpfs`, which is memory. On a disk, storing a change takes as long as the disk needs, which is usually most of the time.
+- The client ran on the same computer, so there was no real network. Figures vary between runs. Listing tasks on the C backend gave 42,400 requests per second in another run.
+- A Nave server uses one processor.
+
+With `--soak 120`, each backend alternated between listing and changing tasks for two minutes and answered about 5 million requests without an error. Memory rose from 6.7 to 7.2 MB (direct) and from 6.6 to 7.0 MB (C), and rose more slowly towards the end. In separate runs it stayed the same over 38,000 connections, and a leak checker found nothing. Runs of several hours have not been tested. See the [recorded results](http-backend-results.json).
+
+The network operations are part of every direct executable that uses texts, records or lists, so the smallest one grew from 28 to 46 KB. Programs on the C backend contain them only when they are used.
 
 ### Nave and Python editing comparison
 

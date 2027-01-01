@@ -292,10 +292,11 @@ When something is wrong, the message gives the file and line, such as `hello.nav
 
 ## What Nave cannot do yet
 
-Programs cannot use the network, open windows or start other programs, unless they call a C library through an [external unit](interoperability.md). There are no generic types, and library units exist separately for `Int` and `Text`. The [roadmap](../README.md#development-roadmap) lists what is planned.
+Programs cannot open windows, use HTTPS or start other programs, unless they call a C library through an [external unit](interoperability.md). There are no generic types, and library units exist separately for `Int` and `Text`. The [roadmap](../README.md#development-roadmap) lists what is planned.
 
 ## Next steps
 
 - The [language reference](language.md) describes every feature.
 - The [standard library](standard-library.md) lists every unit with an example.
-- The [examples](../examples) directory has complete programs.
+- The [HTTP library](standard-library.md#http) shows how to write a server, and [examples/backend](../examples/backend) is a complete one.
+- The [examples](../examples) directory has more complete programs.
