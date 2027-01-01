@@ -57,6 +57,10 @@ After `make`, run `python3 benchmarks/runtime_compare.py`. It requires Python, `
 
 This is a single small CPU workload. Process startup is included, and the Python interpreter starts for each run. Results do not establish general performance. Add representative application workloads and memory measurements before making broader comparisons.
 
+### Code placement
+
+On one AMD Ryzen 7 5800H, shifting otherwise identical native code by nine different offsets changed the median time of recursive `fib(31)` and a self-tail-call loop by about 2 ms, or 15 to 20 percent. With each unit aligned to 64 bytes, the spread fell to 0.44 ms and 0.28 ms. Alignment to 16 or 32 bytes was less consistent. These are medians of 58 interleaved runs of two small workloads on one machine, including process startup. Treat small timing differences between compiler versions with caution.
+
 ## Initial AI editing sample
 
 The [agent candidate](v05/agent-candidate) was generated during this development session from the three v0.3 starter tasks. It passed all three cases in the [recorded evaluation](v05/agent-results.json). The agent had access to task prompts and expected outputs. This is a small, non-blind sample with no comparison language or independent model evaluation.
