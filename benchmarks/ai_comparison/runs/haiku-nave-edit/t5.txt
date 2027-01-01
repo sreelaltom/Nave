@@ -1,0 +1,39 @@
+@@ orders
+# Reads lines such as A1:2,B2:1. Entries without one colon are skipped. Quantities must be whole numbers above zero. Repeated SKUs are combined where they first appeared.
+export unit ParseLines
+    source: Text
+    out List[Line]
+    var valid = List[Line]()
+    for entry in splitText(source, ",")
+        let parts = splitText(entry, ":")
+        if size(parts) == 2
+            let count = ParseCount(parts[1])
+            if count > 0
+                set valid = append(valid, Line(parts[0], count))
+            end
+        end
+    end
+    var skus = List[Text]()
+    for line in valid
+        var known = false
+        for sku in skus
+            if sku == line.sku
+                set known = true
+            end
+        end
+        if not known
+            set skus = append(skus, line.sku)
+        end
+    end
+    var lines = List[Line]()
+    for sku in skus
+        var total = 0
+        for line in valid
+            if line.sku == sku
+                set total = total + line.quantity
+            end
+        end
+        set lines = append(lines, Line(sku, total))
+    end
+    => lines
+end

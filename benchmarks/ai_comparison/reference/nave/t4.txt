@@ -1,0 +1,36 @@
+@@ orders
+export record Line
+    sku: Text
+    quantity: Int
+    note: Text
+end
+export unit ParseLines
+    source: Text
+    out List[Line]
+    var lines = List[Line]()
+    for entry in splitText(source, ",")
+        let parts = splitText(entry, ":")
+        if size(parts) == 2
+            set lines = append(lines, Line(parts[0], ParseCount(parts[1]), ""))
+        else if size(parts) == 3
+            set lines = append(lines, Line(parts[0], ParseCount(parts[1]), parts[2]))
+        end
+    end
+    => lines
+end
+@@ report
+export unit LineRow
+    products: List[catalog.Product]
+    line: orders.Line
+    out Text
+    let index = catalog.Find(products, line.sku)
+    if index < 0
+        => "Unknown item " + line.sku
+    end
+    let price = money.Show(orders.LineTotal(products, line))
+    let row = text.Format("{} x {}: {}", [toText(line.quantity), products[index].name, price])
+    if line.note == ""
+        => row
+    end
+    => row + " (" + line.note + ")"
+end

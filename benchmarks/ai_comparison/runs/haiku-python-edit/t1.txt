@@ -1,0 +1,7 @@
+@@ money
+# Formats cents as dollars, with commas between thousands. 1234 gives 12.34 and -5 gives -0.05.
+def show(cents: int) -> str:
+    amount = abs(cents)
+    dollars = f"{amount // 100:,}"
+    plain = f"{dollars}.{amount % 100:02}"
+    return "-" + plain if cents < 0 else plain

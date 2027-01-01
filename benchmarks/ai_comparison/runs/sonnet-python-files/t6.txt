@@ -1,0 +1,12 @@
+@@ orders
+# Whether stock covers the order, counting lines with the same SKU together.
+def can_fill(products: list[catalog.Product], order: Order) -> bool:
+    wanted: dict[str, int] = {}
+    for line in order.lines:
+        # An unreadable quantity (-1) must not offset other lines.
+        wanted[line.sku] = wanted.get(line.sku, 0) + max(line.quantity, 0)
+    for sku, quantity in wanted.items():
+        index = catalog.find(products, sku)
+        if index < 0 or products[index].stock < quantity:
+            return False
+    return True

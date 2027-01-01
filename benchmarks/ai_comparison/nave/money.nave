@@ -1,0 +1,22 @@
+import "std/math.nave" as math
+import "std/text.nave" as text
+
+# Formats cents as dollars. 1234 gives 12.34 and -5 gives -0.05.
+export unit Show
+    cents: Int
+    out Text
+    let amount = math.AbsInt(cents)
+    let plain = toText(amount / 100) + "." + text.PadLeft(toText(amount % 100), 2, "0")
+    if cents < 0
+        => "-" + plain
+    end
+    => plain
+end
+
+# Takes a share of an amount. 100 basis points are 1%. Halves round up.
+export unit Share
+    cents: Int
+    basisPoints: Int
+    out Int
+    => (cents * basisPoints + 5000) / 10000
+end

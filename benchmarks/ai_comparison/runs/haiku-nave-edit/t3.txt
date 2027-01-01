@@ -1,0 +1,50 @@
+@@ orders
+# Shipping is free from 50.00 up. Otherwise it is 5.99, plus 1.00 for each item after the fifth.
+export unit Shipping
+    amount: Int
+    items: Int
+    out Int
+    if amount >= 5000
+        => 0
+    end
+    var extra = items - 5
+    if extra < 0
+        set extra = 0
+    end
+    => 599 + extra * 100
+end
+
+# What the customer pays: subtotal, less coupon, plus shipping.
+export unit Total
+    products: List[catalog.Product]
+    order: Order
+    out Int
+    let subtotal = Subtotal(products, order)
+    let discounted = subtotal - CouponDiscount(order.coupon, subtotal)
+    var items = 0
+    for line in order.lines
+        set items = items + line.quantity
+    end
+    => discounted + Shipping(discounted, items)
+end
+
+@@ report
+# The full receipt, one row per line of text.
+export unit Receipt
+    products: List[catalog.Product]
+    order: orders.Order
+    out Text
+    var rows = [text.Format("Order {} for {}", [toText(order.id), order.customer])]
+    for line in order.lines
+        set rows = append(rows, LineRow(products, line))
+    end
+    var items = 0
+    for line in order.lines
+        set items = items + line.quantity
+    end
+    let subtotal = orders.Subtotal(products, order)
+    let discount = orders.CouponDiscount(order.coupon, subtotal)
+    set rows = append(rows, "Shipping: " + money.Show(orders.Shipping(subtotal - discount, items)))
+    set rows = append(rows, "Total: " + money.Show(orders.Total(products, order)))
+    => text.JoinLines(rows)
+end

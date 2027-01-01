@@ -1,0 +1,20 @@
+@@ orders
+def shipping(amount: int, items: int) -> int:
+    return 0 if amount >= 5000 else 599 + 100 * max(0, items - 5)
+
+def item_count(order: Order) -> int:
+    return sum(line.quantity for line in order.lines)
+
+def total(products: list[catalog.Product], order: Order) -> int:
+    before = subtotal(products, order)
+    discounted = before - coupon_discount(order.coupon, before)
+    return discounted + shipping(discounted, item_count(order))
+@@ report
+def receipt(products: list[catalog.Product], order: orders.Order) -> str:
+    rows = [f"Order {order.id} for {order.customer}"]
+    rows += [line_row(products, line) for line in order.lines]
+    subtotal = orders.subtotal(products, order)
+    discount = orders.coupon_discount(order.coupon, subtotal)
+    rows.append(f"Shipping: {money.show(orders.shipping(subtotal - discount, orders.item_count(order)))}")
+    rows.append(f"Total: {money.show(orders.total(products, order))}")
+    return "\n".join(rows)

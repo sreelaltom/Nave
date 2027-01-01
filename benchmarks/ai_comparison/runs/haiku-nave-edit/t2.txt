@@ -1,0 +1,22 @@
+@@ orders
+# Cents taken off by a coupon. Unknown coupons give 0. HALF takes half the subtotal, at most 20.00. No coupon takes more than the subtotal.
+export unit CouponDiscount
+    coupon: Text
+    subtotal: Int
+    out Int
+    var off = 0
+    if coupon == "SAVE10"
+        set off = money.Share(subtotal, 1000)
+    else if coupon == "FLAT5"
+        set off = 500
+    else if coupon == "HALF"
+        set off = money.Share(subtotal, 5000)
+        if off > 2000
+            set off = 2000
+        end
+    end
+    if off > subtotal
+        => subtotal
+    end
+    => off
+end

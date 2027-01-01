@@ -1,0 +1,22 @@
+@@ money
+# Writes a non-negative number with commas between thousands.
+unit Group
+    value: Int
+    out Text
+    if value < 1000
+        => toText(value)
+    end
+    => Group(value / 1000) + "," + text.PadLeft(toText(value % 1000), 3, "0")
+end
+
+# Formats cents as dollars. 1234 gives 12.34 and -5 gives -0.05.
+export unit Show
+    cents: Int
+    out Text
+    let amount = math.AbsInt(cents)
+    let plain = Group(amount / 100) + "." + text.PadLeft(toText(amount % 100), 2, "0")
+    if cents < 0
+        => "-" + plain
+    end
+    => plain
+end

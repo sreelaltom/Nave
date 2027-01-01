@@ -1,0 +1,18 @@
+import "std/text.nave" as text
+import "catalog.nave" as catalog
+import "orders.nave" as orders
+import "report.nave" as report
+
+unit Main
+    customer: Text
+    lines: Text
+    coupon: Text
+    out Text
+    let products = catalog.Products()
+    let order = orders.Order(1, customer, orders.ParseLines(lines), coupon)
+    if not orders.CanFill(products, order)
+        => "Not in stock"
+    end
+    let placed = [order]
+    => text.JoinLines([report.Receipt(products, order), report.Summary(products, placed), "Top: " + report.TopCustomer(products, placed), "Drinks: " + catalog.InCategory(products, "drink")])
+end

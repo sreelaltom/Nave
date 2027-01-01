@@ -1,0 +1,62 @@
+import "std/text.nave" as text
+import "catalog.nave" as catalog
+import "money.nave" as money
+import "orders.nave" as orders
+
+# One receipt row, such as 2 x Mug: 17.98
+export unit LineRow
+    products: List[catalog.Product]
+    line: orders.Line
+    out Text
+    let index = catalog.Find(products, line.sku)
+    if index < 0
+        => "Unknown item " + line.sku
+    end
+    let price = money.Show(orders.LineTotal(products, line))
+    => text.Format("{} x {}: {}", [toText(line.quantity), products[index].name, price])
+end
+
+# The full receipt, one row per line of text.
+export unit Receipt
+    products: List[catalog.Product]
+    order: orders.Order
+    out Text
+    var rows = [text.Format("Order {} for {}", [toText(order.id), order.customer])]
+    for line in order.lines
+        set rows = append(rows, LineRow(products, line))
+    end
+    let subtotal = orders.Subtotal(products, order)
+    let discount = orders.CouponDiscount(order.coupon, subtotal)
+    set rows = append(rows, "Shipping: " + money.Show(orders.Shipping(subtotal - discount)))
+    set rows = append(rows, "Total: " + money.Show(orders.Total(products, order)))
+    => text.JoinLines(rows)
+end
+
+# Number of orders and total revenue.
+export unit Summary
+    products: List[catalog.Product]
+    placed: List[orders.Order]
+    out Text
+    var revenue = 0
+    for order in placed
+        set revenue = revenue + orders.Total(products, order)
+    end
+    => text.JoinLines(["Orders: " + toText(size(placed)), "Revenue: " + money.Show(revenue)])
+end
+
+# Customer who pays the most. Empty text if there are no orders.
+export unit TopCustomer
+    products: List[catalog.Product]
+    placed: List[orders.Order]
+    out Text
+    var best = ""
+    var most = -1
+    for order in placed
+        let total = orders.Total(products, order)
+        if total > most
+            set best = order.customer
+            set most = total
+        end
+    end
+    => best
+end

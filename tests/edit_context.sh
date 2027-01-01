@@ -75,11 +75,11 @@ tax.Rate(name: Text, count: Int) out Decimal
 
 # types
 # A product for sale.
-record Item
+export record Item
     price: Decimal
     tags: List[Tag]
 end
-record Tag
+export record Tag
     name: Text
 end
 

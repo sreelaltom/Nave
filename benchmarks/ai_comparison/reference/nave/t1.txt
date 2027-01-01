@@ -1,0 +1,21 @@
+@@ money
+import "std/collections.nave" as items
+# Formats cents as dollars with thousands separators. -123456 gives -1,234.56.
+export unit Show
+    cents: Int
+    out Text
+    let amount = math.AbsInt(cents)
+    let digits = toText(amount / 100)
+    var groups = text.Slice(digits, 0, size(digits) % 3)
+    for i in items.RangeInt(0, size(digits) / 3)
+        if not (groups == "")
+            set groups = groups + ","
+        end
+        set groups = groups + text.Slice(digits, size(digits) % 3 + i * 3, 3)
+    end
+    let plain = groups + "." + text.PadLeft(toText(amount % 100), 2, "0")
+    if cents < 0
+        => "-" + plain
+    end
+    => plain
+end

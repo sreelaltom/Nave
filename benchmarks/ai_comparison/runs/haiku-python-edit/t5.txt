@@ -1,0 +1,13 @@
+@@ orders
+# Reads lines such as A1:2,B2:1. Entries without one colon, or with a quantity that is not a whole number above zero, are skipped. Repeated SKUs are merged into the place where the SKU first appeared.
+def parse_lines(source: str) -> list[Line]:
+    counts: dict[str, int] = {}
+    for entry in source.split(","):
+        parts = entry.split(":")
+        if len(parts) != 2:
+            continue
+        quantity = parse_count(parts[1])
+        if quantity <= 0:
+            continue
+        counts[parts[0]] = counts.get(parts[0], 0) + quantity
+    return [Line(sku, quantity) for sku, quantity in counts.items()]

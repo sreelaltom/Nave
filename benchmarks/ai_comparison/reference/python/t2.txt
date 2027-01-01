@@ -1,0 +1,9 @@
+@@ orders
+def coupon_discount(coupon: str, subtotal: int) -> int:
+    if coupon == "SAVE10":
+        return money.share(subtotal, 1000)
+    if coupon == "FLAT5":
+        return min(500, subtotal)
+    if coupon == "HALF":
+        return min(2000, money.share(subtotal, 5000))
+    return 0

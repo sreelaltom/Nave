@@ -130,7 +130,7 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 - [x] Add direct Decimal compilation on Linux x86-64.
 - [x] Extend C code generation, context output, documentation and tests for new types.
 - [x] Add token measurements and an AI editing task evaluation harness.
-- [ ] Measure AI editing accuracy with actual model-generated candidates.
+- [x] Measure AI editing accuracy with actual model-generated candidates, in a [first small comparison](benchmarks/README.md#nave-and-python-editing-comparison).
 - [ ] Add exact base-10 decimal arithmetic.
 
 ### v0.3.1 — Direct native runtime
@@ -215,6 +215,6 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [ ] Add editor support, including a VS Code extension.
 - [ ] Add direct backends for other operating systems and architectures.
 - [ ] Evaluate native optimizations and compare performance on representative workloads.
-- [ ] Test AI comprehension, edit success and context cost against established languages.
+- [ ] Test AI comprehension, edit success and context cost against established languages on larger projects, harder tasks and independent models.
 - [ ] Rewrite the compiler in Nave when the language can express it.
 - [ ] Publish a stable language specification and release v1.0.

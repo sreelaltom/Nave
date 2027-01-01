@@ -1,0 +1,38 @@
+@@ orders
+# Adds a line, combining it with an earlier line that has the same SKU.
+unit AddLine
+    lines: List[Line]
+    added: Line
+    out List[Line]
+    var result = List[Line]()
+    var found = false
+    for line in lines
+        if line.sku == added.sku
+            set result = append(result, Line(line.sku, line.quantity + added.quantity))
+            set found = true
+        else
+            set result = append(result, line)
+        end
+    end
+    if found
+        => result
+    end
+    => append(result, added)
+end
+
+# Reads lines such as A1:2,B2:1. Entries without one colon or a quantity above zero are skipped.
+export unit ParseLines
+    source: Text
+    out List[Line]
+    var lines = List[Line]()
+    for entry in splitText(source, ",")
+        let parts = splitText(entry, ":")
+        if size(parts) == 2
+            let quantity = ParseCount(parts[1])
+            if quantity > 0
+                set lines = AddLine(lines, Line(parts[0], quantity))
+            end
+        end
+    end
+    => lines
+end

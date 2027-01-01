@@ -1,0 +1,40 @@
+@@ orders
+export record Line
+    sku: Text
+    quantity: Int
+    note: Text
+end
+
+# Reads lines such as A1:2,B2:1 or A1:2:gift wrap. Other entries are skipped.
+export unit ParseLines
+    source: Text
+    out List[Line]
+    var lines = List[Line]()
+    for entry in splitText(source, ",")
+        let parts = splitText(entry, ":")
+        if size(parts) == 2
+            set lines = append(lines, Line(parts[0], ParseCount(parts[1]), ""))
+        else if size(parts) == 3
+            set lines = append(lines, Line(parts[0], ParseCount(parts[1]), parts[2]))
+        end
+    end
+    => lines
+end
+
+@@ report
+# One receipt row, such as 2 x Mug: 17.98
+export unit LineRow
+    products: List[catalog.Product]
+    line: orders.Line
+    out Text
+    let index = catalog.Find(products, line.sku)
+    if index < 0
+        => "Unknown item " + line.sku
+    end
+    let price = money.Show(orders.LineTotal(products, line))
+    let row = text.Format("{} x {}: {}", [toText(line.quantity), products[index].name, price])
+    if line.note == ""
+        => row
+    end
+    => row + " (" + line.note + ")"
+end

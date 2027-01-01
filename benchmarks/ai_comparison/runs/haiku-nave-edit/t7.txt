@@ -1,0 +1,22 @@
+@@ report
+# Customer who pays the most across all of their orders. On a tie, the customer whose first order came first. Empty text if there are no orders.
+export unit TopCustomer
+    products: List[catalog.Product]
+    placed: List[orders.Order]
+    out Text
+    var best = ""
+    var most = -1
+    for order in placed
+        var paid = 0
+        for other in placed
+            if other.customer == order.customer
+                set paid = paid + orders.Total(products, other)
+            end
+        end
+        if paid > most
+            set best = order.customer
+            set most = paid
+        end
+    end
+    => best
+end

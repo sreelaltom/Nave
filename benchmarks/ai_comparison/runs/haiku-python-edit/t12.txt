@@ -1,0 +1,16 @@
+@@ report
+# Splits text into words at spaces and packs them into rows of at most width characters, joined by newlines. A word longer than width gets its own row. Empty input gives empty text.
+def wrap(source: str, width: int) -> str:
+    rows: list[str] = []
+    row = ""
+    for word in source.split():
+        if not row:
+            row = word
+        elif len(row) + 1 + len(word) <= width:
+            row += " " + word
+        else:
+            rows.append(row)
+            row = word
+    if row:
+        rows.append(row)
+    return "\n".join(rows)

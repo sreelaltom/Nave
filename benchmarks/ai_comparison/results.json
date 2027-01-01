@@ -1,0 +1,172 @@
+{
+  "date": "2027-01-02",
+  "models": [
+    "Claude Sonnet",
+    "Claude Haiku"
+  ],
+  "attempts_per_task": 1,
+  "compiler_feedback": false,
+  "prompt_bytes": {
+    "nave-edit": 26959,
+    "python-files": 9807,
+    "python-edit": 18655
+  },
+  "ai_guide_bytes": 5460,
+  "runs": {
+    "haiku-nave-edit": {
+      "passed": 12,
+      "total": 12,
+      "answer_bytes_total": 10718,
+      "answer_bytes_median": 813.5,
+      "agent_tokens_total": 79250
+    },
+    "haiku-python-edit": {
+      "passed": 12,
+      "total": 12,
+      "answer_bytes_total": 7263,
+      "answer_bytes_median": 533.0,
+      "agent_tokens_total": 67174
+    },
+    "haiku-python-files": {
+      "passed": 12,
+      "total": 12,
+      "answer_bytes_total": 7402,
+      "answer_bytes_median": 555.5,
+      "agent_tokens_total": 60340
+    },
+    "sonnet-nave-edit": {
+      "passed": 12,
+      "total": 12,
+      "answer_bytes_total": 9320,
+      "answer_bytes_median": 667.5,
+      "agent_tokens_total": 65571
+    },
+    "sonnet-python-edit": {
+      "passed": 12,
+      "total": 12,
+      "answer_bytes_total": 6466,
+      "answer_bytes_median": 476.5,
+      "agent_tokens_total": 59034
+    },
+    "sonnet-python-files": {
+      "passed": 12,
+      "total": 12,
+      "answer_bytes_total": 6772,
+      "answer_bytes_median": 531.5,
+      "agent_tokens_total": 54607
+    }
+  },
+  "context": {
+    "guide": 5460,
+    "tasks": {
+      "t1": {
+        "nave_edit": 887,
+        "nave_changed_files": 549,
+        "nave_reference_answer": 657,
+        "python_edit": 594,
+        "python_changed_files": 387,
+        "python_reference_answer": 160
+      },
+      "t2": {
+        "nave_edit": 665,
+        "nave_changed_files": 2860,
+        "nave_reference_answer": 356,
+        "python_edit": 1013,
+        "python_changed_files": 2305,
+        "python_reference_answer": 288
+      },
+      "t3": {
+        "nave_edit": 3709,
+        "nave_changed_files": 4783,
+        "nave_reference_answer": 1245,
+        "python_edit": 3197,
+        "python_changed_files": 3757,
+        "python_reference_answer": 963
+      },
+      "t4": {
+        "nave_edit": 1993,
+        "nave_changed_files": 4783,
+        "nave_reference_answer": 969,
+        "python_edit": 1700,
+        "python_changed_files": 3757,
+        "python_reference_answer": 710
+      },
+      "t5": {
+        "nave_edit": 746,
+        "nave_changed_files": 2860,
+        "nave_reference_answer": 803,
+        "python_edit": 663,
+        "python_changed_files": 2305,
+        "python_reference_answer": 355
+      },
+      "t6": {
+        "nave_edit": 872,
+        "nave_changed_files": 2860,
+        "nave_reference_answer": 463,
+        "python_edit": 825,
+        "python_changed_files": 2305,
+        "python_reference_answer": 358
+      },
+      "t7": {
+        "nave_edit": 1148,
+        "nave_changed_files": 1923,
+        "nave_reference_answer": 493,
+        "python_edit": 839,
+        "python_changed_files": 1452,
+        "python_reference_answer": 299
+      },
+      "t8": {
+        "nave_edit": 2074,
+        "nave_changed_files": 1923,
+        "nave_reference_answer": 823,
+        "python_edit": 1608,
+        "python_changed_files": 1452,
+        "python_reference_answer": 613
+      },
+      "t9": {
+        "nave_edit": 1233,
+        "nave_changed_files": 1923,
+        "nave_reference_answer": 482,
+        "python_edit": 902,
+        "python_changed_files": 1452,
+        "python_reference_answer": 374
+      },
+      "t10": {
+        "nave_edit": 789,
+        "nave_changed_files": 1318,
+        "nave_reference_answer": 605,
+        "python_edit": 527,
+        "python_changed_files": 924,
+        "python_reference_answer": 212
+      },
+      "t11": {
+        "nave_edit": 898,
+        "nave_changed_files": 2860,
+        "nave_reference_answer": 704,
+        "python_edit": 871,
+        "python_changed_files": 2305,
+        "python_reference_answer": 381
+      },
+      "t12": {
+        "nave_edit": 2074,
+        "nave_changed_files": 1923,
+        "nave_reference_answer": 507,
+        "python_edit": 1608,
+        "python_changed_files": 1452,
+        "python_reference_answer": 275
+      }
+    },
+    "median": {
+      "nave_edit": 1023.0,
+      "nave_changed_files": 2391.5,
+      "nave_reference_answer": 631.0,
+      "python_edit": 886.5,
+      "python_changed_files": 1878.5,
+      "python_reference_answer": 356.5
+    },
+    "whole_project": {
+      "nave": 7263,
+      "python": 5676
+    }
+  }
+}

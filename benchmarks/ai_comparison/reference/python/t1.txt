@@ -1,0 +1,5 @@
+@@ money
+def show(cents: int) -> str:
+    amount = abs(cents)
+    plain = f"{amount // 100:,}.{amount % 100:02}"
+    return "-" + plain if cents < 0 else plain

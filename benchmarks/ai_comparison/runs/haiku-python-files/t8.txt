@@ -1,0 +1,16 @@
+@@ report
+# The full receipt, one row per line of text. A discount row appears when a coupon takes something off.
+def receipt(products: list[catalog.Product], order: orders.Order) -> str:
+    rows = [f"Order {order.id} for {order.customer}"]
+    rows += [line_row(products, line) for line in order.lines]
+    subtotal = orders.subtotal(products, order)
+    discount = orders.coupon_discount(order.coupon, subtotal)
+    if discount > 0:
+        rows.append(f"Discount: -{money.show(discount)}")
+    shipping_cost = orders.shipping(subtotal - discount)
+    if shipping_cost == 0:
+        rows.append("Shipping: free")
+    else:
+        rows.append(f"Shipping: {money.show(shipping_cost)}")
+    rows.append(f"Total: {money.show(orders.total(products, order))}")
+    return "\n".join(rows)

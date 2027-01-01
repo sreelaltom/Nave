@@ -1,0 +1,13 @@
+@@ report
+# The full receipt, one row per line of text.
+def receipt(products: list[catalog.Product], order: orders.Order) -> str:
+    rows = [f"Order {order.id} for {order.customer}"]
+    rows += [line_row(products, line) for line in order.lines]
+    subtotal = orders.subtotal(products, order)
+    discount = orders.coupon_discount(order.coupon, subtotal)
+    if discount > 0:
+        rows.append(f"Discount: {money.show(-discount)}")
+    shipping = orders.shipping(subtotal - discount)
+    rows.append(f"Shipping: {money.show(shipping) if shipping else 'free'}")
+    rows.append(f"Total: {money.show(orders.total(products, order))}")
+    return "\n".join(rows)

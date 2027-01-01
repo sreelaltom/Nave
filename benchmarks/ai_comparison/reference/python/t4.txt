@@ -1,0 +1,21 @@
+@@ orders
+@dataclass
+class Line:
+    sku: str
+    quantity: int
+    note: str = ""
+
+def parse_lines(source: str) -> list[Line]:
+    lines = []
+    for entry in source.split(","):
+        parts = entry.split(":")
+        if len(parts) in (2, 3):
+            lines.append(Line(parts[0], parse_count(parts[1]), parts[2] if len(parts) == 3 else ""))
+    return lines
+@@ report
+def line_row(products: list[catalog.Product], line: orders.Line) -> str:
+    index = catalog.find(products, line.sku)
+    if index < 0:
+        return f"Unknown item {line.sku}"
+    row = f"{line.quantity} x {products[index].name}: {money.show(orders.line_total(products, line))}"
+    return f"{row} ({line.note})" if line.note else row

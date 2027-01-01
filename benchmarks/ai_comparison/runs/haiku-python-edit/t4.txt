@@ -1,0 +1,27 @@
+@@ orders
+# Reads lines such as A1:2,B2:1 or A1:2:gift wrap. Entries with any other number of parts are skipped.
+def parse_lines(source: str) -> list[Line]:
+    lines = []
+    for entry in source.split(","):
+        parts = entry.split(":")
+        if len(parts) == 2:
+            lines.append(Line(parts[0], parse_count(parts[1])))
+        elif len(parts) == 3:
+            lines.append(Line(parts[0], parse_count(parts[1]), parts[2]))
+    return lines
+
+@dataclass
+class Line:
+    sku: str
+    quantity: int
+    note: str = ""
+
+@@ report
+# One receipt row, such as 2 x Mug: 17.98, or 2 x Mug: 17.98 (gift wrap) when the line has a note.
+def line_row(products: list[catalog.Product], line: orders.Line) -> str:
+    index = catalog.find(products, line.sku)
+    if index < 0:
+        return f"Unknown item {line.sku}"
+    price = money.show(orders.line_total(products, line))
+    row = f"{line.quantity} x {products[index].name}: {price}"
+    return f"{row} ({line.note})" if line.note else row

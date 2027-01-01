@@ -1,0 +1,9 @@
+@@ report
+def wrap(source: str, width: int) -> str:
+    rows: list[str] = []
+    for word in source.split():
+        if rows and len(rows[-1]) + 1 + len(word) <= width:
+            rows[-1] += " " + word
+        else:
+            rows.append(word)
+    return "\n".join(rows)

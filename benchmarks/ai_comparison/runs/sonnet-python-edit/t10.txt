@@ -1,0 +1,5 @@
+@@ catalog
+# Products with stock at or below the limit, lowest first, such as Mug (0), Tea Pot (2).
+def low_stock(products: list[Product], limit: int) -> str:
+    low = sorted((p for p in products if p.stock <= limit), key=lambda p: p.stock)
+    return ", ".join(f"{p.name} ({p.stock})" for p in low)

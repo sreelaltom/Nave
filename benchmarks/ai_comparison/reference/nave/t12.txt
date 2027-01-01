@@ -1,0 +1,23 @@
+@@ report
+export unit Wrap
+    source: Text
+    width: Int
+    out Text
+    var rows = List[Text]()
+    var row = ""
+    for word in splitText(source, " ")
+        if word == ""
+        else if row == ""
+            set row = word
+        else if size(row) + 1 + size(word) <= width
+            set row = row + " " + word
+        else
+            set rows = append(rows, row)
+            set row = word
+        end
+    end
+    if row == ""
+        => ""
+    end
+    => text.JoinLines(append(rows, row))
+end
