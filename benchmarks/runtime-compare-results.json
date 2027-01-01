@@ -3,14 +3,14 @@
   "workload": "recursive fib(30)",
   "repeats": 3,
   "runtime_ms_median": {
-    "python": 168.819,
-    "nave": 11.989,
-    "c": 3.848,
-    "cpp": 3.78
+    "python": 170.841,
+    "nave": 12.037,
+    "c": 3.885,
+    "cpp": 3.99
   },
   "build_ms_single_run": {
-    "nave": 4.308,
-    "c": 140.874,
-    "cpp": 162.527
+    "nave": 3.986,
+    "c": 121.921,
+    "cpp": 156.579
   }
 }

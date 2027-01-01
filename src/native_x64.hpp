@@ -88,7 +88,50 @@ struct X64 {
         adjust_stack(8*count);
         push();
     }
-    void emit_ops(const vector<Op> &ops, const std::map<string,int32_t> &slots, const Program &p) {
+    // Fold only typed integer/Boolean IR. Unsigned arithmetic preserves Int's
+    // specified wraparound behavior without signed overflow in the compiler.
+    static vector<Op> fold_constants(const vector<Op> &input) {
+        vector<Op> out;
+        for (const auto &op : input) {
+            if (out.size() >= 1 && out.back().kind == "const" &&
+                (op.kind == "neg" || op.kind == "pos" || op.kind == "not")) {
+                uint64_t a = std::stoull(out.back().arg);
+                uint64_t result = op.kind == "neg" ? uint64_t(0) - a :
+                                  op.kind == "not" ? !a : a;
+                out.back().arg = std::to_string(result);
+                continue;
+            }
+            if (out.size() >= 2 && out.back().kind == "const" &&
+                out[out.size()-2].kind == "const") {
+                uint64_t bval = std::stoull(out.back().arg);
+                uint64_t aval = std::stoull(out[out.size()-2].arg);
+                int64_t a, b;
+                std::memcpy(&a,&aval,sizeof(a));
+                std::memcpy(&b,&bval,sizeof(b));
+                uint64_t result = 0;
+                bool folded = true;
+                if (op.kind == "+") result = aval + bval;
+                else if (op.kind == "-") result = aval - bval;
+                else if (op.kind == "*") result = aval * bval;
+                else if (op.kind == "==") result = a == b;
+                else if (op.kind == "!=") result = a != b;
+                else if (op.kind == "<") result = a < b;
+                else if (op.kind == "<=") result = a <= b;
+                else if (op.kind == ">") result = a > b;
+                else if (op.kind == ">=") result = a >= b;
+                else folded = false;
+                if (folded) {
+                    out.pop_back();
+                    out.back().arg = std::to_string(result);
+                    continue;
+                }
+            }
+            out.push_back(op);
+        }
+        return out;
+    }
+    void emit_ops(const vector<Op> &input, const std::map<string,int32_t> &slots, const Program &p) {
+        const auto ops = fold_constants(input);
         if (ops.empty()) throw NativeUnsupported("direct backend does not support Text, records or lists");
         for (size_t i=0; i<ops.size(); ++i) {
             const auto &op = ops[i];
@@ -205,6 +248,14 @@ struct X64 {
                Unit &u, Program &p, int32_t &locals) {
         for (const auto &s : body) {
             Value v = Expression(s.expr,s.line,env,u,p).evaluate();
+            if (s.kind == "if") {
+                auto condition_ir = fold_constants(v.ir);
+                if (condition_ir.size() == 1 && condition_ir[0].kind == "const") {
+                    // The frontend has already checked both branches.
+                    block(condition_ir[0].arg == "0" ? s.no : s.yes,slots,env,u,p,locals);
+                    continue;
+                }
+            }
             if (s.kind == "return") v.ir = convert_ir(v,u.output);
             if (s.kind == "set") v.ir = convert_ir(v,env.at(s.name));
             emit_ops(v.ir,slots,p);

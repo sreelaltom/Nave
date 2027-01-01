@@ -10,6 +10,7 @@ build/nave: src/main.cpp src/native_x64.hpp src/c_runtime.hpp src/native_runtime
 
 test: build/nave
 	sh tests/native.sh
+	sh tests/constant_folding.sh
 	sh tests/v03.sh
 	sh tests/direct_runtime.sh
 	sh tests/modules.sh
