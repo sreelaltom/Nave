@@ -142,7 +142,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 #### Standard libraries and runtime
 
-- [ ] `std.core` — common types, optional values and results for reporting errors.
+- [x] `std.core` — optional values and results for `Int` and `Text`. Generic types remain planned.
 - [ ] `std.text` — string searching, splitting, joining and formatting.
 - [ ] `std.math` — numeric utilities and mathematical functions.
 - [ ] `std.collections` — reusable collection operations and iteration helpers.
