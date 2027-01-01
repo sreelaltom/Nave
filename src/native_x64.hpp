@@ -16,6 +16,7 @@ struct X64 {
     size_t counter = 0;
     size_t last_push = static_cast<size_t>(-1);
     bool dynamic = false, complex = false, operations_used = false;
+    int operation_version = 0;
     vector<std::pair<string,External>> externals; // Unit names and their code.
     std::map<string,string> literals;
 
@@ -508,14 +509,13 @@ struct X64 {
     void operations_address() { b({0x48,0x8d,0x3d}); relative("global:operations"); }
     void emit_operations() {
 #ifdef NAVE_OPERATIONS
-        if (!operation_offsets.empty()) {
-            while (bytes.size() % 64) b({0xcc});
-            for (const auto &item : operation_offsets) labels["operation:" + item.first] = bytes.size() + item.second;
-            bytes.insert(bytes.end(),std::begin(operation_code),std::end(operation_code));
-            return;
-        }
-#endif
+        const OperationCode &code = operation_code[operation_version];
+        while (bytes.size() % 64) b({0xcc});
+        for (const auto &item : code.offsets) labels["operation:" + item.first] = bytes.size() + item.second;
+        bytes.insert(bytes.end(),code.data,code.data + code.size);
+#else
         throw NativeUnsupported("this compiler was built without the direct runtime, build it with make on Linux x86-64");
+#endif
     }
     void print_integer() {
         label("runtime:integer");
@@ -671,6 +671,7 @@ struct X64 {
             const Unit &u = p.units.at(reachable[i]);
             if (u.external) {
                 operations_used = true;
+                operation_version |= operation_part(u);
                 if (!u.code.kind.empty()) externals.emplace_back(u.name,u.code);
             }
             if (u.needs_runtime || u.output == "Text" || !primitive(u.output)) complex = true;

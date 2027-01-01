@@ -1,10 +1,12 @@
 """Sockets, the HTTP library and the example backend with real, slow and hostile clients, on both backends."""
+import contextlib
 import http.client
 import json
 import os
 from pathlib import Path
 import random
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -596,7 +598,7 @@ class BackendTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.file = Path(directory.name) / "tasks.json"
+        self.file = Path(directory.name) / "tasks.db"
 
     def call(self, server, method, path, body=None):
         client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
@@ -634,16 +636,18 @@ class BackendTests(unittest.TestCase):
         # The stored tasks and the next id survive the end of the process.
         with Running("backend", backend, 0, self.file) as server:
             self.assertEqual(self.call(server, "GET", "/tasks")[1], [{"id": 2, "title": "Jams", "done": True}])
-            self.assertEqual(self.call(server, "POST", "/tasks", {"title": "c"})[1]["id"], 3)
-            # A change that cannot be stored is not made.
-            (self.file.parent / "tasks.json.part").mkdir()
-            self.assertEqual(self.call(server, "POST", "/tasks", {"title": "d"})[0], 500)
-            (self.file.parent / "tasks.json.part").rmdir()
-            self.assertEqual(len(self.call(server, "GET", "/tasks")[1]), 2)
-        for damaged, error in (("{", "unexpected end of JSON"), ("{}", "next or tasks is missing"), ('{"next": 2, "tasks": [{"id": 1}]}', "task 0: id, title or done is missing")):
-            self.file.write_text(damaged)
-            done = subprocess.run([BUILD / f"backend.{backend}", "0", self.file], capture_output=True, text=True, timeout=10)
-            self.assertIn(error, done.stdout)
+            self.assertEqual(self.call(server, "POST", "/tasks", {"title": "'); DROP TABLE tasks; --"})[1]["id"], 3)
+            self.assertEqual(self.call(server, "DELETE", "/tasks/3")[0], 204)
+            self.assertEqual(self.call(server, "POST", "/tasks", {"title": "c"})[1]["id"], 4)
+            # A change that cannot be stored gives an error, and the server goes on.
+            with contextlib.closing(sqlite3.connect(self.file)) as other:
+                other.execute("CREATE TRIGGER refuse BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT, 'secret'); END")
+                self.assertEqual(self.call(server, "POST", "/tasks", {"title": "d"})[:2], (500, {"error": "the database does not work"}))
+                other.execute("DROP TRIGGER refuse")
+                self.assertEqual(other.execute("SELECT * FROM tasks").fetchall(), [(2, "Jams", 1), (4, "c", 0)])
+        self.file.write_text("not a database " * 100)
+        done = subprocess.run([BUILD / f"backend.{backend}", "0", self.file], capture_output=True, text=True, timeout=10)
+        self.assertEqual(done.stdout, f"{self.file}: file is not a database\n")
 
     @both
     def test_concurrent_clients(self, backend):
@@ -670,7 +674,8 @@ class BackendTests(unittest.TestCase):
             tasks = self.call(server, "GET", "/tasks")[1]
             self.assertEqual(len({task["id"] for task in tasks}), 80)
             self.assertTrue(all(task["done"] for task in tasks))
-            self.assertEqual(json.loads(self.file.read_text()), {"next": 121, "tasks": tasks})
+            with contextlib.closing(sqlite3.connect(self.file)) as other:
+                self.assertEqual(other.execute("SELECT count(*), sum(done), max(id) <= 120 FROM tasks").fetchall(), [(80, 80, 1)])
 
 
 if __name__ == "__main__":

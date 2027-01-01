@@ -1,54 +1,22 @@
-import "../../std/fs.nave" as fs
 import "../../std/http.nave" as http
 import "../../std/io.nave" as io
+import "../../std/sqlite.nave" as sqlite
 import "routes.nave" as routes
 import "tasks.nave" as store
 
-unit Load
-    path: Text
-    uses files
-    out store.ResultTasks
-    if not fs.Exists(path)
-        => store.ResultTasks(true, store.Empty(), "")
-    end
-    let file = fs.Read(path)
-    if not file.ok
-        => store.ResultTasks(false, store.Empty(), file.error)
-    end
-    => store.FromFile(file.value)
-end
-
-# Stores a change before the client hears about it. The old tasks stay when that fails.
-unit Save
-    path: Text
-    before: store.Tasks
-    outcome: routes.Outcome
-    uses files
-    out routes.Outcome
-    if not outcome.changed
-        => outcome
-    end
-    let saved = fs.Replace(path, store.ToFile(outcome.tasks))
-    if not saved.ok
-        => routes.Outcome(routes.Problem(500, "could not store the change"), before, false)
-    end
-    => outcome
-end
-
-# Answers one request after another. Each pass gets the tasks that the last one left.
+# Answers one request after another. Changes are stored before the client hears about them.
 unit Serve
     server: http.Server
-    path: Text
-    tasks: store.Tasks
+    database: sqlite.Database
     uses files, network
     out Text
     let request = http.Next(server)
     if not request.ok
         => request.error
     end
-    let outcome = Save(path, tasks, routes.Route(request.value, tasks))
-    do http.Respond(request.value, outcome.response)
-    => Serve(server, path, outcome.tasks)
+    let response = routes.Route(request.value, database)
+    do http.Respond(request.value, response)
+    => Serve(server, database)
 end
 
 unit Main
@@ -56,14 +24,14 @@ unit Main
     path: Text
     uses console, files, network
     out Text
-    let tasks = Load(path)
-    if not tasks.ok
-        => path + ": " + tasks.error
+    let database = store.Open(path)
+    if not database.ok
+        => database.error
     end
     let server = http.Listen("127.0.0.1", port)
     if not server.ok
         => server.error
     end
     do io.WriteLine("Listening on http://127.0.0.1:" + toText(server.value.port))
-    => Serve(server.value, path, tasks.value)
+    => Serve(server.value, database.value)
 end

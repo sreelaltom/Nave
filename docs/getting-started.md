@@ -298,5 +298,5 @@ Programs cannot open windows, use HTTPS or start other programs, unless they cal
 
 - The [language reference](language.md) describes every feature.
 - The [standard library](standard-library.md) lists every unit with an example.
-- The [HTTP library](standard-library.md#http) shows how to write a server, and [examples/backend](../examples/backend) is a complete one.
+- The [HTTP library](standard-library.md#http) shows how to write a server, and [examples/backend](../examples/backend) is a complete one with a database.
 - The [examples](../examples) directory has more complete programs.

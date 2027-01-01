@@ -64,6 +64,8 @@ typedef struct {
 // Connections by place, the number of places in use, the place that was served
 // last and the number of connections so far.
 #define N_NETWORK struct n_socket **sockets; int socket_top, turn; long long socket_count;
+// The SQLite library and its open databases, or NULL.
+#define N_DATABASE struct n_sqlite *sqlite;
 #ifdef N_TABLE
 struct n_ops;
 typedef struct n_ops n_ops;
@@ -130,12 +132,15 @@ struct n_ops {
     ssize_t (*send)(int, const void *, size_t, int);
     int (*shutdown)(int, int);
     int (*close)(int);
+    void *(*dlopen)(const char *, int);
+    void *(*dlsym)(void *, const char *);
     n_heap *heap;
     const char *error;     // Message of the last failed operation, or NULL.
     FILE *streams[64];     // Open files. Stream numbers are indexes plus one.
     char *line;            // Buffer for reading lines.
     size_t line_size;
     N_NETWORK
+    N_DATABASE
 };
 #else
 typedef struct {
@@ -145,6 +150,7 @@ typedef struct {
     char *line;            // Buffer for reading lines.
     size_t line_size;
     N_NETWORK
+    N_DATABASE
 } n_ops;
 static n_ops n_runtime;
 #define N_C(name) name

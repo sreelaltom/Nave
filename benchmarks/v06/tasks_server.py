@@ -1,25 +1,19 @@
 """The tasks API of examples/backend with Python's standard library: tasks_server.py PORT FILE."""
 import http.server
 import json
-import os
+import sqlite3
 import sys
 import threading
 import urllib.parse
 
 lock = threading.Lock()
-path = sys.argv[2]
-state = {"next": 1, "tasks": []}
-if os.path.exists(path):
-    with open(path, encoding="utf-8") as file:
-        state = json.load(file)
+database = sqlite3.connect(sys.argv[2], isolation_level=None, check_same_thread=False)
+database.execute("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")
 
 
-def store():
-    with open(path + ".part", "w", encoding="utf-8") as file:
-        json.dump(state, file)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(path + ".part", path)
+def tasks(condition="", *values):
+    rows = database.execute(f"SELECT id, title, done FROM tasks {condition} ORDER BY id", values)
+    return [{"id": row[0], "title": row[1], "done": bool(row[2])} for row in rows]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -48,21 +42,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with lock:
             if len(parts) == 1:
                 return self.listing(target.query) if self.command == "GET" else self.create(body)
-            task = next((task for task in state["tasks"] if str(task["id"]) == parts[1]), None)
-            if task is None:
+            task = tasks("WHERE id = ?", parts[1])
+            if not task:
                 return self.reply(404, {"error": "no such task"})
+            task = task[0]
             if self.command == "DELETE":
-                state["tasks"].remove(task)
-                store()
+                database.execute("DELETE FROM tasks WHERE id = ?", (task["id"],))
                 return self.reply(204)
             if self.command == "PUT":
                 task.update({k: v for k, v in json.loads(body).items() if k in ("title", "done")})
-                store()
+                database.execute("UPDATE tasks SET title = ?, done = ? WHERE id = ?", (task["title"], task["done"], task["id"]))
             self.reply(200, task)
 
     def listing(self, query):
         wanted = urllib.parse.parse_qs(query).get("done")
-        self.reply(200, [task for task in state["tasks"] if not wanted or json.dumps(task["done"]) == wanted[0]])
+        self.reply(200, tasks("WHERE done = ?", wanted[0] == "true") if wanted else tasks())
 
     def create(self, body):
         try:
@@ -71,11 +65,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(422, {"error": "title must be a text"})
         if not 1 <= len(title) <= 200:
             return self.reply(422, {"error": "title must have 1 to 200 characters"})
-        task = {"id": state["next"], "title": title, "done": False}
-        state["next"] += 1
-        state["tasks"].append(task)
-        store()
-        self.reply(201, task)
+        added = database.execute("INSERT INTO tasks (title) VALUES (?)", (title,))
+        self.reply(201, {"id": added.lastrowid, "title": title, "done": False})
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_request
 

@@ -14,6 +14,7 @@ The standard library is a set of modules in the `std` directory. They are writte
 - [Net](#net) connects programs over TCP.
 - [Time](#time) reads clocks and converts dates and durations.
 - [JSON](#json) parses and writes JSON.
+- [SQLite](#sqlite) stores and searches data in a database file.
 - [Exact](#exact) calculates with exact base-10 numbers, such as amounts of money.
 
 Units marked with a capability, such as `files`, reach outside the program. A unit that calls them needs a matching `uses` line. See [Capabilities](language.md#capabilities).
@@ -406,7 +407,7 @@ end
 Visit 3
 ```
 
-The [example backend](../examples/backend) is a larger server, with a JSON API that keeps its data in a file.
+The [example backend](../examples/backend) is a larger server, with a JSON API that keeps its data in an [SQLite](#sqlite) database.
 
 What the library does by itself:
 
@@ -420,7 +421,7 @@ Limits:
 - There is no HTTPS. Put a server that handles it, such as nginx or Caddy, in front of a public one. The client gives an error for `https://`.
 - Bodies and headers are UTF-8 text without null characters. Images and other binary uploads get status 400, and a client gets an error for such a response.
 - Requests are answered one after another, so a long calculation delays all clients.
-- A program cannot react to being stopped, for example with Ctrl+C. Store data before answering, with `fs.Replace`.
+- A program cannot react to being stopped, for example with Ctrl+C. Store data before answering, in a database or with `fs.Replace`.
 - There is no support for cookies, compression, HTTP/2 or WebSocket. The client opens a connection for each request and does not follow redirects. Looking up a host name can take longer than the timeout.
 
 ## URL
@@ -532,6 +533,99 @@ end
 ```output
 {"names":["Tea","Jam"],"last":3}
 ```
+
+## SQLite
+
+Opens [SQLite](https://www.sqlite.org) database files. The computer that runs the program needs the library `libsqlite3.so.0`, which is the package `libsqlite3-0` on Debian and Ubuntu. Programs that do not open a database do not need it.
+
+Write a `?` in the SQL for each value, and give the values in a list. Never join text from outside into the SQL, as it could change the statement. Values are made with the `Of` units.
+
+| Record | Fields |
+| --- | --- |
+| `Value` | `kind` is `int`, `decimal`, `text`, `bytes` or `null`, and says which of `number: Int`, `decimal: Decimal` and `text: Text` counts |
+| `Row` | `columns: List[Text]` and `values: List[Value]`, in the same order |
+
+`ResultDatabase` and `ResultRows` have the fields `ok`, `value` and `error`. In the examples, `opened` is the result of `sqlite.Open("shop.db")`, a database with the table `items` and the row `Tea`, 2.5, 1 in the columns `name`, `price` and `sold`. `row` is that row.
+
+| Unit | Behavior | Example | Result |
+| --- | --- | --- | --- |
+| `Open(path)` | Opens or creates a database. `":memory:"` gives an empty one that is not stored | `sqlite.Open("logs")` | `{ok: false, value: {id: 0}, error: logs: unable to open database file}` |
+| `Close(database)` | Closes it. Gives false when it was closed before | `sqlite.Close(opened.value)` | `true` |
+| `Script(database, sql)` | Runs one or more statements without values, such as `CREATE TABLE` or `BEGIN` | `sqlite.Script(opened.value, "BEGIN")` | `{ok: true, value: true, error: }` |
+| `Run(database, sql, values)` | Runs one statement and gives the number of rows it changed | `sqlite.Run(opened.value, "UPDATE items SET price = ?", [sqlite.OfInt(3)])` | `{ok: true, value: 1, error: }` |
+| `Query(database, sql, values)` | Runs one statement and gives all its rows, as a `ResultRows` with a `List[Row]` value | `sqlite.Query(opened.value, "SELECT price FROM items WHERE name = ?", [sqlite.OfText("Jam")])` | `{ok: true, value: [], error: }` |
+| `LastId(database)` | The id of the row that was inserted last, or 0 | `sqlite.LastId(opened.value)` | `1` |
+| `TextOf(row, column)` | A text. Another kind or an unknown column is an error | `sqlite.TextOf(row, "name")` | `{ok: true, value: Tea, error: }` |
+| `IntOf(row, column)` | An Int | `sqlite.IntOf(row, "price")` | `{ok: false, value: 0, error: price is decimal, not int}` |
+| `DecimalOf(row, column)` | A Decimal. Also accepts an Int | `sqlite.DecimalOf(row, "price")` | `{ok: true, value: 2.5, error: }` |
+| `BoolOf(row, column)` | A Bool, stored as 1 or 0 | `sqlite.BoolOf(row, "sold")` | `{ok: true, value: true, error: }` |
+| `BytesOf(row, column)` | Bytes, as `encoding.ResultBytes` | `sqlite.BytesOf(row, "size")` | `{ok: false, value: [], error: size is missing}` |
+| `IsNull(row, column)` | Whether the column holds null | `sqlite.IsNull(row, "name")` | `false` |
+| `ValueOf(row, column)` | The value, with the kind `missing` for an unknown column | `sqlite.ValueOf(row, "sold")` | `{kind: int, number: 1, decimal: 0, text: }` |
+| `OfText(value)` | A text | `sqlite.OfText("a")` | `{kind: text, number: 0, decimal: 0, text: a}` |
+| `OfInt(value)` | An Int | `sqlite.OfInt(5)` | `{kind: int, number: 5, decimal: 0, text: }` |
+| `OfDecimal(value)` | A Decimal | `sqlite.OfDecimal(0.5)` | `{kind: decimal, number: 0, decimal: 0.5, text: }` |
+| `OfBool(value)` | 1 or 0, as SQLite has no Bool | `sqlite.OfBool(true)` | `{kind: int, number: 1, decimal: 0, text: }` |
+| `OfBytes(bytes)` | Bytes, held as hexadecimal digits | `sqlite.OfBytes([0, 255])` | `{kind: bytes, number: 0, decimal: 0, text: 00ff}` |
+| `Null()` | Null | `sqlite.Null()` | `{kind: null, number: 0, decimal: 0, text: }` |
+
+```nave
+import "std/sqlite.nave" as sqlite
+
+# Both changes are stored, or none.
+unit Move
+    database: sqlite.Database
+    source: Text
+    target: Text
+    amount: Int
+    uses files
+    out Text
+    let begun = sqlite.Script(database, "BEGIN IMMEDIATE")
+    let taken = sqlite.Run(database, "UPDATE stock SET count = count - ? WHERE name = ?", [sqlite.OfInt(amount), sqlite.OfText(source)])
+    let given = sqlite.Run(database, "UPDATE stock SET count = count + ? WHERE name = ?", [sqlite.OfInt(amount), sqlite.OfText(target)])
+    if not begun.ok or taken.value != 1 or given.value != 1
+        let undone = sqlite.Script(database, "ROLLBACK")
+        => "nothing moved. " + taken.error
+    end
+    let stored = sqlite.Script(database, "COMMIT")
+    => "moved " + toText(amount) + stored.error
+end
+
+unit Main
+    uses files
+    out Text
+    let opened = sqlite.Open(":memory:")
+    if not opened.ok
+        => opened.error
+    end
+    let database = opened.value
+    let made = sqlite.Script(database, "CREATE TABLE stock (name TEXT, count INTEGER CHECK (count >= 0)); INSERT INTO stock VALUES ('shop', 5), ('store', 9)")
+    var lines = List[Text]()
+    let first = Move(database, "store", "shop", 4)
+    let second = Move(database, "store", "shop", 40)
+    set lines = append(append(lines, first), second)
+    let rows = sqlite.Query(database, "SELECT name, count FROM stock ORDER BY name", List[sqlite.Value]())
+    for row in rows.value
+        set lines = append(lines, sqlite.TextOf(row, "name").value + " " + toText(sqlite.IntOf(row, "count").value))
+    end
+    => joinText(lines, "\n")
+end
+```
+
+```output
+moved 4
+nothing moved. CHECK constraint failed: count >= 0
+shop 9
+store 5
+```
+
+- Each statement outside a transaction is stored by itself, which is slow for many changes. Put those between `BEGIN` and `COMMIT`.
+- `Query` keeps all rows in memory. Use `LIMIT` for large tables.
+- Foreign keys are checked. A statement waits up to 5 seconds while another program holds a lock, and then gives `database is locked`. A server answers no one else during that time.
+- Name the columns in a `SELECT`, and use `AS` for calculated ones. When two columns have the same name, the first counts.
+- Text that is not valid UTF-8 or holds a null character is read as `bytes`.
+- A program can have 16 open databases. A change is lost if the program stops before `COMMIT`.
+- Store amounts of money as an Int of cents, or as the text of an [exact](#exact) number.
 
 ## Exact
 

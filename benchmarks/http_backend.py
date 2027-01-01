@@ -1,11 +1,13 @@
 """Measure examples/backend on both backends and the same API with Python's http.server.
 
 python3 benchmarks/http_backend.py [--soak SECONDS]
-Takes about a minute. --soak adds a long run that changes tasks and records memory over time.
+Takes about a minute. --soak adds a long run that reads and adds tasks and records memory over time.
 """
+import contextlib
 import json
 from pathlib import Path
 import platform
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -19,7 +21,8 @@ LOADS = {
     "get_one": ("GET", "/tasks/10", "", 32),
     "get_one_single_client": ("GET", "/tasks/10", "", 1),
     "list_20": ("GET", "/tasks", "", 32),
-    "change_and_store": ("PUT", "/tasks/10", '{"title": "Buy more tea", "done": true}', 32),
+    # A new task each time, because SQLite does not write a change that changes nothing.
+    "add_and_store": ("POST", "/tasks", '{"title": "Buy more tea"}', 32),
 }
 
 
@@ -31,8 +34,11 @@ def status(process, name):
 
 class Server:
     def __init__(self, command, directory):
-        file = Path(directory) / "tasks.json"
-        file.write_text(json.dumps({"next": TASKS + 1, "tasks": [{"id": i, "title": f"Task {i}", "done": False} for i in range(1, TASKS + 1)]}))
+        file = Path(directory) / "tasks.db"
+        file.unlink(missing_ok=True)
+        with contextlib.closing(sqlite3.connect(file)) as database, database:
+            database.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")
+            database.executemany("INSERT INTO tasks (title) VALUES (?)", [(f"Task {i}",) for i in range(1, TASKS + 1)])
         start = time.perf_counter()
         self.process = subprocess.Popen([*map(str, command), "0", str(file)], stdout=subprocess.PIPE, text=True)
         self.port = self.process.stdout.readline().strip().rsplit(":", 1)[1]
@@ -51,7 +57,7 @@ class Server:
 
 def main():
     soak = float(sys.argv[sys.argv.index("--soak") + 1]) if "--soak" in sys.argv else 0
-    results = {"machine": platform.machine(), "python": platform.python_version(), "seconds_per_run": SECONDS, "rounds": ROUNDS,
+    results = {"machine": platform.machine(), "python": platform.python_version(), "sqlite": sqlite3.sqlite_version, "seconds_per_run": SECONDS, "rounds": ROUNDS,
                "storage": subprocess.run(["findmnt", "-T", tempfile.gettempdir(), "-no", "FSTYPE"], capture_output=True, text=True).stdout.strip(),
                "load_generator": "one thread on the same computer, closed loop, keep-alive"}
     with tempfile.TemporaryDirectory() as directory:
@@ -85,8 +91,8 @@ def main():
                 server = Server(commands[name], directory)
                 memory, total = [], 0
                 for _ in range(10):
-                    total += server.load(tool, *LOADS["list_20"], soak / 20)[0] * soak / 20
-                    total += server.load(tool, *LOADS["change_and_store"], soak / 20)[0] * soak / 20
+                    total += server.load(tool, *LOADS["get_one"], soak / 20)[0] * soak / 20
+                    total += server.load(tool, *LOADS["add_and_store"], soak / 20)[0] * soak / 20
                     memory.append(status(server.process, "VmRSS"))
                 results[name]["soak"] = {"seconds": soak, "requests": round(total), "memory_kb": memory}
                 server.stop()

@@ -45,6 +45,25 @@ const vector<Operation> operations = {
     {"http_receive",{"Int","Bool","Int","Int"},"Bool","network"},
     {"http_head",{"Int"},"Text","network"},
     {"http_body",{"Int"},"Text","network"},
+    {"db_open",{"Text","Int"},"Int","files"},
+    {"db_close",{"Int"},"Bool","files"},
+    {"db_script",{"Int","Text"},"Bool","files"},
+    {"db_start",{"Int","Text"},"Int","files"},
+    {"db_bind_text",{"Int","Int","Text"},"Bool","files"},
+    {"db_bind_hex",{"Int","Int","Text"},"Bool","files"},
+    {"db_bind_int",{"Int","Int","Int"},"Bool","files"},
+    {"db_bind_decimal",{"Int","Int","Decimal"},"Bool","files"},
+    {"db_bind_null",{"Int","Int"},"Bool","files"},
+    {"db_step",{"Int"},"Int","files"},
+    {"db_columns",{"Int"},"Int","files"},
+    {"db_name",{"Int","Int"},"Text","files"},
+    {"db_kind",{"Int","Int"},"Int","files"},
+    {"db_text",{"Int","Int"},"Text","files"},
+    {"db_hex",{"Int","Int"},"Text","files"},
+    {"db_int",{"Int","Int"},"Int","files"},
+    {"db_decimal",{"Int","Int"},"Decimal","files"},
+    {"db_end",{"Int"},"Int","files"},
+    {"db_last_id",{"Int"},"Int","files"},
     {"byte_size",{"Text"},"Int","nothing"},
     {"code_point",{"Text"},"Int","nothing"},
     {"from_code_point",{"Int"},"Text","nothing"},
@@ -61,7 +80,7 @@ const vector<string> operation_symbols = {
     "snprintf","stdin","stdout","stderr","fopen","fclose","fread","fwrite","fflush","ferror","getline","stat",
     "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort","memmove","fsync",
     "fileno","socket","bind","listen","accept4","connect","getaddrinfo","freeaddrinfo","gai_strerror","getnameinfo",
-    "getsockname","getpeername","setsockopt","getsockopt","poll","recv","send","shutdown","close"};
+    "getsockname","getpeername","setsockopt","getsockopt","poll","recv","send","shutdown","close","dlopen","dlsym"};
 // Space for the members after the symbols, checked by the C source.
 const size_t operation_state_size = 1024;
 

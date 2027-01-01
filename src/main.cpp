@@ -157,6 +157,7 @@ struct Stmt {
 };
 #include "operations.hpp"
 #include "network.hpp"
+#include "database.hpp"
 // Effects a unit can have on or learn from the world outside the program.
 const vector<string> capabilities = {"console","files","network","clock","native"};
 // A unit whose body is a from line runs C code. An empty kind selects one of
@@ -178,6 +179,11 @@ struct Unit {
     bool broken = false; // A mistake in the contract was reported.
     bool failed = false; // The body could not be checked to its end.
 };
+// The part of the runtime that an external unit needs beyond the common one: 1 for network, 2 for database.
+int operation_part(const Unit &u) {
+    if (!u.code.kind.empty()) return 0;
+    return u.uses == vector<string>{"network"} ? 1 : u.code.symbol.rfind("db_",0) == 0 ? 2 : 0;
+}
 #include "modules.hpp"
 struct Program {
     vector<string> source;
@@ -1201,7 +1207,8 @@ string external_code(const Unit &u, const string &signature) {
 }
 string compile(Program &p) {
     string declarations, bodies;
-    bool external = false, network = false;
+    bool external = false;
+    int parts = 0;
     for (const auto &name : p.order) {
         Unit &u = p.units.at(name);
         u.deps.clear();
@@ -1228,7 +1235,7 @@ string compile(Program &p) {
             declarations += signature + ";\n";
             bodies += external_code(u,signature);
             external = true;
-            network = network || (u.code.kind.empty() && u.uses == vector<string>{"network"});
+            parts |= operation_part(u);
             continue;
         }
         bool returned;
@@ -1252,7 +1259,7 @@ string compile(Program &p) {
         if (item.second.failed) throw Error("internal error: a mistake in " + item.first + " was not reported");
     TypeEmitter types{p, {}, {}, {}};
     try {
-        return types.emit_all() + "\n" + (external ? operations_source() : "") + (network ? network_source() : "") + declarations + "\n" + bodies;
+        return types.emit_all() + "\n" + (external ? operations_source() : "") + (parts & 1 ? network_source() : "") + (parts & 2 ? database_source() : "") + declarations + "\n" + bodies;
     } catch (const SourceError &e) {
         report(e);
         return "";
