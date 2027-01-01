@@ -1,0 +1,17 @@
+unit Steps
+    n: Int
+    taken: Int
+    out Int
+    if n == 1
+        => taken
+    else if n % 2 == 0
+        => Steps(n / 2, taken + 1)
+    end
+    => Steps(3 * n + 1, taken + 1)
+end
+
+unit Main
+    n: Int
+    out Int
+    => Steps(n, 0)
+end

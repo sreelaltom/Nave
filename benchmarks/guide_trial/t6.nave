@@ -1,0 +1,26 @@
+import "std/collections.nave" as col
+
+record Student
+    name: Text
+    scores: List[Int]
+end
+
+unit Report
+    student: Student
+    out Text
+    if size(student.scores) == 0
+        => student.name + ": no scores"
+    end
+    let total = col.SumInt(student.scores) * 1.0
+    => student.name + ": " + toText(total / size(student.scores), 1)
+end
+
+unit Main
+    out Text
+    let students = [Student("Ann", [90, 81]), Student("Bob", List[Int]())]
+    var lines = List[Text]()
+    for student in students
+        set lines = append(lines, Report(student))
+    end
+    => joinText(lines, "\n")
+end

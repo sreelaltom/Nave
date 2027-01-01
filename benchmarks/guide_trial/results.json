@@ -1,0 +1,42 @@
+{
+  "passed": 8,
+  "total": 8,
+  "programs": [
+    {
+      "program": "t1",
+      "passed": true
+    },
+    {
+      "program": "t2",
+      "passed": true
+    },
+    {
+      "program": "t3",
+      "passed": true
+    },
+    {
+      "program": "t4",
+      "passed": true
+    },
+    {
+      "program": "t5",
+      "passed": true
+    },
+    {
+      "program": "t6",
+      "passed": true
+    },
+    {
+      "program": "t7",
+      "passed": true
+    },
+    {
+      "program": "t8",
+      "passed": true
+    }
+  ],
+  "utf8_bytes": {
+    "ai_guide": 5460,
+    "language_grammar_and_library_docs": 14791
+  }
+}

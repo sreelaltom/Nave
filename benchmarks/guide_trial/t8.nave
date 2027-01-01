@@ -1,0 +1,29 @@
+import "std/collections.nave" as col
+import "std/text.nave" as str
+
+unit Words
+    source: Text
+    out List[Text]
+    var words = List[Text]()
+    for piece in splitText(source, ",")
+        let word = str.Trim(piece)
+        if not (word == "")
+            set words = append(words, word)
+        end
+    end
+    => col.DistinctText(words)
+end
+
+unit Main
+    a: Text
+    b: Text
+    out Int
+    let others = Words(b)
+    var shared = 0
+    for word in Words(a)
+        if col.ContainsText(others, word)
+            set shared = shared + 1
+        end
+    end
+    => shared
+end

@@ -1,0 +1,14 @@
+import "std/collections.nave" as col
+
+unit Main
+    csv: Text
+    out Text
+    var names = List[Text]()
+    for item in splitText(csv, ",")
+        if not (item == "")
+            let parts = splitText(item, ":")
+            set names = append(names, parts[0])
+        end
+    end
+    => joinText(col.ReverseText(names), "|")
+end

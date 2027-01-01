@@ -1,0 +1,82 @@
+# Nave for AI models
+
+Nave is statically typed. A program is a set of units (functions) and records. One statement per line, blocks close with `end`, `#` starts a comment.
+
+```nave
+import "../std/text.nave" as text
+
+record Item
+    name: Text
+    price: Decimal
+end
+
+# Inputs first, then out, then the body. => returns.
+export unit Describe
+    items: List[Item]
+    limit: Int
+    out Text
+    var total = 0.0
+    var names = List[Text]()
+    for item in items
+        if size(names) >= limit
+            => "too many"
+        else if item.price > 0 and not (item.name == "")
+            set total = total + item.price
+            set names = append(names, item.name)
+        end
+    end
+    => text.Join(names, ", ") + ": " + toText(total, 2)
+end
+
+unit Main
+    out Text
+    => Describe([Item("Tea", 2.5), Item("Jam", 4)], 10)
+end
+```
+
+## Rules
+
+- Types: `Int` (64-bit, wraps), `Decimal` (binary float), `Bool`, `Text`, `List[T]`, records. No null, generics, lambdas, methods or classes.
+- `let` is immutable. `var` is changed with `set`. Types are inferred. A name cannot be declared again while it is in scope, including as a loop variable. Separate blocks and loop passes can reuse names.
+- Unit and record arguments are positional. Records and list elements cannot be modified: build a new value.
+- Reserved names: the keywords and types shown here, plus `uses`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
+- Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.
+- There is no `while`, `break` or `continue`. Use `for x in list`, count with `for i in items.RangeInt(0, n)` from `std/collections.nave`, return early, or recurse. A unit that directly returns a call to itself uses no extra stack on the native backend.
+- Operators, tightest first: unary `-` `not`, then `*` `/` `%`, `+` `-`, comparisons, `and`, `or`. Write `not (a == b)`. Comparisons do not chain.
+- Int `/` truncates and `%` takes the left sign. Int division by zero and an invalid list index stop the program. Int converts to Decimal automatically, never back: use `toInt`.
+- `+` joins two Texts only, so convert numbers with `toText`. `==` works on Int, Decimal, Bool and Text, not on records or lists. `<` works on numbers only.
+- `[a, b]` infers its element type. An empty list needs its type: `List[Int]()`. Text escapes: `\" \\ \n \r \t`.
+- Lists index from 0: `values[i]`. Text cannot be indexed: use `splitText(text, "")`.
+- Imports come first and are relative to the file. Use `alias.Name`. Only `export` declarations are visible. An alias cannot also be a variable name.
+- The entry unit is `Main`. Its result is printed. Programs cannot read input, files or the network, apart from `Main`'s Int, Decimal, Bool or Text arguments.
+
+## Built in
+
+| Call | Result |
+| --- | --- |
+| `size(x)` | Length of a list, or code points in a Text |
+| `append(list, value)` | New list with the value added |
+| `splitText(text, separator)` | `List[Text]`, keeping empty pieces. `""` gives one empty piece. An empty separator gives characters |
+| `joinText(list, separator)` | `Text` |
+| `toText(value)`, `toText(number, places)` | `Text`. Places are rounded, not cut off |
+| `toInt(decimal)` | Truncated `Int` |
+
+## Standard library
+
+Each file is imported by relative path. `T` stands for `Int` or `Text`.
+
+- `text.nave`: `IsEmpty(text)`, `Contains(text, part)`, `StartsWith(text, prefix)`, `EndsWith(text, suffix)`, `IndexOf(text, part)` (-1 if absent), `Count(text, part)`, `Slice(text, start, length)`, `Replace(text, old, new)`, `Trim(text)`, `TrimStart(text)`, `TrimEnd(text)`, `Split(text, separator)`, `Lines(text)`, `Characters(text)`, `Join(values, separator)`, `JoinLines(values)`, `Repeat(text, count)`, `PadLeft(text, width, fill)`, `PadRight(text, width, fill)`, `Surround(text, before, after)`, `Format("{} of {}", values)` (values are `List[Text]`), `FormatDecimal(value, places)`
+- `math.nave`, Int: `MinInt(a, b)`, `MaxInt(a, b)`, `ClampInt(value, low, high)`, `AbsInt(value)`, `SignInt(value)`, `IsEven(value)`, `IsOdd(value)`, `ModInt(value, divisor)` (divisor's sign), `GcdInt(a, b)`, `LcmInt(a, b)`, `PowInt(base, exponent)`
+- `math.nave`, Decimal: `MinDecimal(a, b)`, `MaxDecimal(a, b)`, `ClampDecimal(value, low, high)`, `AbsDecimal(value)`, `Floor(value)`, `Ceil(value)`, `Round(value)`, `Truncate(value)` (all return Decimal), `PowDecimal(base, exponent)`, `Sqrt(value)`
+- `collections.nave`: `ContainsT(values, item)`, `IndexOfT(values, item)` (-1 if absent), `CountT(values, item)`, `FirstT(values)`, `LastT(values)`, `ConcatT(first, second)`, `ReverseT(values)`, `SliceT(values, start, length)`, `DistinctT(values)`, `SumInt(values)`, `SortInt(values)`, `MinimumInt(values)`, `MaximumInt(values)`, `RangeInt(start, stop)` (excludes stop)
+- `core.nave`: records `MaybeT` (`present: Bool`, `value: T`) and `ResultT` (`ok: Bool`, `value: T`, `error: Text`), made with `SomeT(value)`, `NoneT()`, `OkT(value)`, `ErrT(error)`. `OrT(item, fallback)` unwraps a `MaybeT`. `First`, `Last`, `Minimum` and `Maximum` return a `MaybeT`.
+
+## Commands
+
+```sh
+nave check FILE
+nave run FILE [--entry UNIT] [ARGUMENTS...]
+nave context FILE --unit NAME --edit
+```
+
+`context --edit` prints one unit with the contracts it uses and the lines that call it. Run `check` after every edit. It reports the first error as `file:line: message`.
