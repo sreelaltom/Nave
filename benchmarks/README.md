@@ -38,7 +38,7 @@ python3 -m benchmarks.v03_benchmark evaluate benchmarks/v03/reference
 
 The optional tiktoken dependency is needed for `measure`. The saved [v0.3 token results](v03/token-results.json) compare full source with contracts and source bundles. A bundle can exceed the full source for a small project because it includes metadata.
 
-The evaluation harness reads task prompts and test cases from [tasks.json](v03/tasks.json). Copy the starter files to a candidate directory, have a model edit them, then run `evaluate DIRECTORY`. Reference solutions verify the harness and starters establish a failing baseline. No model-generated candidates have been evaluated yet.
+The evaluation harness reads task prompts and test cases from [tasks.json](v03/tasks.json). Copy the starter files to a candidate directory, have a model edit them, then run `evaluate DIRECTORY`. Reference solutions verify the harness and starters establish a failing baseline. One small, non-blind model-generated sample has been evaluated. See [Initial AI editing sample](#initial-ai-editing-sample).
 
 ## v0.4 quality measurements
 
