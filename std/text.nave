@@ -1,0 +1,37 @@
+# Text helpers. Join currently uses repeated concatenation.
+export unit IsEmpty
+    text: Text
+    out Bool
+    => text == ""
+end
+
+export unit Surround
+    text: Text
+    before: Text
+    after: Text
+    out Text
+    => before + text + after
+end
+
+export unit Join
+    values: List[Text]
+    separator: Text
+    out Text
+    var result = ""
+    var first = true
+    for value in values
+        if first
+            set result = value
+            set first = false
+        else
+            set result = result + separator + value
+        end
+    end
+    => result
+end
+
+export unit JoinLines
+    values: List[Text]
+    out Text
+    => Join(values, "\n")
+end

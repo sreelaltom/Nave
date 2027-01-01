@@ -14,6 +14,7 @@ test: build/nave
 	sh tests/direct_runtime.sh
 	sh tests/modules.sh
 	sh tests/std_core.sh
+	sh tests/std_text.sh
 	sh tests/docs.sh
 
 clean:
