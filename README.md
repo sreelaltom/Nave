@@ -138,6 +138,31 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 
 ### v0.5 — External operations and interoperability
 
+The proposed library names below describe the intended Nave ecosystem. Names and APIs may change during implementation. Start with the core libraries in v0.5 and expand application libraries in later milestones.
+
+#### Standard libraries and runtime
+
+- [ ] `std.core` — common types, optional values and results for reporting errors.
+- [ ] `std.text` — string searching, splitting, joining and formatting.
+- [ ] `std.math` — numeric utilities and mathematical functions.
+- [ ] `std.collections` — reusable collection operations and iteration helpers.
+- [ ] `std.time` — timestamps, durations and elapsed time.
+- [ ] `std.io` — streams and console input and output.
+- [ ] `std.fs` — paths, directories and file operations.
+- [ ] `std.encoding` — byte, UTF-8 and Base64 conversions.
+- [ ] `std.json` — JSON parsing and serialization.
+- [ ] Define the runtime operations needed by these libraries and document which parts are written in Nave.
+
+#### Application libraries planned for later milestones
+
+- [ ] `std.net` and `std.http` — networking and HTTP client/server support for v0.6.
+- [ ] `db` packages — database drivers and query interfaces using existing libraries where useful.
+- [ ] `web` packages — browser integration and frontend utilities for v0.7.
+- [ ] `ui` packages — desktop interface bindings and application components for v0.8.
+- [ ] Mobile packages — platform integration after the desktop milestone.
+
+#### Interoperability work
+
 - [ ] Specify external operations and explicit capabilities.
 - [ ] Add runtime support for external operations and evaluate its behavior independently.
 - [ ] Add bindings to existing libraries.
