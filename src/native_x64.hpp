@@ -422,8 +422,26 @@ struct X64 {
         b({0xba}); number(size,4);
         b({0xb8,1,0,0,0,0xbf,1,0,0,0,0x0f,0x05});
     }
+    // Messages and status match the C backend's entry point.
+    void argument_error(const string &name, const string &message) {
+        string data = fresh();
+        label(name);
+        b({0x48,0x8d,0x35}); relative(data);
+        b({0xba}); number(message.size(),4);
+        b({0xb8,1,0,0,0,0xbf,2,0,0,0,0x0f,0x05});
+        exit_code(2);
+        label(data);
+        bytes.insert(bytes.end(),message.begin(),message.end());
+    }
     void parse_integer() {
         label("runtime:parse-int");
+        // Skip leading ASCII whitespace, as strtoll does in the C backend.
+        string space = fresh(), skip = fresh(), begin = fresh();
+        label(space);
+        b({0x0f,0xb6,0x0e,0x83,0xf9,32}); condition(0x84,skip);
+        b({0x83,0xe9,9,0x83,0xf9,4}); condition(0x87,begin);
+        label(skip); b({0x48,0xff,0xc6}); jump(space);
+        label(begin);
         string plus = fresh(), first = fresh(), loop = fresh(), done = fresh(), positive = fresh();
         // RSI points to the argument. R8 marks the sign and R9 holds the magnitude limit.
         b({0x31,0xc0,0x45,0x31,0xc0,0x49,0xb9}); number(INT64_MAX,8);
@@ -433,14 +451,14 @@ struct X64 {
         b({0x80,0x3e,0x2b}); condition(0x85,first);
         b({0x48,0xff,0xc6});
         label(first);
-        b({0x80,0x3e,0}); condition(0x84,"runtime:bad-args");
+        b({0x80,0x3e,0}); condition(0x84,"runtime:bad-number");
         b({0x41,0xba,10,0,0,0});
         label(loop);
         b({0x0f,0xb6,0x0e,0x85,0xc9}); condition(0x84,done);
-        b({0x83,0xe9,48,0x83,0xf9,9}); condition(0x87,"runtime:bad-args");
-        b({0x49,0xf7,0xe2,0x48,0x85,0xd2}); condition(0x85,"runtime:bad-args");
-        b({0x48,0x01,0xc8}); condition(0x82,"runtime:bad-args");
-        b({0x4c,0x39,0xc8}); condition(0x87,"runtime:bad-args");
+        b({0x83,0xe9,48,0x83,0xf9,9}); condition(0x87,"runtime:bad-number");
+        b({0x49,0xf7,0xe2,0x48,0x85,0xd2}); condition(0x85,"runtime:bad-number");
+        b({0x48,0x01,0xc8}); condition(0x82,"runtime:bad-number");
+        b({0x4c,0x39,0xc8}); condition(0x87,"runtime:bad-number");
         b({0x48,0xff,0xc6}); jump(loop);
         label(done);
         b({0x45,0x85,0xc0}); condition(0x84,positive);
@@ -455,17 +473,17 @@ struct X64 {
         const string yes = "rue";
         for (size_t i = 0; i < yes.size(); ++i) {
             b({0x80,0x7e,static_cast<uint8_t>(i+1),static_cast<uint8_t>(yes[i])});
-            condition(0x85,"runtime:bad-args");
+            condition(0x85,"runtime:bad-bool");
         }
-        b({0x80,0x7e,4,0}); condition(0x85,"runtime:bad-args");
+        b({0x80,0x7e,4,0}); condition(0x85,"runtime:bad-bool");
         b({0xb8,1,0,0,0,0xc3});
         label(is_false);
         const string no = "false";
         for (size_t i = 0; i < no.size(); ++i) {
             b({0x80,0x7e,static_cast<uint8_t>(i),static_cast<uint8_t>(no[i])});
-            condition(0x85,"runtime:bad-args");
+            condition(0x85,"runtime:bad-bool");
         }
-        b({0x80,0x7e,5,0}); condition(0x85,"runtime:bad-args");
+        b({0x80,0x7e,5,0}); condition(0x85,"runtime:bad-bool");
         b({0x31,0xc0,0xc3});
     }
     void external(const string &name) { b({0xff,0x15}); relative("got:" + name); }
@@ -479,11 +497,11 @@ struct X64 {
         external("strtod");
         b({0x66,0x48,0x0f,0x7e,0xc0}); // raw double bits in RAX
         b({0x49,0x8b,0x95}); number(scratch+8,4);
-        b({0x83,0x3a,0}); condition(0x85,"runtime:bad-args");
+        b({0x83,0x3a,0}); condition(0x85,"runtime:bad-number");
         b({0x49,0x8b,0x8d}); number(scratch,4);
         b({0x49,0x8b,0x94,0x24}); number(argv_offset,4);
-        b({0x48,0x39,0xd1}); condition(0x84,"runtime:bad-args");
-        b({0x80,0x39,0}); condition(0x85,"runtime:bad-args");
+        b({0x48,0x39,0xd1}); condition(0x84,"runtime:bad-number");
+        b({0x80,0x39,0}); condition(0x85,"runtime:bad-number");
     }
 #include "native_runtime.hpp"
     // Report stack overflow through SIGSEGV, so calls need no depth check.
@@ -546,7 +564,7 @@ struct X64 {
         for (const auto &arg : root.inputs) if (arg.second == "Decimal") dynamic = true;
         // Save the initial stack pointer for argv while pushing entry arguments.
         b({0x49,0x89,0xe4,0x48,0xb8}); number(root.inputs.size()+1,8);
-        b({0x49,0x39,0x04,0x24}); condition(0x85,"runtime:bad-args");
+        b({0x49,0x39,0x04,0x24}); condition(0x85,"runtime:bad-count");
         install_overflow_handler();
         bool need_int_parser = false, need_bool_parser = false;
         size_t allocation = 0;
@@ -595,7 +613,9 @@ struct X64 {
             label(done);
         }
         exit_code(0);
-        label("runtime:bad-args"); exit_code(2);
+        argument_error("runtime:bad-count","wrong number of arguments\n");
+        argument_error("runtime:bad-number","invalid number\n");
+        argument_error("runtime:bad-bool","expected Bool\n");
         overflow_handler();
         for (const auto &name : reachable) function(p.units.at(name),p);
         if (need_int_parser) parse_integer();
