@@ -1,0 +1,7 @@
+@@ report
+# Customer who pays the most over all their orders. Empty text if there are no orders.
+def top_customer(products: list[catalog.Product], placed: list[orders.Order]) -> str:
+    paid: dict[str, int] = {}
+    for order in placed:
+        paid[order.customer] = paid.get(order.customer, 0) + orders.total(products, order)
+    return max(paid, key=lambda customer: paid[customer], default="")

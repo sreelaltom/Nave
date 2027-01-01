@@ -1,0 +1,22 @@
+@@ report
+# Customer who pays the most. Empty text if there are no orders.
+export unit TopCustomer
+    products: List[catalog.Product]
+    placed: List[orders.Order]
+    out Text
+    var best = ""
+    var most = -1
+    for order in placed
+        var total = 0
+        for other in placed
+            if other.customer == order.customer
+                set total = total + orders.Total(products, other)
+            end
+        end
+        if total > most
+            set best = order.customer
+            set most = total
+        end
+    end
+    => best
+end

@@ -1,0 +1,40 @@
+@@ catalog
+# A product name with its stock, used while sorting.
+record Stocked
+    name: Text
+    stock: Int
+end
+
+# Names and stock of products at or below a limit, lowest stock first, such as Mug (0), Tea Pot (2). Equal stock keeps catalog order.
+export unit LowStock
+    products: List[Product]
+    limit: Int
+    out Text
+    var sorted = List[Stocked]()
+    for product in products
+        if product.stock <= limit
+            let entry = Stocked(product.name, product.stock)
+            var placed = List[Stocked]()
+            var inserted = false
+            for item in sorted
+                if not inserted and item.stock > entry.stock
+                    set placed = append(placed, entry)
+                    set inserted = true
+                end
+                set placed = append(placed, item)
+            end
+            if not inserted
+                set placed = append(placed, entry)
+            end
+            set sorted = placed
+        end
+    end
+    var pieces = List[Text]()
+    for item in sorted
+        set pieces = append(pieces, item.name + " (" + toText(item.stock) + ")")
+    end
+    if size(pieces) == 0
+        => ""
+    end
+    => text.Join(pieces, ", ")
+end

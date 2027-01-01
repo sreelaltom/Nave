@@ -1,0 +1,17 @@
+@@ report
+# Number of orders, total revenue and average order value, rounded half a cent up. Only "No orders" when there are no orders.
+export unit Summary
+    products: List[catalog.Product]
+    placed: List[orders.Order]
+    out Text
+    if size(placed) == 0
+        => "No orders"
+    end
+    var revenue = 0
+    for order in placed
+        set revenue = revenue + orders.Total(products, order)
+    end
+    let count = size(placed)
+    let average = (revenue * 2 + count) / (count * 2)
+    => text.JoinLines(["Orders: " + toText(count), "Revenue: " + money.Show(revenue), "Average: " + money.Show(average)])
+end

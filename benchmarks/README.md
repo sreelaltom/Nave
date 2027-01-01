@@ -75,6 +75,22 @@ The guide is 5,460 bytes, compared with 27,105 bytes for the language reference,
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
 
+### Nave and Python editing comparison
+
+[ai_comparison](ai_comparison) holds the same small shop project in Nave and in Python, with 12 editing tasks and hidden tests. Claude Sonnet and Claude Haiku each did all tasks once in three setups, without running any code. No answer used a second attempt. The reference solutions pass all tests, and the unchanged projects pass none.
+
+| Setup | Sonnet | Haiku | Prompt for 12 tasks | Median context per task | Median answer, Sonnet / Haiku |
+| --- | --- | --- | --- | --- | --- |
+| Nave, edit context and AI guide | 12/12 | 12/12 | 26,959 bytes | 1,023 bytes, plus a 5,460-byte guide | 668 / 814 bytes |
+| Python, equivalent edit context | 12/12 | 12/12 | 18,655 bytes | 887 bytes | 477 / 533 bytes |
+| Python, whole project | 12/12 | 12/12 | 9,807 bytes | 5,676 bytes | 532 / 556 bytes |
+
+Both models edited Nave correctly from the guide and edit contexts alone, although they have far less experience with Nave than with Python. The comparison shows no advantage for Nave. Every setup passed every task, so the tasks are too easy to separate the languages on success, and Python needed less text in both the context and the answers. Edit context made each single task smaller than the whole project in both languages, so that saving comes from the method and not from Nave itself. With 12 tasks in one prompt, sending the whole Python project once was the smallest option.
+
+The limits are important. There is one run per model and setup, and both models come from the same family. All 12 tasks shared one prompt, so a model could learn about the project from other tasks. The project is small, and the same author wrote the language, both projects, the tasks and the Python context format. Sizes are in bytes, not tokens. Larger projects, harder tasks, compiler feedback and mistakes that the type checker catches were not tested.
+
+After `make`, run `python3 benchmarks/ai_comparison/compare.py grade nave benchmarks/ai_comparison/runs/sonnet-nave-edit` to grade a run again. The `prompts` and `sizes` commands write the prompts and measure the contexts. See the [recorded results](ai_comparison/results.json).
+
 ### Code placement
 
 On one AMD Ryzen 7 5800H, shifting otherwise identical native code by nine different offsets changed the median time of recursive `fib(31)` and a self-tail-call loop by about 2 ms, or 15 to 20 percent. With each unit aligned to 64 bytes, the spread fell to 0.44 ms and 0.28 ms. Alignment to 16 or 32 bytes was less consistent. These are medians of 58 interleaved runs of two small workloads on one machine, including process startup. Treat small timing differences between compiler versions with caution.

@@ -1,0 +1,13 @@
+@@ orders
+# Reads lines such as A1:2,B2:1. Entries without one colon are skipped, and so are quantities that are not whole numbers above zero. Lines with the same SKU are combined, in the place the SKU first appeared.
+def parse_lines(source: str) -> list[Line]:
+    totals: dict[str, int] = {}
+    for entry in source.split(","):
+        parts = entry.split(":")
+        if len(parts) != 2:
+            continue
+        quantity = parse_count(parts[1])
+        if quantity <= 0:
+            continue
+        totals[parts[0]] = totals.get(parts[0], 0) + quantity
+    return [Line(sku, quantity) for sku, quantity in totals.items()]

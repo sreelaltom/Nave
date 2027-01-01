@@ -1,0 +1,37 @@
+@@ orders
+# Parts of a discount for each line, in proportion to the line total, rounded down. Leftover cents go one each to the lines from the first. If the subtotal is 0, every part is 0.
+export unit SpreadDiscount
+    products: List[catalog.Product]
+    order: Order
+    discount: Int
+    out List[Int]
+    var subtotal = 0
+    for line in order.lines
+        set subtotal = subtotal + LineTotal(products, line)
+    end
+    if subtotal == 0
+        var zeros = List[Int]()
+        for line in order.lines
+            set zeros = append(zeros, 0)
+        end
+        => zeros
+    end
+    var shares = List[Int]()
+    var given = 0
+    for line in order.lines
+        let share = discount * LineTotal(products, line) / subtotal
+        set shares = append(shares, share)
+        set given = given + share
+    end
+    var left = discount - given
+    var parts = List[Int]()
+    for share in shares
+        if left > 0
+            set parts = append(parts, share + 1)
+            set left = left - 1
+        else
+            set parts = append(parts, share)
+        end
+    end
+    => parts
+end

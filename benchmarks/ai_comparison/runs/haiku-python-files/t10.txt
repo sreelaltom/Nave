@@ -1,0 +1,5 @@
+@@ catalog
+# Lists products whose stock is at or below the limit, lowest stock first, such as Mug (0), Tea Pot (2). Equal stock keeps catalog order. Empty text if there are none.
+def low_stock(products: list[Product], limit: int) -> str:
+    low = sorted((p for p in products if p.stock <= limit), key=lambda p: p.stock)
+    return ", ".join(f"{p.name} ({p.stock})" for p in low)

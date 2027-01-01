@@ -1,0 +1,33 @@
+@@ orders
+# Splits a discount over the lines in proportion to their line totals.
+export unit SpreadDiscount
+    products: List[catalog.Product]
+    order: Order
+    discount: Int
+    out List[Int]
+    let subtotal = Subtotal(products, order)
+    var shares = List[Int]()
+    var used = 0
+    for line in order.lines
+        var share = 0
+        if subtotal > 0
+            set share = discount * LineTotal(products, line) / subtotal
+        end
+        set shares = append(shares, share)
+        set used = used + share
+    end
+    if subtotal == 0
+        => shares
+    end
+    var left = discount - used
+    var result = List[Int]()
+    for share in shares
+        if left > 0
+            set result = append(result, share + 1)
+            set left = left - 1
+        else
+            set result = append(result, share)
+        end
+    end
+    => result
+end

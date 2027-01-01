@@ -1,0 +1,12 @@
+@@ orders
+# Splits a discount over the lines of an order in proportion to their totals. Each part is rounded down, and leftover cents go one each to the lines from the first onward, so the parts add up to the discount. With a subtotal of 0, every part is 0.
+def spread_discount(products: list[catalog.Product], order: Order, discount: int) -> list[int]:
+    totals = [line_total(products, line) for line in order.lines]
+    subtotal = sum(totals)
+    if subtotal == 0:
+        return [0] * len(totals)
+    parts = [discount * total // subtotal for total in totals]
+    leftover = discount - sum(parts)
+    for i in range(leftover):
+        parts[i] += 1
+    return parts

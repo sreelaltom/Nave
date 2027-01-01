@@ -1,0 +1,20 @@
+@@ orders
+# Whether stock covers the order. Lines with the same SKU are counted together.
+export unit CanFill
+    products: List[catalog.Product]
+    order: Order
+    out Bool
+    for line in order.lines
+        let index = catalog.Find(products, line.sku)
+        var wanted = 0
+        for other in order.lines
+            if other.sku == line.sku
+                set wanted = wanted + other.quantity
+            end
+        end
+        if index < 0 or products[index].stock < wanted
+            => false
+        end
+    end
+    => true
+end

@@ -1,0 +1,22 @@
+@@ money
+# Formats cents as dollars, with thousands grouped by commas. 1234 gives 12.34, 123456789 gives 1,234,567.89 and -5 gives -0.05.
+export unit Show
+    cents: Int
+    out Text
+    let amount = math.AbsInt(cents)
+    let whole = toText(amount / 100)
+    var grouped = ""
+    var left = size(whole)
+    for digit in splitText(whole, "")
+        if left % 3 == 0 and left < size(whole)
+            set grouped = grouped + ","
+        end
+        set grouped = grouped + digit
+        set left = left - 1
+    end
+    let plain = grouped + "." + text.PadLeft(toText(amount % 100), 2, "0")
+    if cents < 0
+        => "-" + plain
+    end
+    => plain
+end

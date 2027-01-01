@@ -1,0 +1,9 @@
+@@ report
+# Number of orders, total revenue and average order value, with half a cent rounding up. Just "No orders" when there are none.
+def summary(products: list[catalog.Product], placed: list[orders.Order]) -> str:
+    if not placed:
+        return "No orders"
+    revenue = sum(orders.total(products, order) for order in placed)
+    count = len(placed)
+    average = (2 * revenue + count) // (2 * count)
+    return f"Orders: {count}\nRevenue: {money.show(revenue)}\nAverage: {money.show(average)}"

@@ -1,0 +1,12 @@
+@@ orders
+# Cents taken off by a coupon, never more than the subtotal. Unknown coupons give 0.
+def coupon_discount(coupon: str, subtotal: int) -> int:
+    if coupon == "SAVE10":
+        discount = money.share(subtotal, 1000)
+    elif coupon == "FLAT5":
+        discount = 500
+    elif coupon == "HALF":
+        discount = min(money.share(subtotal, 5000), 2000)
+    else:
+        discount = 0
+    return min(discount, subtotal)

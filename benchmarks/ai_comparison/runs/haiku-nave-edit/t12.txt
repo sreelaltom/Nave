@@ -1,0 +1,28 @@
+@@ report
+# Splits the source into words at spaces and wraps them into rows no wider than width characters. A longer word gets its own row. Empty input gives empty text.
+export unit Wrap
+    source: Text
+    width: Int
+    out Text
+    var rows = List[Text]()
+    var row = ""
+    for word in splitText(source, " ")
+        if not (word == "")
+            if row == ""
+                set row = word
+            else if size(row) + 1 + size(word) <= width
+                set row = row + " " + word
+            else
+                set rows = append(rows, row)
+                set row = word
+            end
+        end
+    end
+    if not (row == "")
+        set rows = append(rows, row)
+    end
+    if size(rows) == 0
+        => ""
+    end
+    => text.JoinLines(rows)
+end

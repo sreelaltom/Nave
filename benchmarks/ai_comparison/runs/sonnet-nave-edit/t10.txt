@@ -1,0 +1,24 @@
+@@ catalog
+import "std/collections.nave" as collections
+
+# Products with stock at or below the limit, lowest stock first.
+export unit LowStock
+    products: List[Product]
+    limit: Int
+    out Text
+    var levels = List[Int]()
+    for product in products
+        if product.stock <= limit
+            set levels = append(levels, product.stock)
+        end
+    end
+    var names = List[Text]()
+    for level in collections.SortInt(collections.DistinctInt(levels))
+        for product in products
+            if product.stock == level
+                set names = append(names, product.name + " (" + toText(product.stock) + ")")
+            end
+        end
+    end
+    => text.Join(names, ", ")
+end

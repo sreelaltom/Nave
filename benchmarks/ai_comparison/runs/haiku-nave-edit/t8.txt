@@ -1,0 +1,24 @@
+@@ report
+# The full receipt, one row per line of text.
+export unit Receipt
+    products: List[catalog.Product]
+    order: orders.Order
+    out Text
+    var rows = [text.Format("Order {} for {}", [toText(order.id), order.customer])]
+    for line in order.lines
+        set rows = append(rows, LineRow(products, line))
+    end
+    let subtotal = orders.Subtotal(products, order)
+    let discount = orders.CouponDiscount(order.coupon, subtotal)
+    if discount > 0
+        set rows = append(rows, "Discount: -" + money.Show(discount))
+    end
+    let fee = orders.Shipping(subtotal - discount)
+    if fee == 0
+        set rows = append(rows, "Shipping: free")
+    else
+        set rows = append(rows, "Shipping: " + money.Show(fee))
+    end
+    set rows = append(rows, "Total: " + money.Show(orders.Total(products, order)))
+    => text.JoinLines(rows)
+end
