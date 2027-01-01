@@ -1,0 +1,180 @@
+{
+  "date": "2027-01-02",
+  "models": [
+    "Claude Sonnet 5.6",
+    "Claude Haiku 5.5"
+  ],
+  "groups": 9,
+  "checks": 334,
+  "start_bytes": {
+    "nave": 9419,
+    "python": 7434
+  },
+  "library_source_characters_read": {
+    "sonnet-nave-1": 57003,
+    "sonnet-nave-2": 61394,
+    "haiku-nave-1": 32981,
+    "haiku-nave-2": 18457
+  },
+  "runs": {
+    "sonnet-nave-1": {
+      "first": {
+        "compiles": false,
+        "groups_passed": 0,
+        "checks_passed": 0,
+        "problem": [
+          "nave: tasks.nave:44: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:115: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:274: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:315: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:379: do would ignore a possible failure, use let and check ok"
+        ]
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 27367,
+      "agent_tokens": 97955,
+      "output_tokens": 21896,
+      "tool_uses": 9,
+      "seconds": 121.4
+    },
+    "sonnet-nave-2": {
+      "first": {
+        "compiles": false,
+        "groups_passed": 0,
+        "checks_passed": 0,
+        "problem": [
+          "nave: tasks.nave:132: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:276: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:311: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:351: do would ignore a possible failure, use let and check ok"
+        ]
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 26376,
+      "agent_tokens": 100341,
+      "output_tokens": 22527,
+      "tool_uses": 12,
+      "seconds": 133.4
+    },
+    "haiku-nave-1": {
+      "first": {
+        "compiles": false,
+        "groups_passed": 0,
+        "checks_passed": 0,
+        "problem": [
+          "nave: tasks.nave:219: do would ignore a possible failure, use let and check ok"
+        ]
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 28028,
+      "agent_tokens": 139879,
+      "output_tokens": 68368,
+      "tool_uses": 18,
+      "seconds": 271.9
+    },
+    "haiku-nave-2": {
+      "first": {
+        "compiles": false,
+        "groups_passed": 0,
+        "checks_passed": 0,
+        "problem": [
+          "nave: tasks.nave:317: module collections does not export ContainsT",
+          "nave: tasks.nave:368: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:386: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:430: do would ignore a possible failure, use let and check ok",
+          "nave: tasks.nave:450: do would ignore a possible failure, use let and check ok"
+        ]
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 28564,
+      "agent_tokens": 132996,
+      "output_tokens": 65865,
+      "tool_uses": 21,
+      "seconds": 263.7
+    },
+    "sonnet-python-1": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 16788,
+      "agent_tokens": 63382,
+      "output_tokens": 15081,
+      "tool_uses": 5,
+      "seconds": 89.4
+    },
+    "sonnet-python-2": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 16563,
+      "agent_tokens": 67580,
+      "output_tokens": 13541,
+      "tool_uses": 5,
+      "seconds": 81.6
+    },
+    "haiku-python-1": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 16995,
+      "agent_tokens": 89731,
+      "output_tokens": 39894,
+      "tool_uses": 11,
+      "seconds": 162.4
+    },
+    "haiku-python-2": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 16001,
+      "agent_tokens": 88561,
+      "output_tokens": 38187,
+      "tool_uses": 11,
+      "seconds": 159.5
+    }
+  }
+}

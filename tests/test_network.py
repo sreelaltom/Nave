@@ -36,6 +36,8 @@ unit Route
         => http.WithHeader(http.Reply(200, "x"), "X-A: 1\\r\\nX-B", "2")
     else if request.path == "/status"
         => http.Response(99, List[http.Header](), "")
+    else if request.path == "/stale"
+        => http.Reply(412, "[" + core.OrText(http.HeaderOf(request.headers, "If-Match"), "none") + "]")
     else if request.path == "/managed"
         => http.WithHeader(http.WithHeader(http.Reply(200, "xy"), "content-length", "9"), "X-Ok", "a \\"b\\"\\tc")
     else if request.path == "/empty"
@@ -328,6 +330,15 @@ class ServerTests(unittest.TestCase):
                         status, _, answer = read_response(stream)
                         head, seen = answer.split(b"\n\n", 1)
                         self.assertEqual((status, head.split(b"\n")[1], seen), ("HTTP/1.1 200 OK", path[1:], body))
+
+    @both
+    def test_precondition(self, backend):
+        """Header values arrive without surrounding spaces, and 412 has its own reason text."""
+        with Running("echo", backend, 1000) as server:
+            with server.connect() as client:
+                client.sendall(b'GET /stale HTTP/1.1\r\nHost: x\r\nIf-Match: \t "1 2"  \r\n\r\n')
+                status, _, body = read_response(client.makefile("rb"))
+                self.assertEqual((status, body), ("HTTP/1.1 412 Precondition Failed", b'["1 2"]'))
 
     @both
     def test_invalid_requests(self, backend):
