@@ -1,0 +1,18 @@
+{
+  "passed": 3,
+  "total": 3,
+  "tasks": [
+    {
+      "task": "greeting",
+      "passed": true
+    },
+    {
+      "task": "record",
+      "passed": true
+    },
+    {
+      "task": "sum",
+      "passed": true
+    }
+  ]
+}

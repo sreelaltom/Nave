@@ -1,0 +1,45 @@
+import "core.nave" as core
+
+export unit SumInt
+    values: List[Int]
+    out Int
+    var total = 0
+    for value in values
+        set total = total + value
+    end
+    => total
+end
+
+export unit ContainsInt
+    values: List[Int]
+    item: Int
+    out Bool
+    for value in values
+        if value == item
+            => true
+        else
+            let ignored = value
+        end
+    end
+    => false
+end
+
+export unit FirstInt
+    values: List[Int]
+    out core.MaybeInt
+    if size(values) == 0
+        => core.NoneInt()
+    else
+        => core.SomeInt(values[0])
+    end
+end
+
+export unit LastInt
+    values: List[Int]
+    out core.MaybeInt
+    if size(values) == 0
+        => core.NoneInt()
+    else
+        => core.SomeInt(values[size(values) - 1])
+    end
+end

@@ -50,3 +50,15 @@ python3 -m benchmarks.v04 --tokens --runtime
 The optional token measurement requires tiktoken. The runtime comparison needs a C compiler and Linux x86-64. The benchmark creates a synthetic project with many imports and measures full-project tokens, a contract, compact selected source and JSON source. It also records local checking and build times and compares native and C execution of recursive Fibonacci.
 
 The [recorded results](v04-results.json) are a single machine's medians. The synthetic context savings depend on the selected dependency graph. The current native backend builds quickly but runs the Fibonacci benchmark slower than optimized C. Incremental caching still parses the graph, so small projects may see little or no speedup. Measure representative applications before making performance claims.
+
+## Runtime comparison
+
+After `make`, run `python3 benchmarks/runtime_compare.py`. It requires Python, `cc` and `c++` on Linux x86-64. It checks the same recursive Fibonacci result for Nave native, Python, C and C++, then reports median process execution time and one build time per compiled language. C and C++ use `-O2`. See the [recorded results](runtime-compare-results.json).
+
+This is a single small CPU workload. Process startup is included, and the Python interpreter starts for each run. Results do not establish general performance. Add representative application workloads and memory measurements before making broader comparisons.
+
+## Initial AI editing sample
+
+The [agent candidate](v05/agent-candidate) was generated during this development session from the three v0.3 starter tasks. It passed all three cases in the [recorded evaluation](v05/agent-results.json). The agent had access to task prompts and expected outputs. This is a small, non-blind sample with no comparison language or independent model evaluation.
+
+Reproduce the functional checks with `python3 -m benchmarks.v03_benchmark evaluate benchmarks/v05/agent-candidate`. Measure context tokens, edit success and elapsed time on larger, held-out tasks across multiple models before drawing conclusions about AI comprehension.
