@@ -1,0 +1,65 @@
+import "../../std/fs.nave" as fs
+import "../../std/text.nave" as text
+import "../../std/encoding.nave" as encoding
+
+unit BytesBefore
+    left: List[Int]
+    right: List[Int]
+    index: Int
+    out Bool
+    if index >= size(left) or index >= size(right)
+        => size(left) < size(right)
+    end
+    if left[index] == right[index]
+        => BytesBefore(left, right, index + 1)
+    end
+    => left[index] < right[index]
+end
+
+unit Insert
+    sorted: List[Text]
+    name: Text
+    out List[Text]
+    var merged = List[Text]()
+    var placed = 0
+    for other in sorted
+        if placed == 0 and BytesBefore(encoding.ToUtf8(name), encoding.ToUtf8(other), 0)
+            set merged = append(merged, name)
+            set placed = 1
+        end
+        set merged = append(merged, other)
+    end
+    if placed == 0
+        set merged = append(merged, name)
+    end
+    => merged
+end
+
+unit Main
+    source: Text
+    target: Text
+    uses files
+    out Text
+    let listed = fs.ListNames(source)
+    if not listed.ok
+        => "failed"
+    end
+    let made = fs.MakeDirectory(target)
+    if not made.ok
+        => "failed"
+    end
+    var copied = List[Text]()
+    for name in listed.value
+        if text.EndsWith(name, ".txt")
+            let from = fs.JoinPath(source, name)
+            if fs.IsFile(from)
+                let done = fs.Copy(from, fs.JoinPath(target, name))
+                if not done.ok
+                    => "failed"
+                end
+                set copied = Insert(copied, name)
+            end
+        end
+    end
+    => joinText(copied, ",")
+end

@@ -1,13 +1,13 @@
 {
-  "units_checked": 101,
-  "sufficient_to_type_check": 101,
+  "units_checked": 237,
+  "sufficient_to_type_check": 237,
   "utf8_bytes": {
-    "edit_context_median": 326,
+    "edit_context_median": 549,
     "edit_context_largest": {
-      "unit": "Slice",
-      "bytes": 884
+      "unit": "Scan",
+      "bytes": 4451
     },
-    "containing_file_median": 4638,
+    "containing_file_median": 6149,
     "report_Row": {
       "edit_context": 733,
       "source_with_dependencies": 2644

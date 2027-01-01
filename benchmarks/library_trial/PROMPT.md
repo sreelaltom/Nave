@@ -1,0 +1,10 @@
+# Library trial
+
+Write six Nave programs as `t1.nave` to `t6.nave`. Import libraries as `"../../std/NAME.nave"`. Each has a `Main` unit whose inputs are given in order. Except where stated, `Main` gives the text that is printed.
+
+1. `path: Text`. Count the file at path. Print `L lines, W words`, where a line is counted for each line break, and words are pieces between spaces or line breaks that are not empty. If the file cannot be read, print `cannot read` followed by a space and the path.
+2. `source: Text`, `target: Text`. The source file holds JSON such as `{"orders": [{"customer": "Ann", "amount": "12.50"}]}`. Write a JSON object to target that maps each customer to their exact total as a text with two decimal places, such as `{"Ann":"12.50"}`, without spaces, in order of first appearance. Print the number of customers. If the source cannot be read or is not valid JSON, print `bad input` and write nothing.
+3. No inputs. Read standard input line by line. As each line is read, write it to standard output with its number, such as `1: first`. Skip empty lines without counting them. At the end, `Main` gives `N lines`.
+4. `first: Text`, `second: Text`. Two dates such as `2027-01-02`. Print the number of days from the first to the second, such as `-3`, a space, and then the weekday number of the second, where 1 is Monday. If either is not a date, print `bad date`.
+5. `source: Text`, `target: Text`. Create the directory target. Copy each file directly inside source whose name ends in `.txt` to it under the same name. Print the copied names in byte order joined by `,`. If any step fails, print `failed`.
+6. `total: Text`, `people: Int`. Split an exact amount with two decimal places, such as `10.00`, between people. Each share has two decimal places and the shares add up to the total exactly. Shares are as equal as possible, and the first people get the larger ones. Print the shares joined by spaces, such as `3.34 3.33 3.33`. Print `bad amount` if total is not an exact number of zero or more with exactly two places, or people is below 1.

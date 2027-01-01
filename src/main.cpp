@@ -155,8 +155,19 @@ struct Stmt {
     int line;
     vector<Stmt> yes, no;
 };
+#include "operations.hpp"
+// Effects a unit can have on or learn from the world outside the program.
+const vector<string> capabilities = {"console","files","clock","native"};
+// A unit whose body is a from line runs C code. An empty kind selects one of
+// Nave's own runtime operations.
+struct External { string library, kind, symbol; };
 struct Unit {
     string name, output;
+    vector<string> uses; // Declared capabilities, in the order of capabilities.
+    std::set<string> used;
+    bool external = false;
+    External code;
+    int uses_line = 0;
     int line = 0, end = 0;
     vector<std::pair<string,string>> inputs;
     vector<Stmt> body;
@@ -238,11 +249,13 @@ struct Program {
         else if (word == "elif" || word == "elseif" || word == "elsif") hint = "use else if instead of " + word;
         else if (word == "return") hint = "use => to return a value";
         else if (word == "import") hint = "imports must precede declarations";
+        else if (word == "uses") hint = "uses must come after the inputs and before out";
+        else if (word == "from") hint = "a from line must be the only statement of a unit";
         else if (!word.empty() && rest[0] == '=' && rest.rfind("==",0) != 0)
             hint = "use let for a new value or set to change a var";
         else if (!word.empty() && (rest[0] == '(' || rest[0] == '.'))
             hint = "the result of this expression is not used, start the line with let, set or =>";
-        else hint = "expected let, var, set, for, if, or =>";
+        else hint = "expected let, var, set, do, for, if, or =>";
         fail(l.number,hint);
     }
     // Parse after an if line. An else-if chain nests in no and shares one end.
@@ -290,6 +303,8 @@ struct Program {
                 body.push_back({l.text.substr(0,3),name,complete(trim(l.text.substr(eq+1)),l.number),l.number,{},{}});
             } else if (l.text.rfind("=>",0) == 0) {
                 body.push_back({"return","",complete(trim(l.text.substr(2)),l.number),l.number,{},{}});
+            } else if (l.text.rfind("do ",0) == 0) {
+                body.push_back({"do","",complete(trim(l.text.substr(3)),l.number),l.number,{},{}});
             } else unknown_statement(l);
         }
         return body;
@@ -344,19 +359,88 @@ struct Program {
             if (!params.insert(n).second) fail(p.number,"duplicate input " + n);
             u.inputs.emplace_back(n,t);
         }
+        bool pure = false;
+        if (!at_boundary() && lines[pos].text.rfind("uses ",0) == 0) pure = parse_uses(u,lines[pos++]);
         if (at_boundary() || lines[pos].text.rfind("out ",0) != 0)
             fail(u.line,"unit " + name + " needs an out line with its output type after its inputs");
         u.output = trim(lines[pos].text.substr(4));
         u.broken = has_problem(u.line,lines[pos].number);
         ++pos;
         unclosed = 0;
-        u.body = block();
+        if (!at_boundary() && lines[pos].text.rfind("from ",0) == 0) {
+            u.external = true;
+            Line from = lines[pos++];
+            if (!u.uses_line) fail(from.number,"an external unit must state its effects, add a uses line or uses nothing");
+            parse_external(u,from);
+        } else if (pure) fail(u.uses_line,"uses nothing is only for external units, leave it out");
+        else u.body = block();
         if (!at("end")) {
             if (at_else()) fail(lines[pos].number,"else without a matching if");
             if (unclosed) fail(unclosed,"this block seems to have no end, so unit " + name + " is not closed");
             fail(u.line,"unit " + name + " has no end");
         }
         u.end = lines[pos++].number;
+    }
+    // Returns true for uses nothing.
+    bool parse_uses(Unit &u, const Line &l) {
+        u.uses_line = l.number;
+        std::set<string> names;
+        string rest = l.text.substr(5);
+        for (size_t start=0; start <= rest.size();) {
+            size_t comma = std::min(rest.find(',',start),rest.size());
+            string name = trim(rest.substr(start,comma-start));
+            if (name != "nothing" && std::find(capabilities.begin(),capabilities.end(),name) == capabilities.end())
+                fail(l.number,"unknown capability " + name + ", expected console, files, clock or native");
+            if (!names.insert(name).second) fail(l.number,"capability " + name + " is given twice");
+            start = comma + 1;
+        }
+        if (names.count("nothing") && names.size() > 1) fail(l.number,"uses nothing cannot name a capability");
+        for (const auto &name : capabilities) if (names.count(name)) u.uses.push_back(name);
+        return names.count("nothing");
+    }
+    // from "nave" call OPERATION, or from "LIBRARY" call KIND SYMBOL.
+    void parse_external(Unit &u, const Line &l) {
+        const string expected = "expected from \"library\" call KIND symbol";
+        string rest = trim(l.text.substr(5));
+        size_t quote = rest.find('"',1);
+        if (rest.empty() || rest[0] != '"' || quote == string::npos) fail(l.number,expected);
+        u.code.library = rest.substr(1,quote-1);
+        std::istringstream words(rest.substr(quote+1));
+        string call, first, second, extra;
+        words >> call >> first >> second >> extra;
+        if (call != "call" || first.empty() || !extra.empty()) fail(l.number,expected);
+        if (u.code.library == "nave") {
+            if (!second.empty()) fail(l.number,"expected from \"nave\" call operation");
+            auto it = std::find_if(operations.begin(),operations.end(),[&](const Operation &o) { return o.name == first; });
+            if (it == operations.end()) fail(l.number,"unknown runtime operation " + first);
+            bool same = u.output == it->output && u.inputs.size() == it->inputs.size();
+            for (size_t i=0; same && i<u.inputs.size(); ++i) same = u.inputs[i].second == it->inputs[i];
+            string types;
+            for (const auto &type : it->inputs) types += (types.empty() ? "" : ", ") + type;
+            if (!same) fail(l.number,first + " has inputs (" + types + ") and out " + it->output);
+            if ((it->capability == "nothing") != u.uses.empty() || (!u.uses.empty() && u.uses != vector<string>{it->capability}))
+                fail(u.uses_line,first + " needs uses " + it->capability);
+            u.code.symbol = first;
+            return;
+        }
+        u.code.kind = first;
+        u.code.symbol = second;
+        if (u.code.library.empty() || u.code.library.find_first_not_of(
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-") != string::npos)
+            fail(l.number,"expected a library file name such as libm.so.6");
+        if (!identifier(second)) fail(l.number,expected);
+        static const std::map<string,std::set<string>> kinds = {
+            {"int",{"Int","Bool"}},{"unsigned",{"Int"}},{"long",{"Int"}},{"double",{"Decimal"}},{"text",{"Text"}},{"void",{"Bool"}}};
+        auto kind = kinds.find(first);
+        if (kind == kinds.end()) fail(l.number,"unknown result kind " + first + ", expected int, unsigned, long, double, text or void");
+        if (!kind->second.count(u.output)) fail(l.number,"kind " + first + " cannot give " + u.output);
+        size_t decimals = 0;
+        for (const auto &input : u.inputs) {
+            if (!primitive(input.second)) fail(l.number,"external unit inputs must be Int, Decimal, Bool or Text");
+            decimals += input.second == "Decimal";
+        }
+        if (decimals > 8 || u.inputs.size() - decimals > 6)
+            fail(l.number,"external units can have at most 8 Decimal and 6 other inputs");
     }
     void parse() {
         string last;
@@ -479,6 +563,11 @@ string signature(const vector<std::pair<string,string>> &items) {
     for (size_t i=0; i<items.size(); ++i) text += (i ? ", " : "") + items[i].first + ": " + items[i].second;
     return text + ")";
 }
+string uses_text(const Unit &u) {
+    string text;
+    for (const auto &name : u.uses) text += (text.empty() ? "uses " : ", ") + name;
+    return text.empty() ? "" : text + " ";
+}
 struct Token { string text; };
 struct Expression {
     vector<Token> tokens;
@@ -487,6 +576,7 @@ struct Expression {
     const Env &env;
     Unit &unit;
     Program &program;
+    int effects = 0; // Calls to units that use a capability.
 
     Expression(const string &s, int l, const Env &e, Unit &u, Program &p)
         : line(l), env(e), unit(u), program(p) {
@@ -795,7 +885,20 @@ struct Expression {
                 Unit &target = it->second;
                 vector<Argument> given = arguments();
                 if (target.broken) give_up(line);
-                auto args = match(given,target.inputs,t,"input",t + signature(target.inputs) + " out " + target.output);
+                auto args = match(given,target.inputs,t,"input",t + signature(target.inputs) + " " + uses_text(target) + "out " + target.output);
+                if (!target.uses.empty()) ++effects;
+                bool missing = false;
+                for (const auto &name : target.uses) {
+                    unit.used.insert(name);
+                    missing = missing || std::find(unit.uses.begin(),unit.uses.end(),name) == unit.uses.end();
+                }
+                if (missing) {
+                    Unit wanted;
+                    for (const auto &name : capabilities)
+                        if (unit.used.count(name) || std::find(unit.uses.begin(),unit.uses.end(),name) != unit.uses.end())
+                            wanted.uses.push_back(name);
+                    fail(line,t + " " + trim(uses_text(target)) + ", so " + unit.name + " needs the line " + trim(uses_text(wanted)) + " before out");
+                }
                 string code = "u_" + t + "(";
                 vector<Op> ir;
                 bool native = true;
@@ -966,6 +1069,7 @@ struct Expression {
     Value evaluate() {
         Value result = compare();
         if (!peek().empty()) fail(line,"unexpected token " + peek());
+        if (effects > 1) fail(line,"only one call in a statement may use a capability, so that their order is clear");
         return result;
     }
 };
@@ -975,7 +1079,8 @@ string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
     returned = false;
     for (const auto &s : body) {
         if (returned) fail(s.line,"unreachable statement");
-        Value v = Expression(s.expr,s.line,env,u,p).evaluate();
+        Expression expression(s.expr,s.line,env,u,p);
+        Value v = expression.evaluate();
         p.used_types.insert(v.type);
         track_type(u,v.type,p);
         if (s.kind == "let" || s.kind == "var") {
@@ -987,6 +1092,14 @@ string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
             if (!mutable_vars.count(s.name)) fail(s.line,"cannot set immutable or unknown value " + s.name);
             if (!compatible(v.type,env.at(s.name))) fail(s.line,"cannot assign " + v.type + " to " + env.at(s.name));
             code += pad + "n_" + s.name + " = " + v.code + ";\n";
+        } else if (s.kind == "do") {
+            if (!expression.effects) fail(s.line,"do needs a call that uses a capability, this expression has no effect");
+            auto record = p.records.find(v.type);
+            if (record != p.records.end())
+                for (const auto &field : record->second.fields)
+                    if (field.first == "ok" && field.second == "Bool")
+                        fail(s.line,"do would ignore a possible failure, use let and check ok");
+            code += pad + "(void)(" + v.code + ");\n";
         } else if (s.kind == "return") {
             if (!compatible(v.type,u.output)) fail(s.line,"expected " + u.output + ", got " + v.type);
             code += pad + "return " + v.code + ";\n";
@@ -1049,13 +1162,41 @@ void scan_dependencies(Program &p, Unit &u) {
     }
 }
 // Generate C code. Mistakes are added to problems, one for each unit.
+string external_code(const Unit &u, const string &signature) {
+    string types, args;
+    for (const auto &input : u.inputs) {
+        types += (types.empty() ? "" : ", ") + ctype(input.second);
+        args += ", n_" + input.first;
+    }
+    if (u.code.kind.empty())
+        return signature + " {\n    return n_op_" + u.code.symbol + "(&n_runtime" + args + ");\n}\n\n";
+    static const std::map<string,string> results = {{"int","int"},{"unsigned","unsigned"},{"long","long long"},
+        {"double","double"},{"text","const char *"},{"void","void"}};
+    string call = "n_ext_" + u.name + "(" + (args.empty() ? "" : args.substr(2)) + ")";
+    if (u.code.kind == "text") call = "n_op_adopt_text(&n_runtime, " + call + ")";
+    if (u.output == "Bool" && u.code.kind == "int") call += " != 0";
+    return "extern " + results.at(u.code.kind) + " n_ext_" + u.name + "(" + (types.empty() ? "void" : types)
+         + ") __asm__(\"" + u.code.symbol + "\");\n" + signature + " {\n    "
+         + (u.code.kind == "void" ? call + "; return 1" : "return " + call) + ";\n}\n\n";
+}
+// The runtime operations with a table of the C library functions they call.
+string operations_code() {
+    string code = operations_source() + "static int *n_error_number(void) { return &errno; }\nstatic n_ops n_runtime = {";
+    for (const auto &symbol : operation_symbols) {
+        if (symbol == "__errno_location") code += "n_error_number, ";
+        else code += (symbol.rfind("std",0) == 0 ? "&" : "") + symbol + ", ";
+    }
+    return code + "(void **)&n_allocations, NULL, {NULL}};\n";
+}
 string compile(Program &p) {
     string declarations, bodies;
+    bool external = false;
     for (const auto &name : p.order) {
         Unit &u = p.units.at(name);
         u.deps.clear();
         u.type_deps.clear();
-        u.needs_runtime = false;
+        u.needs_runtime = u.external;
+        u.used.clear();
         track_type(u,u.output,p);
         for (const auto &input : u.inputs) track_type(u,input.second,p);
         string params;
@@ -1072,11 +1213,19 @@ string compile(Program &p) {
             continue;
         }
         string signature = ctype(u.output) + " u_" + name + "(" + params + ")";
+        if (u.external) {
+            declarations += signature + ";\n";
+            bodies += external_code(u,signature);
+            external = true;
+            continue;
+        }
         bool returned;
         string body;
         try {
             body = compile_block(u.body,env,u,p,returned,1);
             if (!returned) fail(u.line,name + " does not return on every path");
+            for (const auto &capability : u.uses)
+                if (!u.used.count(capability)) fail(u.uses_line,name + " declares " + capability + " but calls nothing that uses it");
         } catch (const SourceError &e) {
             report(e);
             u.failed = true;
@@ -1091,7 +1240,7 @@ string compile(Program &p) {
         if (item.second.failed) throw Error("internal error: a mistake in " + item.first + " was not reported");
     TypeEmitter types{p, {}, {}, {}};
     try {
-        return types.emit_all() + "\n" + declarations + "\n" + bodies;
+        return types.emit_all() + "\n" + (external ? operations_code() : "") + declarations + "\n" + bodies;
     } catch (const SourceError &e) {
         report(e);
         return "";
@@ -1130,6 +1279,11 @@ string record_source(const Program &p, const Record &r) {
         ++line;
     }
     return result;
+}
+string uses_json(const Unit &u) {
+    string text;
+    for (const auto &name : u.uses) text += (text.empty() ? "" : ",") + json_string(name);
+    return text.empty() ? "" : ",\"capabilities\":[" + text + "]";
 }
 void context(const Program &p, string name, bool deps, bool source, bool json, bool compact) {
     vector<string> names = name.empty() ? p.order : vector<string>{name};
@@ -1199,7 +1353,7 @@ void context(const Program &p, string name, bool deps, bool source, bool json, b
                 if (j) std::cout << ",";
                 std::cout << json_string(u.inputs[j].first) << ":" << json_string(p.modules.display_type(u.inputs[j].second));
             }
-            std::cout << "},\"output\":" << json_string(p.modules.display_type(u.output)) << ",\"dependencies\":[";
+            std::cout << "}" << uses_json(u) << ",\"output\":" << json_string(p.modules.display_type(u.output)) << ",\"dependencies\":[";
             size_t j = 0;
             for (const auto &dep : u.deps) {
                 if (j++) std::cout << ",";
@@ -1225,6 +1379,7 @@ void context(const Program &p, string name, bool deps, bool source, bool json, b
                 for (const auto &a : u.inputs) std::cout << " " << a.first << ":" << p.modules.display_type(a.second);
                 std::cout << "\n";
             }
+            if (!u.uses.empty()) std::cout << trim(uses_text(u)) << "\n";
             std::cout << "out " << p.modules.display_type(u.output) << "\n";
             if (!u.deps.empty()) {
                 std::cout << "deps";
@@ -1428,7 +1583,7 @@ void edit_context(const Program &p, const string &name, bool json) {
             for (const auto &dep : uses) {
                 const Unit &u = p.units.at(dep);
                 std::cout << (i++ ? "," : "") << "{\"unit\":" << json_string(p.modules.local_name(owner,dep))
-                          << ",\"inputs\":" << fields(u.inputs)
+                          << ",\"inputs\":" << fields(u.inputs) << uses_json(u)
                           << ",\"output\":" << json_string(p.modules.local_type(owner,u.output)) << comment(u.line) << "}";
             }
             std::cout << "]";
@@ -1475,7 +1630,7 @@ void edit_context(const Program &p, const string &name, bool json) {
         std::cout << joined(u.line) << p.modules.local_name(owner,dep) << "(";
         for (size_t i=0; i<u.inputs.size(); ++i)
             std::cout << (i ? ", " : "") << u.inputs[i].first << ": " << p.modules.local_type(owner,u.inputs[i].second);
-        std::cout << ") out " << (u.output.empty() ? "unknown" : p.modules.local_type(owner,u.output)) << "\n";
+        std::cout << ") " << uses_text(u) << "out " << (u.output.empty() ? "unknown" : p.modules.local_type(owner,u.output)) << "\n";
     }
     if (!records.empty()) std::cout << "\n# types\n";
     for (const auto &type : records) {
@@ -1620,7 +1775,7 @@ void save_cache(const fs::path &cache, const string &key, const fs::path &output
     if (!out) throw Error("cannot write cache " + cache.string());
 }
 string executable_source(const string &code, const Unit &entry) {
-    string s = "#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <string.h>\n";
+    string s = "#define _DEFAULT_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <string.h>\n";
     s += code + "\nint main(int argc, char **argv) {\natexit(n_cleanup);\n";
     s += "if (argc != " + std::to_string(entry.inputs.size()+1) +
          ") { fprintf(stderr, \"wrong number of arguments\\n\"); return 2; }\n";
@@ -1650,7 +1805,7 @@ string executable_source(const string &code, const Unit &entry) {
     s += "n_print_" + mangle(entry.output) + "(result); putchar(10);\n";
     return s + "return 0;\n}\n";
 }
-void build_via_c(const string &source, const fs::path &output, const fs::path &tmp) {
+void build_via_c(const Program &p, const string &source, const fs::path &output, const fs::path &tmp) {
     fs::path c = tmp / "program.c";
     std::ofstream file(c);
     file << source;
@@ -1658,17 +1813,34 @@ void build_via_c(const string &source, const fs::path &output, const fs::path &t
     if (!file) throw Error("cannot write temporary C source");
     const char *env = std::getenv("CC");
     string cc = env ? env : "cc";
-    string command = shell_arg(cc) + " -std=c11 -O2 -fwrapv " + shell_arg(c.string()) +
+    string command = shell_arg(cc) + " -std=gnu11 -O2 -fwrapv -fno-strict-aliasing " + shell_arg(c.string()) +
                      " -o " + shell_arg(output.string());
+    std::set<string> libraries;
+    for (const auto &item : p.units) if (!item.second.code.kind.empty()) libraries.insert(item.second.code.library);
+    for (const auto &library : libraries) command += " " + shell_arg("-l:" + library);
     if (execute(command)) throw Error("native compilation failed; a GCC/Clang-compatible C compiler is required");
+}
+// Reject a program whose entry unit declares more than the caller allows.
+void check_allowed(const Unit &entry, const string &name, const string &list) {
+    std::set<string> allowed;
+    std::istringstream items(list);
+    for (string item; std::getline(items,item,',');) {
+        item = trim(item);
+        if (item == "nothing") continue;
+        if (std::find(capabilities.begin(),capabilities.end(),item) == capabilities.end())
+            throw Error("unknown capability " + item + " in --allow");
+        allowed.insert(item);
+    }
+    for (const auto &capability : entry.uses)
+        if (!allowed.count(capability)) throw Error(name + " uses " + capability + ", which --allow does not permit");
 }
 void usage() {
     std::cout << "Nave standalone compiler\n"
               << "  nave check FILE [--incremental]\n"
               << "  nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]\n"
               << "  nave context FILE --unit NAME --edit [--also FILE] [--json]\n"
-              << "  nave run FILE [--entry NAME] [--backend auto|native|c] [VALUES...]\n"
-              << "  nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--incremental]\n";
+              << "  nave run FILE [--entry NAME] [--backend auto|native|c] [--allow LIST] [VALUES...]\n"
+              << "  nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--allow LIST] [--incremental]\n";
 }
 int main(int argc, char **argv) {
     try {
@@ -1679,7 +1851,8 @@ int main(int argc, char **argv) {
         if (command != "check" && command != "context" && command != "run" && command != "build")
             throw Error("unknown command " + command);
         if (argc < 3) throw Error("missing file");
-        string path = argv[2], selected, entry = "Main", output, backend = "auto";
+        string path = argv[2], selected, entry = "Main", output, backend = "auto", allow;
+        bool limited = false;
         bool deps = false, source = false, json = false, compact = false, incremental = false, edit = false;
         vector<string> values, also;
         for (int i = 3; i < argc; ++i) {
@@ -1698,6 +1871,7 @@ int main(int argc, char **argv) {
             else if (command == "context" && a == "--also") also.push_back(next());
             else if ((command == "run" || command == "build") && a == "--entry") entry = next();
             else if ((command == "run" || command == "build") && a == "--backend") backend = next();
+            else if ((command == "run" || command == "build") && a == "--allow") { allow = next(); limited = true; }
             else if (command == "build" && (a == "-o" || a == "--output")) output = next();
             else if (command == "run") values.push_back(a);
             else throw Error("unexpected argument " + a);
@@ -1711,7 +1885,7 @@ int main(int argc, char **argv) {
                 if (command == "build" && output.empty()) throw Error("build requires -o OUTPUT");
                 fs::path artifact = command == "build" ? fs::absolute(output) : fs::path(path);
                 cache = artifact.string() + ".nave-cache";
-                cache_key = project_fingerprint(program,argv[0],command + ":" + entry + ":" + backend);
+                cache_key = project_fingerprint(program,argv[0],command + ":" + entry + ":" + backend + (limited ? ":" + allow : ""));
                 if (cache_matches(cache,cache_key,command == "build" ? artifact : fs::path())) {
                     if (command == "check") std::cout << "OK (cached)\n";
                     return 0;
@@ -1747,6 +1921,7 @@ int main(int argc, char **argv) {
             string requested = entry;
             entry = program.modules.resolve_root(entry);
             if (!program.units.count(entry)) throw Error("unknown entry unit " + requested);
+            if (limited) check_allowed(program.units.at(entry),requested,allow);
             if (command == "build" && output.empty()) throw Error("build requires -o OUTPUT");
             if (backend != "auto" && backend != "native" && backend != "c")
                 throw Error("unknown backend " + backend);
@@ -1766,7 +1941,7 @@ int main(int argc, char **argv) {
                     if (backend == "native") throw;
                 }
             }
-            if (!built) build_via_c(executable_source(code,program.units.at(entry)),destination,tmp.path);
+            if (!built) build_via_c(program,executable_source(code,program.units.at(entry)),destination,tmp.path);
             if (command == "build") {
                 if (incremental) save_cache(cache,cache_key,destination);
                 return 0;

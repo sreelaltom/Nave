@@ -1,0 +1,24 @@
+# Checks a file with the zlib library that is already on most Linux systems.
+# nave run examples/interop/zlib.nave README.md
+import "../../std/fs.nave" as fs
+
+unit Crc
+    start: Int
+    data: Text
+    length: Int
+    uses nothing
+    out Int
+    from "libz.so.1" call unsigned crc32
+end
+
+unit Main
+    path: Text
+    uses files
+    out Text
+    let file = fs.Read(path)
+    let length = fs.Size(path)
+    if file.ok and length.ok
+        => toText(Crc(0, file.value, length.value))
+    end
+    => file.error
+end

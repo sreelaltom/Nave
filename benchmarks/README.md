@@ -63,7 +63,7 @@ After `make`, run `python3 benchmarks/std_libraries.py`. It needs Python, a C co
 
 ### Edit context
 
-After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 101 units passed. The median edit context was 326 bytes, compared with 4,638 bytes for the file containing the unit.
+After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 237 units passed, including units with capabilities and external units. The median edit context was 461 bytes, compared with 6,149 bytes for the file containing the unit.
 
 This shows that the types and contracts are complete. It does not show that an AI edits the unit correctly, and it excludes the language guide that a model needs. Most of these units are small library helpers. Sizes are in bytes because token counts need tiktoken.
 
@@ -83,9 +83,29 @@ On 3,000 random programs, the direct backend printed the values that a Python mo
 
 One Claude Sonnet agent, which was told to use only [docs/ai-guide.md](../docs/ai-guide.md), wrote the eight programs in [guide_trial](guide_trial) without running a compiler. It saw the task descriptions but not the test cases. All eight compiled and passed on the first attempt. After `make`, run `python3 benchmarks/guide_trial.py` to grade them again, or pass a directory of new candidates. See the [recorded results](guide_trial/results.json).
 
-The guide is 5,956 bytes, compared with 30,384 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
+The guide is now 7,126 bytes, and its [library page](../docs/ai-libraries.md) 3,905 bytes, compared with 50,481 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
+
+### Libraries with effects
+
+One fresh Claude Sonnet agent read only the AI guide, the library page and the [task sheet](library_trial/PROMPT.md), and wrote six programs that use files, standard input, JSON, dates and exact amounts. It ran no compiler and did not see the tests. All six passed every case on both backends on the first attempt. After `make`, run `python3 benchmarks/library_trial.py` to grade them again. See the [recorded results](library_trial/results.json).
+
+The documents were 7,020 and 3,605 bytes at the time. The agent's questions, such as which units give a result and whether names are sorted, were answered in the pages afterwards, and that revision has not been tried. This is one run of one model on small programs, with no comparison language.
+
+`python3 benchmarks/effect_libraries.py` times three workloads against Python. These are medians of 9 interleaved runs on one machine, including process startup. Peak memory is from one run.
+
+| Workload | Nave, direct backend | Nave, C backend | Python |
+| --- | --- | --- | --- |
+| Parse and write a 330 KB JSON file | 184 ms, 117 MB | 79 ms, 64 MB | 25 ms, 13 MB |
+| 200,000 exact products, rounded and added | 61 ms, 43 MB | 5 ms, 5 MB | 170 ms, 12 MB |
+| Read 200,000 lines | 61 ms, 20 MB | 47 ms, 11 MB | 29 ms, 10 MB |
+
+JSON is the weak point. The parser is written in Nave, handles one character at a time and keeps every intermediate value until the program exits, so it uses several hundred bytes of memory for each byte of input. Python's JSON and file code is written in C. Python's `decimal` has no fixed range, while `std.exact` is limited to 64 bits. See the [recorded results](effect-libraries-results.json).
+
+The libraries are compared with Python's `json`, `base64`, `datetime`, `decimal`, `fractions` and `math` in `tests/test_libraries.py`, on about 9,000 random inputs for both backends. That covers the computing units. Files, streams, the console and the clock are covered by written cases in `tests/test_capabilities.py`, and disk errors such as a full disk have not been tested.
+
+Programs that use no runtime operation kept the same size, and checking a 3.9 ms example took as long as before. Of 6,000 randomly damaged programs, the compiler accepted the same ones as before, and 960 damaged programs with capabilities and external units caused no crash or memory error.
 
 ### Nave and Python editing comparison
 

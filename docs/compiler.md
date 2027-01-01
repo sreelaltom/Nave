@@ -17,8 +17,8 @@ The example prints `Hello, Alex!`. Add the repository's `build` directory to you
 
 ```sh
 nave check FILE
-nave run FILE [--entry NAME] [--backend auto|native|c] [VALUES...]
-nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c]
+nave run FILE [--entry NAME] [--backend auto|native|c] [--allow LIST] [VALUES...]
+nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--allow LIST]
 nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]
 nave context FILE --unit NAME --edit [--also FILE] [--json]
 ```
@@ -26,6 +26,8 @@ nave context FILE --unit NAME --edit [--also FILE] [--json]
 `check` parses and type-checks without building an executable. It reports the first mistake in each unit, and `run` and `build` print the same messages. See [error messages](language.md#error-messages). `run` builds a temporary executable and runs it. `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
 
 Int and Decimal arguments may have leading whitespace and a sign. Trailing characters and out-of-range values are rejected. Bool arguments must be exactly `true` or `false`. Both backends report `wrong number of arguments`, `invalid number` or `expected Bool` on standard error and exit with status 2.
+
+`--allow LIST` stops `run` and `build` when the entry unit uses a capability that is not in the comma-separated list, such as `--allow console,files`. Without the option, every capability is allowed. See the [limits of capabilities](interoperability.md#limits-of-capabilities).
 
 ## Backends
 
@@ -43,7 +45,7 @@ nave build examples/order.nave --backend native -o order
 
 ## Implementation
 
-`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` contains the direct x86-64 emitter, with runtime routines in `src/native_runtime.hpp`. Both backends keep dynamically allocated values until program exit. The direct backend uses a linked allocation arena backed by glibc malloc and free. It releases the arena on normal exit.
+`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` contains the direct x86-64 emitter, with runtime routines in `src/native_runtime.hpp`. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks, and `src/build_operations.sh` prepares them for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use runtime operations need the C backend. Both backends keep dynamically allocated values until program exit. The direct backend uses a linked allocation arena backed by glibc malloc and free. It releases the arena on normal exit.
 
 Direct executables report exhausted stack space as `nave: stack overflow` on standard error and exit with status 1. A signal handler installed at startup detects the fault, so calls carry no extra check. The available depth depends on the operating system's stack limit and the size of each call frame. Direct self-tail calls do not consume stack. The C backend does not provide this diagnostic, and its recursion depth depends on the C compiler's optimizations.
 

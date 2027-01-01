@@ -1,0 +1,546 @@
+import "core.nave" as core
+import "encoding.nave" as encoding
+import "text.nave" as text
+
+# A value in a document. kind is object, array, text, number, bool or null.
+# key is its name in the surrounding object. value holds the text, the number
+# as written, or true, false or null. parent is a position, or -1 for the root.
+export record Node
+    kind: Text
+    key: Text
+    value: Text
+    parent: Int
+end
+
+# Nodes in the order they appear. The root is at position 0.
+export record Document
+    nodes: List[Node]
+end
+
+export record ResultDocument
+    ok: Bool
+    value: Document
+    error: Text
+end
+
+# kind is a punctuation mark, text or word.
+record Token
+    kind: Text
+    value: Text
+    at: Int
+end
+
+record Tokens
+    values: List[Token]
+    error: Text
+end
+
+unit At
+    message: Text
+    position: Int
+    out Text
+    => message + " at character " + toText(position)
+end
+
+unit BadTokens
+    message: Text
+    position: Int
+    out Tokens
+    => Tokens(List[Token](), At(message, position))
+end
+
+unit Escaped
+    mark: Text
+    out Text
+    if mark == "n"
+        => "\n"
+    else if mark == "t"
+        => "\t"
+    else if mark == "r"
+        => "\r"
+    else if mark == "b"
+        => Character(8)
+    else if mark == "f"
+        => Character(12)
+    else if mark == "\"" or mark == "\\" or mark == "/"
+        => mark
+    end
+    => ""
+end
+
+# Gives empty text for numbers that Text cannot hold.
+unit Character
+    code: Int
+    uses nothing
+    out Text
+    from "nave" call from_code_point
+end
+
+unit CodePoint
+    character: Text
+    uses nothing
+    out Int
+    from "nave" call code_point
+end
+
+unit IsDecimal
+    value: Text
+    uses nothing
+    out Bool
+    from "nave" call is_decimal
+end
+
+# -1 unless the text is four hexadecimal digits.
+unit HexCode
+    digits: Text
+    out Int
+    let bytes = encoding.FromHex(digits)
+    if not bytes.ok
+        => -1
+    end
+    => bytes.value[0] * 256 + bytes.value[1]
+end
+
+# Splits JSON text into marks, strings and words.
+unit Scan
+    source: Text
+    out Tokens
+    var tokens = List[Token]()
+    var pieces = List[Text]()
+    var mode = "outside"
+    var start = 0
+    var position = 0
+    var high = 0
+    for character in splitText(source, "")
+        set position = position + 1
+        let code = CodePoint(character)
+        if high > 0 and mode == "string" and character != "\\" or high > 0 and mode == "escape" and character != "u"
+            => BadTokens("unpaired surrogate", position)
+        end
+        if mode == "escape" and character == "u"
+            set mode = "unicode"
+            set start = size(pieces)
+        else if mode == "escape"
+            let value = Escaped(character)
+            if value == ""
+                => BadTokens("invalid escape", position)
+            end
+            set pieces = append(pieces, value)
+            set mode = "string"
+        else if mode == "unicode"
+            set pieces = append(pieces, character)
+            if size(pieces) - start == 4
+                let unit16 = HexCode(pieces[start] + pieces[start + 1] + pieces[start + 2] + pieces[start + 3])
+                # Blank the digits, which are replaced by the character.
+                set pieces = append(FirstPieces(pieces, start), "")
+                set mode = "string"
+                if unit16 < 0
+                    => BadTokens("invalid escape", position)
+                else if high > 0 and (unit16 < 56320 or unit16 > 57343) or high == 0 and unit16 >= 56320 and unit16 <= 57343
+                    => BadTokens("unpaired surrogate", position)
+                else if unit16 >= 55296 and unit16 <= 56319
+                    set high = unit16
+                else if unit16 == 0
+                    => BadTokens("text cannot contain a null character", position)
+                else if high > 0
+                    set pieces = append(pieces, Character((high - 55296) * 1024 + unit16 - 56320 + 65536))
+                    set high = 0
+                else
+                    set pieces = append(pieces, Character(unit16))
+                end
+            end
+        else if mode == "string" and character == "\\"
+            set mode = "escape"
+        else if mode == "string" and character == "\""
+            set tokens = append(tokens, Token("text", joinText(pieces, ""), position))
+            set mode = "outside"
+        else if mode == "string" and code < 32
+            => BadTokens("control character in a string", position)
+        else if mode == "string"
+            set pieces = append(pieces, character)
+        else
+            let blank = code == 32 or code == 9 or code == 10 or code == 13
+            let mark = text.Contains("{}[],:", character)
+            if mode == "word" and (blank or mark or character == "\"")
+                set tokens = append(tokens, Token("word", joinText(pieces, ""), position - 1))
+                set mode = "outside"
+            end
+            if mark
+                set tokens = append(tokens, Token(character, "", position))
+            else if character == "\""
+                set pieces = List[Text]()
+                set mode = "string"
+            else if mode == "word"
+                set pieces = append(pieces, character)
+            else if not blank
+                set pieces = [character]
+                set mode = "word"
+            end
+        end
+    end
+    if mode == "word"
+        set tokens = append(tokens, Token("word", joinText(pieces, ""), position))
+    else if mode != "outside"
+        => BadTokens("unfinished string", position)
+    end
+    => Tokens(tokens, "")
+end
+
+# Copies a list up to a length, so that appending does not repeat the rest.
+unit FirstPieces
+    pieces: List[Text]
+    length: Int
+    out List[Text]
+    var first = List[Text]()
+    for piece in pieces
+        if size(first) == length
+            => first
+        end
+        set first = append(first, piece)
+    end
+    => first
+end
+
+unit WordKind
+    word: Text
+    out Text
+    if word == "true" or word == "false"
+        => "bool"
+    else if word == "null"
+        => "null"
+    else if not IsDecimal(word)
+        => ""
+    end
+    # JSON allows no leading zeros.
+    var digits = word
+    if text.StartsWith(word, "-")
+        set digits = text.Slice(word, 1, size(word))
+    end
+    if text.StartsWith(digits, "0") and size(digits) > 1 and IsDecimal(text.Slice(digits, 1, 1))
+        => ""
+    end
+    => "number"
+end
+
+unit Failed
+    message: Text
+    out ResultDocument
+    => ResultDocument(false, Document(List[Node]()), message)
+end
+
+# Reads one JSON value. Errors name the character position, counted from 1.
+export unit Parse
+    source: Text
+    out ResultDocument
+    let scanned = Scan(source)
+    if scanned.error != ""
+        => Failed(scanned.error)
+    end
+    var nodes = List[Node]()
+    var current = -1
+    var expect = "value"
+    var key = ""
+    for token in scanned.values
+        let wantsValue = expect == "value" or expect == "first value"
+        var closes = false
+        var added = ""
+        var kind = token.kind
+        if wantsValue and (kind == "{" or kind == "[")
+            let position = size(nodes)
+            if kind == "{"
+                set nodes = append(nodes, Node("object", key, "", current))
+                set expect = "first key"
+            else
+                set nodes = append(nodes, Node("array", key, "", current))
+                set expect = "first value"
+            end
+            set current = position
+            set key = ""
+        else if wantsValue and kind == "text"
+            set added = "text"
+        else if wantsValue and kind == "word"
+            set added = WordKind(token.value)
+            if added == ""
+                => Failed(At("unknown value " + token.value, token.at))
+            end
+        else if kind == "]" and expect == "first value"
+            set closes = true
+        else if kind == "}" and expect == "first key"
+            set closes = true
+        else if kind == "text" and (expect == "key" or expect == "first key")
+            set key = token.value
+            set expect = "colon"
+        else if kind == ":" and expect == "colon"
+            set expect = "value"
+        else if kind == "," and expect == "comma"
+            set expect = "value"
+            if nodes[current].kind == "object"
+                set expect = "key"
+            end
+        else if expect == "comma" and (kind == "}" and nodes[current].kind == "object" or kind == "]" and nodes[current].kind == "array")
+            set closes = true
+        else
+            if kind == "text" or kind == "word"
+                set kind = token.value
+            end
+            => Failed(At("unexpected " + kind, token.at))
+        end
+        if added != ""
+            set nodes = append(nodes, Node(added, key, token.value, current))
+            set key = ""
+        end
+        if closes
+            set current = nodes[current].parent
+        end
+        if closes or added != ""
+            set expect = "comma"
+            if current < 0
+                set expect = "end"
+            end
+        end
+    end
+    if expect != "end"
+        => Failed("unexpected end of JSON")
+    end
+    => ResultDocument(true, Document(nodes), "")
+end
+
+unit Collect
+    nodes: List[Node]
+    parent: Int
+    position: Int
+    found: List[Int]
+    out List[Int]
+    if position >= size(nodes) or nodes[position].parent < parent
+        => found
+    else if nodes[position].parent == parent
+        => Collect(nodes, parent, position + 1, append(found, position))
+    end
+    => Collect(nodes, parent, position + 1, found)
+end
+
+# Positions of the values directly inside an object or array.
+export unit Children
+    document: Document
+    position: Int
+    out List[Int]
+    => Collect(document.nodes, position, position + 1, List[Int]())
+end
+
+# The position of a named value in an object. The last one counts when a name repeats.
+export unit Member
+    document: Document
+    position: Int
+    name: Text
+    out core.MaybeInt
+    var found = core.NoneInt()
+    if document.nodes[position].kind == "object"
+        for child in Children(document, position)
+            if document.nodes[child].key == name
+                set found = core.SomeInt(child)
+            end
+        end
+    end
+    => found
+end
+
+# Follows names and array indexes separated by dots, such as "items.0.price".
+# An empty path gives the root.
+export unit Find
+    document: Document
+    path: Text
+    out core.MaybeInt
+    if path == ""
+        => core.SomeInt(0)
+    end
+    var current = core.SomeInt(0)
+    for part in splitText(path, ".")
+        if document.nodes[current.value].kind == "array"
+            let index = text.ParseInt(part)
+            let children = Children(document, current.value)
+            if not index.ok or index.value < 0 or index.value >= size(children)
+                => core.NoneInt()
+            end
+            set current = core.SomeInt(children[index.value])
+        else
+            set current = Member(document, current.value, part)
+            if not current.present
+                => current
+            end
+        end
+    end
+    => current
+end
+
+# The node at a path if it has the kind, otherwise an error in value.
+unit Expected
+    document: Document
+    path: Text
+    kind: Text
+    out core.ResultText
+    let found = Find(document, path)
+    if not found.present
+        => core.ErrText(path + " is missing")
+    end
+    let node = document.nodes[found.value]
+    if node.kind != kind
+        => core.ErrText(path + " is " + node.kind + ", not " + kind)
+    end
+    => core.OkText(node.value)
+end
+
+export unit TextAt
+    document: Document
+    path: Text
+    out core.ResultText
+    => Expected(document, path, "text")
+end
+
+# Numbers written with a fraction or exponent are errors.
+export unit IntAt
+    document: Document
+    path: Text
+    out core.ResultInt
+    let found = Expected(document, path, "number")
+    if not found.ok
+        => core.ErrInt(found.error)
+    end
+    => text.ParseInt(found.value)
+end
+
+export unit DecimalAt
+    document: Document
+    path: Text
+    out core.ResultDecimal
+    let found = Expected(document, path, "number")
+    if not found.ok
+        => core.ErrDecimal(found.error)
+    end
+    => text.ParseDecimal(found.value)
+end
+
+export unit BoolAt
+    document: Document
+    path: Text
+    out core.ResultBool
+    let found = Expected(document, path, "bool")
+    if not found.ok
+        => core.ErrBool(found.error)
+    end
+    => core.OkBool(found.value == "true")
+end
+
+# JSON for a text, with quotes and escapes.
+export unit Quote
+    value: Text
+    out Text
+    var pieces = ["\""]
+    for character in splitText(value, "")
+        let code = CodePoint(character)
+        if character == "\"" or character == "\\"
+            set pieces = append(pieces, "\\" + character)
+        else if character == "\n"
+            set pieces = append(pieces, "\\n")
+        else if character == "\t"
+            set pieces = append(pieces, "\\t")
+        else if character == "\r"
+            set pieces = append(pieces, "\\r")
+        else if code < 32
+            set pieces = append(pieces, "\\u00" + encoding.ToHex([code]))
+        else
+            set pieces = append(pieces, character)
+        end
+    end
+    => joinText(append(pieces, "\""), "")
+end
+
+# A name and its value, which is already JSON.
+export record Field
+    name: Text
+    json: Text
+end
+
+# JSON for an object.
+export unit Object
+    fields: List[Field]
+    out Text
+    var parts = List[Text]()
+    for field in fields
+        set parts = append(parts, Quote(field.name) + ":" + field.json)
+    end
+    => "{" + joinText(parts, ",") + "}"
+end
+
+# JSON for an array of values that are already JSON.
+export unit Array
+    values: List[Text]
+    out Text
+    => "[" + joinText(values, ",") + "]"
+end
+
+unit Scalar
+    node: Node
+    out Text
+    if node.kind == "text"
+        => Quote(node.value)
+    end
+    => node.value
+end
+
+unit Mark
+    kind: Text
+    object: Text
+    array: Text
+    out Text
+    if kind == "object"
+        => object
+    else if kind == "array"
+        => array
+    end
+    => ""
+end
+
+# Adds the rest of the subtree at root to pieces. at is the next node and
+# current the container that is open. One pass keeps deep documents cheap.
+unit WriteRest
+    nodes: List[Node]
+    root: Int
+    at: Int
+    current: Int
+    first: Bool
+    pieces: List[Text]
+    out Text
+    if at == size(nodes) or nodes[at].parent != current
+        let closed = append(pieces, Mark(nodes[current].kind, "}", "]"))
+        if current == root
+            => joinText(closed, "")
+        end
+        => WriteRest(nodes, root, at, nodes[current].parent, false, closed)
+    end
+    let node = nodes[at]
+    var added = pieces
+    if not first
+        set added = append(added, ",")
+    end
+    if nodes[current].kind == "object"
+        set added = append(append(added, Quote(node.key)), ":")
+    end
+    let open = Mark(node.kind, "{", "[")
+    if open != ""
+        => WriteRest(nodes, root, at + 1, at, true, append(added, open))
+    end
+    => WriteRest(nodes, root, at + 1, current, false, append(added, Scalar(node)))
+end
+
+# JSON for a value in a document, without spaces.
+export unit Write
+    document: Document
+    position: Int
+    out Text
+    let node = document.nodes[position]
+    let open = Mark(node.kind, "{", "[")
+    if open == ""
+        => Scalar(node)
+    end
+    => WriteRest(document.nodes, position, position + 1, position, true, [open])
+end

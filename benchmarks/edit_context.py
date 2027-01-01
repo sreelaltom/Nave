@@ -12,7 +12,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 nave = root / "build/nave"
-entries = ["examples/std/report.nave", "examples/std/core.nave", "examples/modules/main.nave",
+entries = ["examples/std/expenses.nave", "examples/interop/zlib.nave", "examples/std/report.nave", "examples/std/core.nave", "examples/modules/main.nave",
            "examples/collections.nave", "examples/order.nave", "examples/fibonacci.nave"]
 
 
@@ -39,6 +39,8 @@ def standalone(edit):
         # A stub that calls itself type-checks for any output type.
         lines += [f"unit {unit['unit']}"]
         lines += [f"    {name}: {type_}" for name, type_ in unit["inputs"].items()]
+        if unit.get("capabilities"):
+            lines += [f"    uses {', '.join(unit['capabilities'])}"]
         lines += [f"    out {unit['output']}", f"    => {unit['unit']}({', '.join(unit['inputs'])})", "end"]
     return flatten("\n".join(lines) + "\n", edit["imports"])
 
@@ -60,8 +62,8 @@ with tempfile.TemporaryDirectory() as directory:
                 raise SystemExit(f"Edit context for {unit} is not sufficient: {check.stderr}\n{program.read_text()}")
             edit = len(context(entry, "--unit", unit, "--edit").encode())
             rows.append((unit, edit, len(path.read_bytes())))
-    row = len(context(entries[0], "--unit", "Row", "--edit").encode())
-    row_source = len(context(entries[0], "--unit", "Row", "--deps", "--source", "--compact").encode())
+    row = len(context("examples/std/report.nave", "--unit", "Row", "--edit").encode())
+    row_source = len(context("examples/std/report.nave", "--unit", "Row", "--deps", "--source", "--compact").encode())
 largest = max(rows, key=lambda item: item[1])
 print(json.dumps({
     "units_checked": len(rows),

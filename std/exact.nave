@@ -1,0 +1,182 @@
+import "text.nave" as text
+
+# An exact base-10 number, units divided by 10 to the power of places.
+# 12.50 has 1250 units and 2 places.
+export record Number
+    units: Int
+    places: Int
+end
+
+export record ResultNumber
+    ok: Bool
+    value: Number
+    error: Text
+end
+
+# These stop the program when the result does not fit an Int.
+unit Plus
+    a: Int
+    b: Int
+    uses nothing
+    out Int
+    from "nave" call exact_add
+end
+
+unit Times
+    a: Int
+    b: Int
+    uses nothing
+    out Int
+    from "nave" call exact_multiply
+end
+
+# a * 10^places / b, rounded to the nearest Int. Halves go to the even one.
+unit Ratio
+    a: Int
+    b: Int
+    places: Int
+    uses nothing
+    out Int
+    from "nave" call exact_divide
+end
+
+unit Power
+    places: Int
+    total: Int
+    out Int
+    if places <= 0
+        => total
+    end
+    => Power(places - 1, Times(total, 10))
+end
+
+# Negative places multiply instead, so Of(5, -2) is 500.
+export unit Of
+    units: Int
+    places: Int
+    out Number
+    if places < 0
+        => Number(Times(units, Power(-places, 1)), 0)
+    end
+    => Number(units, places)
+end
+
+# The units of a number written with more places.
+unit Scaled
+    value: Number
+    places: Int
+    out Int
+    => Times(value.units, Power(places - value.places, 1))
+end
+
+unit Most
+    a: Int
+    b: Int
+    out Int
+    if a > b
+        => a
+    end
+    => b
+end
+
+export unit Add
+    a: Number
+    b: Number
+    out Number
+    let places = Most(a.places, b.places)
+    => Number(Plus(Scaled(a, places), Scaled(b, places)), places)
+end
+
+export unit Subtract
+    a: Number
+    b: Number
+    out Number
+    => Add(a, Number(Times(b.units, -1), b.places))
+end
+
+# The result has the places of both numbers added together.
+export unit Multiply
+    a: Number
+    b: Number
+    out Number
+    => Number(Times(a.units, b.units), a.places + b.places)
+end
+
+# Rounds to a number of places from 0. Halves go to the even digit.
+export unit Round
+    value: Number
+    places: Int
+    out Number
+    if places >= value.places
+        => Number(Scaled(value, places), places)
+    end
+    => Number(Ratio(value.units, Power(value.places - places, 1), 0), places)
+end
+
+# Rounds the quotient to a number of places. Halves go to the even digit.
+export unit Divide
+    a: Number
+    b: Number
+    places: Int
+    out Number
+    let shift = places + b.places - a.places
+    if shift < 0
+        => Number(Ratio(a.units, Times(b.units, Power(-shift, 1)), 0), places)
+    end
+    => Number(Ratio(a.units, b.units, shift), places)
+end
+
+# -1, 0 or 1.
+export unit Compare
+    a: Number
+    b: Number
+    out Int
+    let places = Most(a.places, b.places)
+    let first = Scaled(a, places)
+    let second = Scaled(b, places)
+    if first < second
+        => -1
+    else if first > second
+        => 1
+    end
+    => 0
+end
+
+# Writes all places, such as 12.50.
+export unit Show
+    value: Number
+    out Text
+    let digits = text.PadLeft(text.Replace(toText(value.units), "-", ""), value.places + 1, "0")
+    let whole = size(digits) - value.places
+    var shown = text.Slice(digits, 0, whole)
+    if value.places > 0
+        set shown = shown + "." + text.Slice(digits, whole, value.places)
+    end
+    if value.units < 0
+        => "-" + shown
+    end
+    => shown
+end
+
+# Parses forms such as 12, -0.50 and 3.125, keeping every place.
+export unit Parse
+    value: Text
+    out ResultNumber
+    let parts = splitText(value, ".")
+    let places = size(parts[size(parts) - 1])
+    let units = text.ParseInt(joinText(parts, ""))
+    if size(parts) > 2 or size(parts) == 2 and (places == 0 or parts[0] == "" or parts[0] == "-") or text.Contains(text.Slice(value, 1, size(value)), "-") or not units.ok
+        => ResultNumber(false, Number(0, 0), "not an exact number: " + value)
+    else if size(parts) == 1
+        => ResultNumber(true, Number(units.value, 0), "")
+    end
+    => ResultNumber(true, Number(units.value, places), "")
+end
+
+# The nearest binary Decimal, for use where small rounding errors are acceptable.
+export unit ToDecimal
+    value: Number
+    out Decimal
+    let parsed = text.ParseDecimal(Show(value))
+    => parsed.value
+end

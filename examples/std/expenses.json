@@ -1,0 +1,7 @@
+{
+  "expenses": [
+    {"name": "Café", "amount": "0.10"},
+    {"name": "Books", "amount": "0.20"},
+    {"name": "Travel", "amount": "1249.95"}
+  ]
+}

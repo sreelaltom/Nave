@@ -1,0 +1,255 @@
+import "core.nave" as core
+
+# Bytes are Ints from 0 to 255. Encoding uses the low eight bits of other Ints.
+export record ResultBytes
+    ok: Bool
+    value: List[Int]
+    error: Text
+end
+
+unit CodePoint
+    character: Text
+    uses nothing
+    out Int
+    from "nave" call code_point
+end
+
+# Gives empty text for numbers that Text cannot hold.
+unit Character
+    code: Int
+    uses nothing
+    out Text
+    from "nave" call from_code_point
+end
+
+unit BadBytes
+    error: Text
+    out ResultBytes
+    => ResultBytes(false, List[Int](), error)
+end
+
+unit LowByte
+    value: Int
+    out Int
+    => (value % 256 + 256) % 256
+end
+
+export unit CodePoints
+    text: Text
+    out List[Int]
+    var codes = List[Int]()
+    for character in splitText(text, "")
+        set codes = append(codes, CodePoint(character))
+    end
+    => codes
+end
+
+# Zero, surrogates and numbers above 1114111 are errors.
+export unit FromCodePoints
+    codes: List[Int]
+    out core.ResultText
+    var characters = List[Text]()
+    for code in codes
+        let character = Character(code)
+        if character == ""
+            => core.ErrText("not a character: " + toText(code))
+        end
+        set characters = append(characters, character)
+    end
+    => core.OkText(joinText(characters, ""))
+end
+
+# The UTF-8 bytes of a text.
+export unit ToUtf8
+    text: Text
+    out List[Int]
+    var bytes = List[Int]()
+    for code in CodePoints(text)
+        if code < 128
+            set bytes = append(bytes, code)
+        else if code < 2048
+            set bytes = append(append(bytes, 192 + code / 64), 128 + code % 64)
+        else if code < 65536
+            set bytes = append(append(append(bytes, 224 + code / 4096), 128 + code / 64 % 64), 128 + code % 64)
+        else
+            set bytes = append(append(bytes, 240 + code / 262144), 128 + code / 4096 % 64)
+            set bytes = append(append(bytes, 128 + code / 64 % 64), 128 + code % 64)
+        end
+    end
+    => bytes
+end
+
+# Invalid, overlong and truncated sequences are errors, as are null bytes.
+export unit FromUtf8
+    bytes: List[Int]
+    out core.ResultText
+    var codes = List[Int]()
+    var code = 0
+    var left = 0
+    var least = 0
+    for byte in bytes
+        if left > 0
+            if byte < 128 or byte > 191
+                => core.ErrText("invalid UTF-8")
+            end
+            set code = code * 64 + byte - 128
+            set left = left - 1
+            if left == 0
+                if code < least
+                    => core.ErrText("invalid UTF-8")
+                end
+                set codes = append(codes, code)
+            end
+        else if byte >= 0 and byte < 128
+            set codes = append(codes, byte)
+        else if byte >= 194 and byte < 224
+            set code = byte - 192
+            set left = 1
+            set least = 128
+        else if byte >= 224 and byte < 240
+            set code = byte - 224
+            set left = 2
+            set least = 2048
+        else if byte >= 240 and byte < 245
+            set code = byte - 240
+            set left = 3
+            set least = 65536
+        else
+            => core.ErrText("invalid UTF-8")
+        end
+    end
+    if left > 0
+        => core.ErrText("incomplete UTF-8")
+    end
+    => FromCodePoints(codes)
+end
+
+export unit ToHex
+    bytes: List[Int]
+    out Text
+    let digits = splitText("0123456789abcdef", "")
+    var output = List[Text]()
+    for byte in bytes
+        let low = LowByte(byte)
+        set output = append(append(output, digits[low / 16]), digits[low % 16])
+    end
+    => joinText(output, "")
+end
+
+unit HexValue
+    code: Int
+    out Int
+    if code >= 48 and code <= 57
+        => code - 48
+    else if code >= 97 and code <= 102
+        => code - 87
+    else if code >= 65 and code <= 70
+        => code - 55
+    end
+    => -1
+end
+
+# Accepts digits in either case.
+export unit FromHex
+    text: Text
+    out ResultBytes
+    var bytes = List[Int]()
+    var high = -1
+    for code in CodePoints(text)
+        let value = HexValue(code)
+        if value < 0
+            => BadBytes("invalid hexadecimal digit")
+        else if high < 0
+            set high = value
+        else
+            set bytes = append(bytes, high * 16 + value)
+            set high = -1
+        end
+    end
+    if high >= 0
+        => BadBytes("odd number of hexadecimal digits")
+    end
+    => ResultBytes(true, bytes, "")
+end
+
+# Standard alphabet with padding.
+export unit ToBase64
+    bytes: List[Int]
+    out Text
+    let digits = splitText("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "")
+    var output = List[Text]()
+    var held = 0
+    var count = 0
+    for byte in bytes
+        set held = held * 256 + LowByte(byte)
+        set count = count + 1
+        if count == 3
+            set output = append(append(output, digits[held / 262144]), digits[held / 4096 % 64])
+            set output = append(append(output, digits[held / 64 % 64]), digits[held % 64])
+            set held = 0
+            set count = 0
+        end
+    end
+    if count == 1
+        set output = append(append(append(output, digits[held / 4]), digits[held % 4 * 16]), "==")
+    else if count == 2
+        set output = append(append(output, digits[held / 1024]), digits[held / 16 % 64])
+        set output = append(append(output, digits[held % 16 * 4]), "=")
+    end
+    => joinText(output, "")
+end
+
+unit Base64Value
+    code: Int
+    out Int
+    if code >= 65 and code <= 90
+        => code - 65
+    else if code >= 97 and code <= 122
+        => code - 71
+    else if code >= 48 and code <= 57
+        => code + 4
+    else if code == 43
+        => 62
+    else if code == 47
+        => 63
+    end
+    => -1
+end
+
+# Requires padding and accepts no line breaks or other characters.
+export unit FromBase64
+    text: Text
+    out ResultBytes
+    var bytes = List[Int]()
+    var held = 0
+    var count = 0
+    var padding = 0
+    let codes = CodePoints(text)
+    if size(codes) % 4 != 0
+        => BadBytes("Base64 length is not a multiple of 4")
+    end
+    for code in codes
+        let value = Base64Value(code)
+        if code == 61
+            set padding = padding + 1
+        else if value < 0 or padding > 0
+            => BadBytes("invalid Base64 character")
+        else
+            set held = held * 64 + value
+            set count = count + 1
+            if count == 4
+                set bytes = append(append(append(bytes, held / 65536), held / 256 % 256), held % 256)
+                set held = 0
+                set count = 0
+            end
+        end
+    end
+    if count == 2 and padding == 2
+        set bytes = append(bytes, held / 16)
+    else if count == 3 and padding == 1
+        set bytes = append(append(bytes, held / 1024), held / 4 % 256)
+    else if count != 0 or padding != 0
+        => BadBytes("invalid Base64 padding")
+    end
+    => ResultBytes(true, bytes, "")
+end

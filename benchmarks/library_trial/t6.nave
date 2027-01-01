@@ -1,0 +1,37 @@
+import "../../std/exact.nave" as exact
+import "../../std/collections.nave" as collections
+
+unit Main
+    total: Text
+    people: Int
+    out Text
+    if people < 1
+        => "bad amount"
+    end
+    let parts = splitText(total, ".")
+    if not (size(parts) == 2)
+        => "bad amount"
+    end
+    if not (size(parts[1]) == 2)
+        => "bad amount"
+    end
+    let parsed = exact.Parse(total)
+    if not parsed.ok
+        => "bad amount"
+    end
+    let amount = exact.Add(exact.Of(0, 2), parsed.value)
+    if amount.units < 0
+        => "bad amount"
+    end
+    let base = amount.units / people
+    let extra = amount.units % people
+    var shares = List[Text]()
+    for index in collections.RangeInt(0, people)
+        var cents = base
+        if index < extra
+            set cents = cents + 1
+        end
+        set shares = append(shares, exact.Show(exact.Of(cents, 2)))
+    end
+    => joinText(shares, " ")
+end

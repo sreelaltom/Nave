@@ -18,6 +18,8 @@ Programs followed by an output block are run by the test suite, which checks the
 - [Operators](#operators)
 - [Built-in operations](#built-in-operations)
 - [Modules](#modules)
+- [Capabilities](#capabilities)
+- [External units](#external-units)
 - [Error messages](#error-messages)
 - [Reserved names](#reserved-names)
 
@@ -98,7 +100,7 @@ end
 [3.5, 1.5, 0.30000000000000004, inf, 2]
 ```
 
-If either operand is a Decimal, the result is a Decimal. Decimal uses binary rounding, so values such as 0.1 are approximate and unsuitable for exact financial calculations. Use Int cents for money. Decimal operations may give infinities or NaN, and NaN is unequal to itself. `%` accepts Int operands only.
+If either operand is a Decimal, the result is a Decimal. Decimal uses binary rounding, so values such as 0.1 are approximate and unsuitable for exact financial calculations. Use [std.exact](standard-library.md#exact) or Int cents for money. Decimal operations may give infinities or NaN, and NaN is unequal to itself. `%` accepts Int operands only.
 
 `toInt(decimal)` truncates toward zero and stops the program when the result does not fit an Int. To round instead, use `Round` from [std.math](standard-library.md#math).
 
@@ -474,6 +476,78 @@ end
 
 Use `alias.Name` for exported units and types, including inside `List[alias.Type]`. Names without `export` are private to their file. An import alias cannot be reused as a local name. A file can be imported through several paths, but import cycles are rejected.
 
+## Capabilities
+
+Most units only compute a result. A unit that reaches outside the program says so with a `uses` line between its inputs and `out`.
+
+```nave
+import "std/fs.nave" as fs
+import "std/io.nave" as io
+
+unit FirstLine
+    path: Text
+    uses files
+    out Text
+    let file = fs.Read(path)
+    if file.ok
+        => splitText(file.value, "\n")[0]
+    end
+    => file.error
+end
+
+unit Main
+    uses console, files
+    out Text
+    do io.WriteLine("Looking")
+    => FirstLine("missing.txt")
+end
+```
+
+```output
+Looking
+missing.txt: No such file or directory
+```
+
+| Capability | Allows |
+| --- | --- |
+| `console` | Standard input, output and error |
+| `files` | Files and directories |
+| `clock` | Reading the time and waiting |
+| `native` | Effects of other libraries that the three above do not describe |
+
+A unit must name every capability of the units it calls, and only those, so the line always shows what a unit can do without reading the units below it. The line is part of the contract in [AI context](ai-context.md). Without it, a unit gives the same result for the same inputs and changes nothing outside.
+
+At most one call in a statement can use a capability, so that the order of effects is the order of the lines. Put other results in a `let` first. `and` and `or` can still skip such a call on their right side.
+
+`do` runs a call for its effect and drops the result. It is an error when the call has no effect, or when the result is a record with an `ok: Bool` field, because a failure would go unnoticed. Use `let` and check `ok` instead.
+
+`nave run --allow console,files` refuses to run a program whose entry unit uses anything else. See [Interoperability](interoperability.md#limits-of-capabilities) for what this does and does not protect against.
+
+## External units
+
+An external unit has no Nave body. It names a function in a C library.
+
+```nave
+unit Hypotenuse
+    a: Decimal
+    b: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double hypot
+end
+
+unit Main
+    out Decimal
+    => Hypotenuse(3, 4)
+end
+```
+
+```output
+5
+```
+
+The `uses` line is required. `uses nothing` states that the function only computes its result, which the compiler cannot verify. Callers treat an external unit like any other. See [Interoperability](interoperability.md) for result kinds, types and responsibilities.
+
 ## Error messages
 
 The compiler prints one line, `file:line: message`, for the first mistake in each unit. It leaves out mistakes that only follow from another one, such as calls to a unit whose inputs are wrong, so run `nave check` again after fixing them. At most 20 mistakes are shown. Each statement below is checked by the test suite.
@@ -500,8 +574,16 @@ The compiler prints one line, `file:line: message`, for the first mistake in eac
 | `return 1` | `use => to return a value` |
 | `let x = [1, 2` | `missing ], a statement must fit on one line` |
 | `=> "text"` | `expected Int, got Text` |
+| `do 1 + 2` | `do needs a call that uses a capability, this expression has no effect` |
 
-A unit that can finish without returning gives `Main does not return on every path`. When an `end` is missing, the message names the block whose indentation does not match, so keep the indentation consistent.
+A unit that can finish without returning gives `Main does not return on every path`. A missing or unnecessary capability gives one of these, with the unit and line to change.
+
+- `Load uses files, so Main needs the line uses files before out`
+- `Main declares clock but calls nothing that uses it`
+- `only one call in a statement may use a capability, so that their order is clear`
+- `do would ignore a possible failure, use let and check ok`
+
+When an `end` is missing, the message names the block whose indentation does not match, so keep the indentation consistent.
 
 Some mistakes only appear while the program runs. It then prints a message on standard error and exits with status 1. Messages in this table start with `nave:`, the file and the line.
 

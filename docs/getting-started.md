@@ -249,6 +249,34 @@ end
 10
 ```
 
+## Reading input and files
+
+A unit that reaches outside the program lists what it uses between its inputs and `out`. This program asks for a name and keeps a list of visitors in a file.
+
+```nave
+import "std/fs.nave" as fs
+import "std/io.nave" as io
+
+unit Main
+    uses console, files
+    out Text
+    do io.WriteLine("What is your name?")
+    let name = io.ReadLine()
+    if not name.ok
+        => "Nobody there"
+    end
+    let saved = fs.Append("visitors.txt", name.value + "\n")
+    if not saved.ok
+        => saved.error
+    end
+    => "Welcome, " + name.value
+end
+```
+
+`do` runs a call for its effect. Operations that can fail return a record with `ok`, `value` and `error`, so check `ok` before using `value`. The compiler tells you when a unit needs a `uses` line or when one is no longer needed.
+
+The [standard library](standard-library.md) also covers dates, JSON and exact amounts of money.
+
 ## Check, run and build
 
 ```sh
@@ -264,7 +292,7 @@ When something is wrong, the message gives the file and line, such as `hello.nav
 
 ## What Nave cannot do yet
 
-Programs cannot read files, use the network or ask for input while running. There are no generic types, and library units exist separately for `Int` and `Text`. The [roadmap](../README.md#development-roadmap) lists what is planned.
+Programs cannot use the network, open windows or start other programs, unless they call a C library through an [external unit](interoperability.md). There are no generic types, and library units exist separately for `Int` and `Text`. The [roadmap](../README.md#development-roadmap) lists what is planned.
 
 ## Next steps
 
