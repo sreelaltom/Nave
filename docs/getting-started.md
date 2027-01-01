@@ -156,7 +156,7 @@ end
 
 ## Records
 
-A record groups named fields. Create one by giving its fields in order.
+A record groups named fields. Create one by giving its fields in order, or by name.
 
 ```nave
 import "std/text.nave" as text
@@ -190,7 +190,30 @@ end
 Dune has 612 pages
 ```
 
-Records do not change after they are created. To change a field, build a new record.
+Records do not change after they are created. To change a field, copy the record and name what differs.
+
+```nave
+record Book
+    title: Text
+    pages: Int
+    read: Bool
+end
+
+unit Finish
+    book: Book
+    out Book
+    => Book(book, read: true)
+end
+
+unit Main
+    out Book
+    => Finish(Book(title: "Emma", pages: 474, read: false))
+end
+```
+
+```output
+{title: Emma, pages: 474, read: true}
+```
 
 ## Several files
 

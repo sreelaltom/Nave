@@ -78,7 +78,7 @@ P
 reports 'main.nave:7: P expects 2 fields, got 1: P(a: Int, b: Text)' \
     'main.nave:12: P field b expects Text, got Int' \
     'main.nave:17: unknown field c, P has a, b' \
-    'main.nave:21: A expects 0 arguments, got 1: A() out P' \
+    'main.nave:21: A expects 0 inputs, got 1: A() out P' \
     'main.nave:25: C input p expects P, got Int' <<'P'
 record P
     a: Int
@@ -123,11 +123,16 @@ unit Main
     => Cost(Price(1), 2)
 end
 P
-reports 'main.nave:1: cannot read module missing.nave' 'main.nave:8: unknown value y' <<'P'
+reports 'main.nave:1: cannot read module missing.nave' 'main.nave:13: unknown value y' <<'P'
 import "missing.nave" as gone
 unit A
     out gone.Type
     => gone.Make(1)
+end
+unit B
+    out Int
+    let a = gone.Make(1)
+    => a
 end
 unit Main
     out Int

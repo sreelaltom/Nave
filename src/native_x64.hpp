@@ -206,6 +206,13 @@ struct X64 {
                 label(joins.back()); joins.pop_back();
             }
             else if (op.kind == "list" || op.kind == "record") aggregate(op.count,op.kind == "list");
+            else if (op.kind == "old-field") {
+                // The copied record lies below the count fields pushed so far.
+                b({0x48,0x8b,0x84,0x24}); number(op.count*8,4);
+                b({0x48,0x8b,0x80}); number(std::stoull(op.arg)*8,4); push();
+            } else if (op.kind == "drop-old") {
+                pop(); b({0x59}); push();
+            }
             else if (op.kind == "field") {
                 auto sep = op.arg.find(':');
                 const auto &fields = p.records.at(op.arg.substr(0,sep)).fields;

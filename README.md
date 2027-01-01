@@ -54,7 +54,7 @@ unit Main
 end
 ```
 
-Nave supports Int, Decimal, Bool, Text, typed lists, records, unit calls, conditionals and iteration. Use `var` and `set` for mutable local values. See the [language reference](docs/language.md) for syntax and semantics.
+Nave supports Int, Decimal, Bool, Text, typed lists, records, unit calls, conditionals and iteration. Use `var` and `set` for mutable local values, and copy a record with changes as in `User(user, age: 25)`. See the [language reference](docs/language.md) for syntax and semantics.
 
 Decimal uses binary floating point and is unsuitable for exact financial calculations. Exact base-10 arithmetic remains planned.
 
@@ -165,6 +165,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Add `and` and `or`, `else if` chains and optional `else`.
 - [x] Add edit context: one unit's source with the contracts it uses and its callers.
 - [x] Support records and programs with errors in edit context, and report the first error in each unit.
+- [x] Add named arguments for units and records, copying a record with changes and an error for swapped names.
 - [x] Add a compact language guide for AI models and measure its size.
 - [x] Document every language feature, built-in operation and library unit with examples that the test suite runs.
 - [ ] `std.time` — timestamps, durations and elapsed time.

@@ -39,7 +39,8 @@ end
 - Types: `Int` (64-bit, wraps), `Decimal` (binary float), `Bool`, `Text`, `List[T]`, records. No null, generics, lambdas, methods or classes.
 - `let` is immutable. `var` is changed with `set`. Types are inferred. A name cannot be declared again while it is in scope, including as a loop variable. Separate blocks and loop passes can reuse names.
 - Declarations can be in any order.
-- Unit and record arguments are positional. Records and list elements cannot be modified: build a new value.
+- Arguments are in declaration order, or all named in any order: `Item(price: 4, name: "Jam")`. Name them when neighbours share a type. Swapped names such as `Size(height, width)` are an error.
+- Records and list elements cannot be modified. Copy a record with changes: `Item(item, price: 5)`.
 - Reserved names: the keywords and types shown here, plus `uses`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
 - Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.
 - There is no `while`, `break` or `continue`. Use `for x in list` (any list expression), count with `for i in items.RangeInt(0, n)` from `std/collections.nave`, return early, or recurse. A unit that directly returns a call to itself uses no extra stack on the native backend.
