@@ -45,11 +45,24 @@ nave build examples/order.nave --backend native -o order
 
 ## Implementation
 
-`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` contains the direct x86-64 emitter, with runtime routines in `src/native_runtime.hpp`. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks, and `src/build_operations.sh` prepares them for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use runtime operations need the C backend. Both backends keep dynamically allocated values until program exit. The direct backend uses a linked allocation arena backed by glibc malloc and free. It releases the arena on normal exit.
+`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` contains the direct x86-64 emitter, with runtime routines in `src/native_runtime.hpp`. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks, and `src/build_operations.sh` prepares them for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text and list routines.
 
 Direct executables report exhausted stack space as `nave: stack overflow` on standard error and exit with status 1. A signal handler installed at startup detects the fault, so calls carry no extra check. The available depth depends on the operating system's stack limit and the size of each call frame. Direct self-tail calls do not consume stack. The C backend does not provide this diagnostic, and its recursion depth depends on the C compiler's optimizations.
 
 The optional Python reference in `nave/` covers the original v0.1 subset and does not implement v0.3. Other operating systems and architectures currently require the C backend. Direct executables do not require a C compiler, though the compiler itself is built with C++17.
+
+## Memory
+
+Both backends use the same collector. When a program has allocated enough since the last time, at least 4 MB or as much as it still used then, the collector searches the stack for anything that could be the address of a value, follows the values it finds and makes the rest available again. The program waits meanwhile. In one test this took at most 0.3 ms with little in use, and 4 to 10 ms with a million records in use.
+
+- A number on the stack or in a record can look like an address. This only keeps a value longer than necessary.
+- Memory is reused by the program but not returned to the operating system before it ends.
+- Programs reserve up to 256 GB of addresses at the start, without using that much memory. Tools may show it as virtual memory. Under a limit on address space, such as `ulimit -v`, the program reserves less and can use between a quarter and a half of the limit.
+- On Windows, and when generated C is compiled with `-DN_PLAIN`, values stay until the program ends.
+
+C compilers may keep only an address calculated from that of a list, which the collector would not recognize. Generated code prevents this at every list access with an instruction for GCC and Clang. Keep it in mind when changing the code generator or `src/heap.hpp`.
+
+Set `NAVE_GC_STRESS=N` to collect at every Nth opportunity and overwrite freed memory. A value that is freed too early then shows up as a crash or wrong text. `tests/test_memory.py` runs random programs this way and compares them with a Python model. Run `python3 tests/test_memory.py 1000 2000` to try other random programs.
 
 ## Modules and incremental builds
 

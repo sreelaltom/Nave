@@ -1,8 +1,5 @@
 // Runtime operations that the standard library reaches with from "nave" call.
-// The C source below serves both backends. Generated C programs include it, and
-// the Makefile compiles it to position-independent machine code that the direct
-// backend copies into executables. It therefore has no writable globals and
-// reaches the C library and its own state only through n_ops.
+// The C source below follows heap.hpp, which explains how it serves both backends.
 struct Operation {
     string name;
     vector<string> inputs;
@@ -34,6 +31,7 @@ const vector<Operation> operations = {
     {"code_point",{"Text"},"Int","nothing"},
     {"from_code_point",{"Int"},"Text","nothing"},
     {"is_decimal",{"Text"},"Bool","nothing"},
+    {"is_json_plain",{"Text"},"Bool","nothing"},
     {"parse_decimal",{"Text"},"Decimal","nothing"},
     {"exact_add",{"Int","Int"},"Int","nothing"},
     {"exact_multiply",{"Int","Int"},"Int","nothing"},
@@ -41,9 +39,9 @@ const vector<Operation> operations = {
 };
 // C library symbols in the order of the first members of n_ops.
 const vector<string> operation_symbols = {
-    "malloc","free","memcpy","strlen","strcmp","strerror","__errno_location","exit","stdin","stdout","stderr",
-    "fopen","fclose","fread","fwrite","fflush","ferror","getc","ungetc","stat","opendir","readdir","closedir",
-    "mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort"};
+    "mmap","munmap","madvise","getenv","malloc","free","memcpy","strlen","strstr","strerror","__errno_location","exit",
+    "snprintf","stdin","stdout","stderr","fopen","fclose","fread","fwrite","fflush","ferror","getline","stat",
+    "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort"};
 // Space for the members after the symbols, checked by the C source.
 const size_t operation_state_size = 1024;
 
@@ -51,80 +49,22 @@ string operations_source() {
     return R"NAVE(
 #include <dirent.h>
 #include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stddef.h>
 #include <sys/stat.h>
 #include <time.h>
-typedef struct {
-    void *(*malloc)(size_t);
-    void (*free)(void *);
-    void *(*memcpy)(void *, const void *, size_t);
-    size_t (*strlen)(const char *);
-    int (*strcmp)(const char *, const char *);
-    char *(*strerror)(int);
-    int *(*error_number)(void);
-    void (*exit)(int);
-    FILE **input, **output, **errors;
-    FILE *(*fopen)(const char *, const char *);
-    int (*fclose)(FILE *);
-    size_t (*fread)(void *, size_t, size_t, FILE *);
-    size_t (*fwrite)(const void *, size_t, size_t, FILE *);
-    int (*fflush)(FILE *);
-    int (*ferror)(FILE *);
-    int (*getc)(FILE *);
-    int (*ungetc)(int, FILE *);
-    int (*stat)(const char *, struct stat *);
-    DIR *(*opendir)(const char *);
-    struct dirent *(*readdir)(DIR *);
-    int (*closedir)(DIR *);
-    int (*mkdir)(const char *, mode_t);
-    int (*remove)(const char *);
-    int (*rename)(const char *, const char *);
-    int (*clock_gettime)(clockid_t, struct timespec *);
-    int (*nanosleep)(const struct timespec *, struct timespec *);
-    double (*strtod)(const char *, char **);
-    void (*qsort)(void *, size_t, size_t, int (*)(const void *, const void *));
-    void **arena;          // Head of the allocation list freed at exit.
-    const char *error;     // Message of the last failed operation, or NULL.
-    FILE *streams[64];     // Open files. Stream numbers are indexes plus one.
-} n_ops;
-#define N_OP(type) __attribute__((used)) static type
 typedef struct { char *data; size_t size, capacity; } n_bytes;
 
-static void n_stop(n_ops *r, const char *message) {
-    r->fflush(NULL);
-    r->fwrite("nave: ", 1, 6, *r->errors);
-    r->fwrite(message, 1, r->strlen(message), *r->errors);
-    r->fwrite("\n", 1, 1, *r->errors);
-    r->exit(1);
-}
-static char *n_keep(n_ops *r, size_t size) {
-    void **block = (void **)r->malloc(size + sizeof(void *));
-    if (!block) { n_stop(r, "allocation failed"); return NULL; }
-    block[0] = *r->arena;
-    *r->arena = block;
-    return (char *)(block + 1);
-}
-static const char *n_keep_text(n_ops *r, const char *data, size_t size) {
-    char *text = n_keep(r, size + 1);
-    r->memcpy(text, data, size);
-    text[size] = 0;
-    return text;
-}
-static int n_failed(n_ops *r) { r->error = r->strerror(*r->error_number()); return 0; }
+static int n_failed(n_ops *r) { r->error = N_C(strerror)(N_ERRNO); return 0; }
 static void n_add(n_ops *r, n_bytes *b, const char *data, size_t size) {
     if (size > b->capacity - b->size) {
         size_t capacity = (b->size + size) * 2 + 64;
-        char *grown = (char *)r->malloc(capacity);
+        char *grown = (char *)N_C(malloc)(capacity);
         if (!grown) n_stop(r, "allocation failed");
-        if (b->size) r->memcpy(grown, b->data, b->size);
-        r->free(b->data);
+        if (b->size) N_C(memcpy)(grown, b->data, b->size);
+        N_C(free)(b->data);
         b->data = grown;
         b->capacity = capacity;
     }
-    if (size) r->memcpy(b->data + b->size, data, size);
+    if (size) N_C(memcpy)(b->data + b->size, data, size);
     b->size += size;
 }
 // Bytes of the UTF-8 sequence at s, or 0 if it is invalid. Text has no null byte.
@@ -151,7 +91,7 @@ static int n_valid(n_ops *r, const char *data, size_t size) {
 // Turn collected bytes into Text and release them.
 static const char *n_finish(n_ops *r, n_bytes *b) {
     const char *text = n_valid(r, b->data, b->size) ? n_keep_text(r, b->data, b->size) : "";
-    r->free(b->data);
+    N_C(free)(b->data);
     return text;
 }
 static const char *n_hex(n_ops *r, n_bytes *b) {
@@ -162,39 +102,41 @@ static const char *n_hex(n_ops *r, n_bytes *b) {
         text[2*i+1] = "0123456789abcdef"[c & 15];
     }
     text[b->size * 2] = 0;
-    r->free(b->data);
+    N_C(free)(b->data);
     return text;
 }
 static int n_read_all(n_ops *r, FILE *file, n_bytes *b) {
     char part[4096];
     size_t size;
-    while ((size = r->fread(part, 1, sizeof(part), file)) > 0) n_add(r, b, part, size);
-    return r->ferror(file) ? n_failed(r) : 1;
+    while ((size = N_C(fread)(part, 1, sizeof(part), file)) > 0) n_add(r, b, part, size);
+    return N_C(ferror)(file) ? n_failed(r) : 1;
 }
 static int n_load(n_ops *r, const char *path, n_bytes *b) {
     r->error = NULL;
-    FILE *file = r->fopen(path, "rb");
+    FILE *file = N_C(fopen)(path, "rb");
     if (!file) return n_failed(r);
     int ok = n_read_all(r, file, b);
-    r->fclose(file);
-    if (!ok) r->free(b->data);
+    N_C(fclose)(file);
+    if (!ok) N_C(free)(b->data);
     return ok;
 }
 static const char *n_line(n_ops *r, FILE *file) {
-    n_bytes b = {NULL, 0, 0};
-    int c;
-    while ((c = r->getc(file)) != EOF && c != '\n') { char byte = (char)c; n_add(r, &b, &byte, 1); }
-    if (c == EOF && r->ferror(file)) { n_failed(r); r->free(b.data); return ""; }
-    if (c == EOF && !b.size) { r->error = "end of input"; r->free(b.data); return ""; }
-    if (b.size && b.data[b.size-1] == '\r') --b.size;
-    return n_finish(r, &b);
+    ssize_t size = N_C(getline)(&r->line, &r->line_size, file);
+    if (size < 0) {
+        if (N_C(ferror)(file)) n_failed(r);
+        else r->error = "end of input";
+        return "";
+    }
+    if (size && r->line[size-1] == '\n') --size;
+    if (size && r->line[size-1] == '\r') --size;
+    return n_valid(r, r->line, (size_t)size) ? n_piece(r, r->line, (size_t)size) : "";
 }
 static long long n_store(n_ops *r, const char *path, const char *mode, const char *data, size_t size) {
     r->error = NULL;
-    FILE *file = r->fopen(path, mode);
+    FILE *file = N_C(fopen)(path, mode);
     if (!file) return n_failed(r) - 1;
-    int ok = r->fwrite(data, 1, size, file) == size || n_failed(r);
-    if (r->fclose(file) && ok) ok = n_failed(r);
+    int ok = N_C(fwrite)(data, 1, size, file) == size || n_failed(r);
+    if (N_C(fclose)(file) && ok) ok = n_failed(r);
     return ok ? (long long)size : -1;
 }
 static FILE *n_stream(n_ops *r, long long id) {
@@ -204,26 +146,26 @@ static FILE *n_stream(n_ops *r, long long id) {
     return file;
 }
 
-N_OP(const char *) n_op_last_error(n_ops *r) { return r->error ? n_keep_text(r, r->error, r->strlen(r->error)) : ""; }
+N_OP(const char *) n_op_last_error(n_ops *r) { return r->error ? n_keep_text(r, r->error, N_C(strlen)(r->error)) : ""; }
 // Text returned by other libraries.
 N_OP(const char *) n_op_adopt_text(n_ops *r, const char *text) {
     if (!text) { n_stop(r, "external unit returned no text"); return ""; }
-    size_t size = r->strlen(text);
+    size_t size = N_C(strlen)(text);
     if (!n_valid(r, text, size)) n_stop(r, "external unit returned text that is not valid UTF-8");
     return n_keep_text(r, text, size);
 }
 N_OP(int) n_op_write_console(n_ops *r, long long stream, const char *text) {
-    FILE *file = stream == 2 ? *r->errors : *r->output;
-    size_t size = r->strlen(text);
+    FILE *file = stream == 2 ? N_STREAM(stderr) : N_STREAM(stdout);
+    size_t size = N_C(strlen)(text);
     r->error = NULL;
     // Flush at once, so output survives a later runtime error.
-    return (r->fwrite(text, 1, size, file) == size && !r->fflush(file)) || n_failed(r);
+    return (N_C(fwrite)(text, 1, size, file) == size && !N_C(fflush)(file)) || n_failed(r);
 }
-N_OP(const char *) n_op_read_line(n_ops *r) { r->error = NULL; return n_line(r, *r->input); }
+N_OP(const char *) n_op_read_line(n_ops *r) { r->error = NULL; return n_line(r, N_STREAM(stdin)); }
 N_OP(const char *) n_op_read_input(n_ops *r) {
     n_bytes b = {NULL, 0, 0};
     r->error = NULL;
-    if (!n_read_all(r, *r->input, &b)) { r->free(b.data); return ""; }
+    if (!n_read_all(r, N_STREAM(stdin), &b)) { N_C(free)(b.data); return ""; }
     return n_finish(r, &b);
 }
 N_OP(const char *) n_op_read_file(n_ops *r, const char *path) {
@@ -235,10 +177,10 @@ N_OP(const char *) n_op_read_file_hex(n_ops *r, const char *path) {
     return n_load(r, path, &b) ? n_hex(r, &b) : "";
 }
 N_OP(long long) n_op_write_file(n_ops *r, const char *path, const char *text, int append) {
-    return n_store(r, path, append ? "ab" : "wb", text, r->strlen(text));
+    return n_store(r, path, append ? "ab" : "wb", text, N_C(strlen)(text));
 }
 N_OP(long long) n_op_write_file_hex(n_ops *r, const char *path, const char *hex) {
-    size_t size = r->strlen(hex) / 2;
+    size_t size = N_C(strlen)(hex) / 2;
     char *data = n_keep(r, size + 1);
     for (size_t i = 0; i < size; ++i) {
         int value = 0;
@@ -251,8 +193,8 @@ N_OP(long long) n_op_write_file_hex(n_ops *r, const char *path, const char *hex)
 N_OP(long long) n_op_file_kind(n_ops *r, const char *path) {
     struct stat info;
     r->error = NULL;
-    if (r->stat(path, &info)) {
-        int code = *r->error_number();
+    if (N_C(stat)(path, &info)) {
+        int code = N_ERRNO;
         if (code == ENOENT || code == ENOTDIR) return 0;
         return n_failed(r) - 1;
     }
@@ -261,7 +203,7 @@ N_OP(long long) n_op_file_kind(n_ops *r, const char *path) {
 N_OP(long long) n_op_file_size(n_ops *r, const char *path) {
     struct stat info;
     r->error = NULL;
-    if (r->stat(path, &info)) return n_failed(r) - 1;
+    if (N_C(stat)(path, &info)) return n_failed(r) - 1;
     return (long long)info.st_size;
 }
 static int n_compare(const void *a, const void *b) {
@@ -273,60 +215,62 @@ static int n_compare(const void *a, const void *b) {
 N_OP(const char *) n_op_list_directory(n_ops *r, const char *path) {
     n_bytes b = {NULL, 0, 0}, names = {NULL, 0, 0};
     r->error = NULL;
-    DIR *directory = r->opendir(path);
+    DIR *directory = N_C(opendir)(path);
     if (!directory) { n_failed(r); return ""; }
     struct dirent *entry;
-    *r->error_number() = 0;
-    while ((entry = r->readdir(directory))) {
+    n_hold(r, 1);  // The names are only in memory that is not searched.
+    N_ERRNO = 0;
+    while ((entry = N_C(readdir)(directory))) {
         const char *name = entry->d_name;
         if (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))) continue;
-        const char *copy = n_keep_text(r, name, r->strlen(name));
+        const char *copy = n_keep_text(r, name, N_C(strlen)(name));
         n_add(r, &names, (const char *)&copy, sizeof(copy));
-        *r->error_number() = 0;
+        N_ERRNO = 0;
     }
-    int code = *r->error_number();
-    r->closedir(directory);
-    if (code) { r->error = r->strerror(code); r->free(names.data); return ""; }
+    int code = N_ERRNO;
+    N_C(closedir)(directory);
+    if (code) { n_hold(r, -1); r->error = N_C(strerror)(code); N_C(free)(names.data); return ""; }
     const char **list = (const char **)(void *)names.data;
     size_t count = names.size / sizeof(*list);
-    if (count) r->qsort(list, count, sizeof(*list), n_compare);
+    if (count) N_C(qsort)(list, count, sizeof(*list), n_compare);
     for (size_t i = 0; i < count; ++i) {
         if (i) n_add(r, &b, "/", 1);
-        n_add(r, &b, list[i], r->strlen(list[i]));
+        n_add(r, &b, list[i], N_C(strlen)(list[i]));
     }
-    r->free(names.data);
+    N_C(free)(names.data);
+    n_hold(r, -1);
     return n_finish(r, &b);
 }
-N_OP(int) n_op_make_directory(n_ops *r, const char *path) { r->error = NULL; return !r->mkdir(path, 0777) || n_failed(r); }
-N_OP(int) n_op_remove_path(n_ops *r, const char *path) { r->error = NULL; return !r->remove(path) || n_failed(r); }
+N_OP(int) n_op_make_directory(n_ops *r, const char *path) { r->error = NULL; return !N_C(mkdir)(path, 0777) || n_failed(r); }
+N_OP(int) n_op_remove_path(n_ops *r, const char *path) { r->error = NULL; return !N_C(remove)(path) || n_failed(r); }
 N_OP(int) n_op_rename_path(n_ops *r, const char *from, const char *to) {
     struct stat info;
     r->error = NULL;
-    if (r->stat(from, &info)) return n_failed(r);
-    if (!r->stat(to, &info)) { r->error = "destination already exists"; return 0; }
-    return !r->rename(from, to) || n_failed(r);
+    if (N_C(stat)(from, &info)) return n_failed(r);
+    if (!N_C(stat)(to, &info)) { r->error = "destination already exists"; return 0; }
+    return !N_C(rename)(from, to) || n_failed(r);
 }
 N_OP(int) n_op_copy_file(n_ops *r, const char *from, const char *to) {
     char part[4096];
     size_t size;
     struct stat info;
     r->error = NULL;
-    FILE *source = r->fopen(from, "rb");
+    FILE *source = N_C(fopen)(from, "rb");
     if (!source) return n_failed(r);
-    if (!r->stat(from, &info) && S_ISDIR(info.st_mode)) { r->fclose(source); r->error = "is a directory"; return 0; }
-    FILE *target = r->fopen(to, "wbx");
+    if (!N_C(stat)(from, &info) && S_ISDIR(info.st_mode)) { N_C(fclose)(source); r->error = "is a directory"; return 0; }
+    FILE *target = N_C(fopen)(to, "wbx");
     if (!target) {
         n_failed(r);
-        if (*r->error_number() == EEXIST) r->error = "destination already exists";
-        r->fclose(source);
+        if (N_ERRNO == EEXIST) r->error = "destination already exists";
+        N_C(fclose)(source);
         return 0;
     }
     int ok = 1;
-    while (ok && (size = r->fread(part, 1, sizeof(part), source)) > 0)
-        ok = r->fwrite(part, 1, size, target) == size || n_failed(r);
-    if (ok && r->ferror(source)) ok = n_failed(r);
-    r->fclose(source);
-    if (r->fclose(target) && ok) ok = n_failed(r);
+    while (ok && (size = N_C(fread)(part, 1, sizeof(part), source)) > 0)
+        ok = N_C(fwrite)(part, 1, size, target) == size || n_failed(r);
+    if (ok && N_C(ferror)(source)) ok = n_failed(r);
+    N_C(fclose)(source);
+    if (N_C(fclose)(target) && ok) ok = n_failed(r);
     return ok;
 }
 // Modes are 0 read, 1 write, 2 append. Returns 0 on failure.
@@ -334,7 +278,7 @@ N_OP(long long) n_op_open_stream(n_ops *r, const char *path, long long mode) {
     r->error = NULL;
     for (int i = 0; i < 64; ++i) {
         if (r->streams[i]) continue;
-        FILE *file = r->fopen(path, mode == 0 ? "rb" : mode == 1 ? "wb" : "ab");
+        FILE *file = N_C(fopen)(path, mode == 0 ? "rb" : mode == 1 ? "wb" : "ab");
         if (!file) return n_failed(r);
         r->streams[i] = file;
         return i + 1;
@@ -348,29 +292,29 @@ N_OP(const char *) n_op_stream_line(n_ops *r, long long id) {
 }
 N_OP(int) n_op_stream_write(n_ops *r, long long id, const char *text) {
     FILE *file = n_stream(r, id);
-    size_t size = r->strlen(text);
-    return file && (r->fwrite(text, 1, size, file) == size || n_failed(r));
+    size_t size = N_C(strlen)(text);
+    return file && (N_C(fwrite)(text, 1, size, file) == size || n_failed(r));
 }
 N_OP(int) n_op_stream_close(n_ops *r, long long id) {
     FILE *file = n_stream(r, id);
     if (!file) return 0;
     r->streams[id-1] = NULL;
-    return !r->fclose(file) || n_failed(r);
+    return !N_C(fclose)(file) || n_failed(r);
 }
 N_OP(long long) n_op_unix_milliseconds(n_ops *r) {
     struct timespec now;
-    r->clock_gettime(CLOCK_REALTIME, &now);
+    N_C(clock_gettime)(CLOCK_REALTIME, &now);
     return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 N_OP(long long) n_op_steady_nanoseconds(n_ops *r) {
     struct timespec now;
-    r->clock_gettime(CLOCK_MONOTONIC, &now);
+    N_C(clock_gettime)(CLOCK_MONOTONIC, &now);
     return (long long)now.tv_sec * 1000000000 + now.tv_nsec;
 }
 N_OP(int) n_op_sleep_milliseconds(n_ops *r, long long duration) {
     if (duration <= 0) return 1;
     struct timespec wait = {(time_t)(duration / 1000), (long)(duration % 1000) * 1000000};
-    while (r->nanosleep(&wait, &wait)) if (*r->error_number() != EINTR) return 0;
+    while (N_C(nanosleep)(&wait, &wait)) if (N_ERRNO != EINTR) return 0;
     return 1;
 }
 // The first code point of a text, or -1 for empty text.
@@ -388,7 +332,7 @@ N_OP(long long) n_op_code_point(n_ops *r, const char *text) {
 N_OP(const char *) n_op_from_code_point(n_ops *r, long long code) {
     char s[4];
     if (code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "";
-    if (code < 0x80) { s[0] = (char)code; return n_keep_text(r, s, 1); }
+    if (code < 0x80) { s[0] = (char)code; return n_piece(r, s, 1); }
     int length = code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
     for (int i = length - 1; i > 0; --i) { s[i] = (char)(0x80 | (code & 0x3f)); code >>= 6; }
     s[0] = (char)((0xf00 >> length) | code);
@@ -413,7 +357,13 @@ N_OP(int) n_op_is_decimal(n_ops *r, const char *s) {
     }
     return !*s;
 }
-N_OP(double) n_op_parse_decimal(n_ops *r, const char *s) { return r->strtod(s, NULL); }
+// Whether a text has no control characters, quotes or backslashes.
+N_OP(int) n_op_is_json_plain(n_ops *r, const char *s) {
+    (void)r;
+    for (unsigned char c; (c = (unsigned char)*s); ++s) if (c < 32 || c == '"' || c == '\\') return 0;
+    return 1;
+}
+N_OP(double) n_op_parse_decimal(n_ops *r, const char *s) { return N_C(strtod)(s, NULL); }
 N_OP(long long) n_op_exact_add(n_ops *r, long long a, long long b) {
     long long result;
     if (__builtin_add_overflow(a, b, &result)) n_stop(r, "exact number outside range");

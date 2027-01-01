@@ -101,47 +101,65 @@ unit HexCode
     => bytes.value[0] * 256 + bytes.value[1]
 end
 
-# Splits JSON text into marks, strings and words.
-unit Scan
+# Whether a text needs no escapes in JSON.
+unit IsPlain
+    value: Text
+    uses nothing
+    out Bool
+    from "nave" call is_json_plain
+end
+
+# Whether an escape is still open at the end of a list of characters.
+unit EndsInEscape
+    characters: List[Text]
+    length: Int
+    open: Bool
+    out Bool
+    if length == 0 or characters[length - 1] != "\\"
+        => open
+    end
+    => EndsInEscape(characters, length - 1, not open)
+end
+
+# The text that a string with escapes stands for, or an error. position is the
+# character before its first.
+unit Unescape
     source: Text
-    out Tokens
-    var tokens = List[Token]()
+    start: Int
+    out core.ResultText
     var pieces = List[Text]()
-    var mode = "outside"
-    var start = 0
-    var position = 0
+    var mode = "string"
+    var digits = ""
+    var position = start
     var high = 0
     for character in splitText(source, "")
         set position = position + 1
-        let code = CodePoint(character)
         if high > 0 and mode == "string" and character != "\\" or high > 0 and mode == "escape" and character != "u"
-            => BadTokens("unpaired surrogate", position)
+            => core.ErrText(At("unpaired surrogate", position))
         end
         if mode == "escape" and character == "u"
             set mode = "unicode"
-            set start = size(pieces)
+            set digits = ""
         else if mode == "escape"
             let value = Escaped(character)
             if value == ""
-                => BadTokens("invalid escape", position)
+                => core.ErrText(At("invalid escape", position))
             end
             set pieces = append(pieces, value)
             set mode = "string"
         else if mode == "unicode"
-            set pieces = append(pieces, character)
-            if size(pieces) - start == 4
-                let unit16 = HexCode(pieces[start] + pieces[start + 1] + pieces[start + 2] + pieces[start + 3])
-                # Blank the digits, which are replaced by the character.
-                set pieces = append(FirstPieces(pieces, start), "")
+            set digits = digits + character
+            if size(digits) == 4
+                let unit16 = HexCode(digits)
                 set mode = "string"
                 if unit16 < 0
-                    => BadTokens("invalid escape", position)
+                    => core.ErrText(At("invalid escape", position))
                 else if high > 0 and (unit16 < 56320 or unit16 > 57343) or high == 0 and unit16 >= 56320 and unit16 <= 57343
-                    => BadTokens("unpaired surrogate", position)
+                    => core.ErrText(At("unpaired surrogate", position))
                 else if unit16 >= 55296 and unit16 <= 56319
                     set high = unit16
                 else if unit16 == 0
-                    => BadTokens("text cannot contain a null character", position)
+                    => core.ErrText(At("text cannot contain a null character", position))
                 else if high > 0
                     set pieces = append(pieces, Character((high - 55296) * 1024 + unit16 - 56320 + 65536))
                     set high = 0
@@ -149,56 +167,93 @@ unit Scan
                     set pieces = append(pieces, Character(unit16))
                 end
             end
-        else if mode == "string" and character == "\\"
+        else if character == "\\"
             set mode = "escape"
-        else if mode == "string" and character == "\""
-            set tokens = append(tokens, Token("text", joinText(pieces, ""), position))
-            set mode = "outside"
-        else if mode == "string" and code < 32
-            => BadTokens("control character in a string", position)
-        else if mode == "string"
-            set pieces = append(pieces, character)
+        else if CodePoint(character) < 32
+            => core.ErrText(At("control character in a string", position))
         else
-            let blank = code == 32 or code == 9 or code == 10 or code == 13
-            let mark = text.Contains("{}[],:", character)
-            if mode == "word" and (blank or mark or character == "\"")
-                set tokens = append(tokens, Token("word", joinText(pieces, ""), position - 1))
-                set mode = "outside"
+            set pieces = append(pieces, character)
+        end
+    end
+    if mode == "unicode"
+        => core.ErrText(At("invalid escape", position + 1))
+    else if high > 0
+        => core.ErrText(At("unpaired surrogate", position + 1))
+    end
+    => core.OkText(joinText(pieces, ""))
+end
+
+# Adds the marks and words in text outside strings.
+unit ScanOutside
+    source: Text
+    start: Int
+    before: List[Token]
+    out List[Token]
+    var tokens = before
+    var word = ""
+    var position = start
+    for character in splitText(source, "")
+        set position = position + 1
+        let code = CodePoint(character)
+        let blank = code == 32 or code == 9 or code == 10 or code == 13
+        let mark = code == 44 or code == 58 or code == 91 or code == 93 or code == 123 or code == 125
+        if blank or mark
+            if word != ""
+                set tokens = append(tokens, Token("word", word, position - 1))
+                set word = ""
             end
             if mark
                 set tokens = append(tokens, Token(character, "", position))
-            else if character == "\""
-                set pieces = List[Text]()
-                set mode = "string"
-            else if mode == "word"
-                set pieces = append(pieces, character)
-            else if not blank
-                set pieces = [character]
-                set mode = "word"
             end
+        else
+            set word = word + character
         end
     end
-    if mode == "word"
-        set tokens = append(tokens, Token("word", joinText(pieces, ""), position))
-    else if mode != "outside"
+    if word != ""
+        => append(tokens, Token("word", word, position))
+    end
+    => tokens
+end
+
+# Splits JSON text into marks, strings and words. The pieces between quotes are
+# outside and inside strings in turn, unless the quote at the end is escaped.
+unit Scan
+    source: Text
+    out Tokens
+    var tokens = List[Token]()
+    var inside = false
+    var open = List[Text]()
+    var start = 0
+    var position = 0
+    for piece in splitText(source, "\"")
+        let after = position + size(piece) + 1
+        if not inside
+            set tokens = ScanOutside(piece, position, tokens)
+            set inside = true
+            set start = after
+        else if size(open) == 0 and IsPlain(piece)
+            set tokens = append(tokens, Token("text", piece, after))
+            set inside = false
+        else
+            set open = append(open, piece)
+            let characters = splitText(piece, "")
+            if not EndsInEscape(characters, size(characters), false)
+                let value = Unescape(joinText(open, "\""), start)
+                if not value.ok
+                    => Tokens(List[Token](), value.error)
+                end
+                set tokens = append(tokens, Token("text", value.value, after))
+                set open = List[Text]()
+                set inside = false
+            end
+        end
+        set position = after
+    end
+    # Text after the last quote is outside, so a string was left open otherwise.
+    if not inside or size(open) > 0
         => BadTokens("unfinished string", position)
     end
     => Tokens(tokens, "")
-end
-
-# Copies a list up to a length, so that appending does not repeat the rest.
-unit FirstPieces
-    pieces: List[Text]
-    length: Int
-    out List[Text]
-    var first = List[Text]()
-    for piece in pieces
-        if size(first) == length
-            => first
-        end
-        set first = append(first, piece)
-    end
-    => first
 end
 
 unit WordKind
@@ -434,6 +489,9 @@ end
 export unit Quote
     value: Text
     out Text
+    if IsPlain(value)
+        => "\"" + value + "\""
+    end
     var pieces = ["\""]
     for character in splitText(value, "")
         let code = CodePoint(character)

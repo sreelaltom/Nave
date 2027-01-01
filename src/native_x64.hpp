@@ -266,30 +266,28 @@ struct X64 {
                 label(no); text_address("false");
                 label(done); push();
             } else if (op.kind == "to-text") {
-                b({0x59}); text_address(op.arg == "Int" ? "%lld" : "%.17g");
-                b({0x48,0x89,0xc2,0x48,0x89,0xc8});
-                call("runtime:format"); push();
+                if (op.arg == "Int") { b({0x5f}); call("runtime:int_text"); }
+                else { b({0x48,0x89,0xe7}); call("runtime:decimal_text"); adjust_stack(8); }
+                push();
             } else if (op.kind == "to-fixed") {
                 b({0x59}); // decimal places
                 string valid = fresh();
                 b({0x48,0x83,0xf9,100}); condition(0x86,valid);
                 runtime_error(static_cast<int>(op.count),"decimal places must be 0 to 100");
-                label(valid); b({0x41,0x58});
-                text_address("%.*f");
-                b({0x48,0x89,0xc2,0x4c,0x89,0xc0});
-                call("runtime:format"); push();
-            } else if (op.kind == "append" || op.kind == "split-text") {
-                b({0x5e,0x5f}); call("runtime:" + op.kind); push();
+                label(valid);
+                b({0x48,0x89,0xe7,0x48,0x89,0xce}); call("runtime:places_text"); adjust_stack(8); push();
+            } else if (op.kind == "append" || op.kind == "append-number" || op.kind == "split-text") {
+                b({0x5e,0x5f});
+                call(op.kind == "append" ? "runtime:append" : op.kind == "split-text" ? "runtime:split_text" : "runtime:append_number");
+                push();
             } else if (op.kind == "size") {
                 if (op.arg == "Text") { b({0x5f}); call("runtime:text-size"); }
                 else { pop(); b({0x48,0x8b,0x00}); }
                 push();
             } else if (op.kind == "concat") {
-                b({0x5b}); pop(); push(); b({0x53});
-                call("runtime:concat"); adjust_stack(16); push();
+                b({0x5e,0x5f}); call("runtime:concat"); push();
             } else if (op.kind == "join-text") {
-                pop(); b({0x48,0x89,0xc6}); pop(); b({0x48,0x89,0xc7});
-                call("runtime:join-text"); push();
+                b({0x5e,0x5f}); call("runtime:join_text"); push();
             } else if (op.kind == "text==" || op.kind == "text!=") {
                 b({0x5e,0x5f}); call("runtime:strcmp");
                 b({0x85,0xc0,0x0f,static_cast<uint8_t>(op.kind == "text==" ? 0x94 : 0x95),0xc0,0x0f,0xb6,0xc0}); push();
@@ -517,7 +515,7 @@ struct X64 {
             return;
         }
 #endif
-        throw NativeUnsupported("this compiler was built without direct support for external units, build it with make");
+        throw NativeUnsupported("this compiler was built without the direct runtime, build it with make on Linux x86-64");
     }
     void print_integer() {
         label("runtime:integer");
@@ -685,6 +683,7 @@ struct X64 {
             if (!primitive(input.second)) throw Error("entry arguments must be Int, Decimal, Bool or Text");
         dynamic = complex || root.output == "Decimal";
         for (const auto &arg : root.inputs) if (arg.second == "Decimal") dynamic = true;
+        if (complex) operations_used = true;
         // Save the initial stack pointer for argv while pushing entry arguments.
         b({0x49,0x89,0xe4,0x48,0xb8}); number(root.inputs.size()+1,8);
         b({0x49,0x39,0x04,0x24}); condition(0x85,"runtime:bad-count");
@@ -695,6 +694,9 @@ struct X64 {
             allocation = ((root.inputs.size()*8 + 16 + 15) / 16) * 16;
             b({0x48,0x81,0xec}); number(allocation,4);
             b({0x49,0x89,0xe5}); // r13 = aligned argument workspace
+            if (complex) {
+                b({0x4c,0x89,0xe6}); operations_address(); call("operation:start");
+            }
         }
         for (size_t i = 0; i < root.inputs.size(); ++i) {
             const string &type = root.inputs[i].second;
@@ -720,7 +722,6 @@ struct X64 {
         if (complex) {
             call("runtime:print:" + root.output);
             print_literal("\n");
-            call("runtime:cleanup");
             b({0x31,0xff}); external("exit");
         } else if (root.output == "Int") call("runtime:integer");
         else if (root.output == "Decimal") {
@@ -789,9 +790,7 @@ struct X64 {
             std::set<string> named = {"libc.so.6"};
             for (const auto &item : externals)
                 if (named.insert(item.second.library).second) { libraries.push_back(str_offset()); text(item.second.library); }
-            vector<string> symbols = {"printf","strtod","exit","__errno_location",
-                                      "malloc","free","strlen","memcpy","strcmp",
-                                      "snprintf","strstr"};
+            vector<string> symbols = {"printf","strtod","exit","__errno_location","strcmp"};
             vector<string> slots;
             for (const auto &symbol : symbols) slots.push_back("got:" + symbol);
             const size_t table = symbols.size();
@@ -826,12 +825,9 @@ struct X64 {
                 if (!slots[i].empty()) label(slots[i]);
                 got.push_back(address()); number(0,8);
                 if (operations_used && i + 1 == table + operation_symbols.size()) {
-                    number(address() + operation_state_size,8);
-                    for (size_t n=8; n<operation_state_size; n+=8) number(0,8);
-                    label("global:arena"); number(0,8);
+                    for (size_t n=0; n<operation_state_size; n+=8) number(0,8);
                 }
             }
-            if (!operations_used) { label("global:arena"); number(0,8); }
             uint64_t rela = address();
             for (size_t i=0; i<got.size(); ++i) {
                 number(got[i],8); number(((i+1) << 32) | 6,8); number(0,8);

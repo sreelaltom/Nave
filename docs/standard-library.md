@@ -41,7 +41,7 @@ end
 
 The examples in the tables use each module's name for its import, except `items` for collections. They run in a directory that holds `notes.txt`, with the two lines `one` and `two`, and an empty directory `logs`. Results in words, not code, depend on the moment or need input. The test suite runs every example and checks that every library unit has one.
 
-There are no generic types yet, so units that work on lists or optional values exist separately for types such as `Int` and `Text`. Values created by library units live until the program exits.
+There are no generic types yet, so units that work on lists or optional values exist separately for types such as `Int` and `Text`.
 
 ## Text
 
@@ -322,7 +322,7 @@ Units above `JoinPath` need `uses files`. Paths are relative to the working dire
 | `Parent(path)` | The part before the last slash | `fs.Parent("logs/a.txt")` | `logs` |
 | `Extension(path)` | The last dot of the name and what follows | `fs.Extension("logs/a.txt")` | `.txt` |
 
-`Write` replaces a file in place, so a crash or a full disk can leave it incomplete. Write to another name and use `Remove` and `Rename` when that matters. `Read` loads the whole file. Use [IO](#io) to read a large file line by line, and note that each line's Text is kept until the program exits.
+`Write` replaces a file in place, so a crash or a full disk can leave it incomplete. Write to another name and use `Remove` and `Rename` when that matters. `Read` loads the whole file. Use [IO](#io) to read a large file line by line, which only keeps the lines that the program still uses.
 
 ## Time
 

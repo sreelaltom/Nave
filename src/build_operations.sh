@@ -6,7 +6,7 @@ out=$2
 if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then : > "$out"; exit 0; fi
 for tool in ld nm objcopy od; do
     command -v $tool > /dev/null && continue
-    echo "$tool is missing, so programs that use files or the console will need the C backend" >&2
+    echo "$tool is missing, so programs with texts, records or lists will need the C backend" >&2
     : > "$out"
     exit 0
 done
@@ -15,11 +15,12 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 symbols=$(sed -n '/^const vector<string> operation_symbols/,/};/p' src/operations.hpp | grep -o '"[^"]*"' | wc -l)
 state=$(sed -n 's/^const size_t operation_state_size = \([0-9]*\);/\1/p' src/operations.hpp)
 {
-    echo '#define _DEFAULT_SOURCE'
-    sed -n '/R"NAVE(/,/^)NAVE"/p' src/operations.hpp | sed '1d;$d'
-    echo "_Static_assert(offsetof(n_ops, arena) == $symbols * 8, \"operation_symbols and n_ops differ\");"
+    echo '#define _GNU_SOURCE'
+    echo '#define N_TABLE'
+    for file in src/heap.hpp src/operations.hpp; do sed -n '/R"NAVE(/,/^)NAVE"/p' $file | sed '1d;$d'; done
+    echo "_Static_assert(offsetof(n_ops, heap) == $symbols * 8, \"operation_symbols and n_ops differ\");"
     echo "_Static_assert(sizeof(n_ops) <= $symbols * 8 + $state, \"operation_state_size is too small\");"
-} | sed 's/^#define N_OP(type).*/#define N_OP(type) type/' > "$tmp/operations.c"
+} | sed 's/^#define N_OP(type).*/#define N_OP(type) type/; s/N_SLOW N_OP/N_OP/' > "$tmp/operations.c"
 $1 -x c -std=gnu11 -O2 -U_FORTIFY_SOURCE -ffreestanding -fPIC -fno-stack-protector -fcf-protection=none \
     -fno-asynchronous-unwind-tables -fno-tree-loop-distribute-patterns -Wall -Wextra -Wno-missing-prototypes \
     -c "$tmp/operations.c" -o "$tmp/operations.o"

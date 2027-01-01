@@ -56,7 +56,7 @@ nave run examples/interop/zlib.nave README.md
 The compiler cannot see C declarations, so a wrong description can crash the program or give a wrong result. Make sure that
 
 - the result kind and input types match the C function
-- the function does not keep or change a Text it receives
+- the function does not keep or change a Text it receives. Nave may free the Text once the call is over
 - `uses nothing` is true, meaning that the result depends only on the inputs and nothing else changes
 - the function does not take callbacks, structures, `float`, output pointers or a variable number of arguments, none of which are supported.
 
@@ -112,7 +112,7 @@ Everything else in `std` is Nave. That includes JSON parsing and writing, Base64
 
 ### Where the operations live
 
-`src/operations.hpp` holds one C source for both backends, so they behave the same. The C backend includes it in the program it generates. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. It adds about 7 KB. Programs that use no operation do not contain it.
+`src/operations.hpp` holds one C source for both backends, so they behave the same. The C backend includes it in the program it generates. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. Together with the memory management in `src/heap.hpp`, it takes about 19 KB in each program that uses texts, records or lists.
 
 ## Platform support
 

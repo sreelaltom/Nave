@@ -15,6 +15,7 @@ Programs followed by an output block are run by the test suite, which checks the
 - [Local values](#local-values)
 - [Conditions](#conditions)
 - [Loops and recursion](#loops-and-recursion)
+- [Memory](#memory)
 - [Operators](#operators)
 - [Built-in operations](#built-in-operations)
 - [Modules](#modules)
@@ -399,6 +400,10 @@ end
 ```
 
 On the direct Linux backend, a unit that directly returns a call to itself uses no extra stack. Other deep recursion can exhaust the stack, which stops the program with a message.
+
+## Memory
+
+Values need no cleanup. Nave frees the memory of a value some time after the program can no longer reach it, and programs cannot observe when. A value stays as long as a local value, an input, a list or a record refers to it. A program that needs more memory than is available stops with `nave: allocation failed`. See the [compiler guide](compiler.md#memory) for details.
 
 ## Operators
 
