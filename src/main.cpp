@@ -1068,7 +1068,11 @@ void edit_context(const Program &p, const string &name, bool json) {
     if (!records.empty()) std::cout << "\n# types\n";
     for (const auto &type : records) {
         const Record &r = p.records.at(type);
-        std::cout << joined(r.line) << "record " << p.modules.local_name(owner,type) << "\n";
+        // Show a record from the unit's own file as written, so it can be edited.
+        string shown = p.modules.local_name(owner,type);
+        if (p.modules.owners.at(r.line-1) == owner && module.exports.count(shown)) std::cout << joined(r.line) << "export ";
+        else std::cout << joined(r.line);
+        std::cout << "record " << shown << "\n";
         for (const auto &field : r.fields)
             std::cout << "    " << field.first << ": " << p.modules.local_type(owner,field.second) << "\n";
         std::cout << "end\n";
