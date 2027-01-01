@@ -1,86 +1,242 @@
 # Language reference
 
-Nave programs are UTF-8 text files, conventionally ending in `.nave`. A file contains units and optional record declarations. A unit declares its inputs and output before its body.
+This page describes every feature of Nave with an example. If you are new, read [Getting started](getting-started.md) first. The [grammar](grammar.md) gives the exact syntax.
 
-## Units and records
+Programs followed by an output block are run by the test suite, which checks the output.
+
+- [Source files](#source-files)
+- [Units](#units)
+- [Types](#types)
+- [Numbers](#numbers)
+- [Text](#text)
+- [Lists](#lists)
+- [Records](#records)
+- [Local values](#local-values)
+- [Conditions](#conditions)
+- [Loops and recursion](#loops-and-recursion)
+- [Operators](#operators)
+- [Built-in operations](#built-in-operations)
+- [Modules](#modules)
+- [Error messages](#error-messages)
+- [Reserved names](#reserved-names)
+
+## Source files
+
+Nave programs are UTF-8 text files, conventionally ending in `.nave`. A file contains imports, then units and records in any order. Declarations may refer to units or records declared later.
+
+Each statement occupies one line. Blocks end with `end`. Indentation is for readability. A `#` outside a text literal starts a comment.
+
+Names begin with a letter or underscore and continue with letters, digits or underscores. By convention, units and records start with a capital letter, and inputs and values with a small one.
+
+## Units
+
+A unit declares its inputs, its output type after `out`, and its body. `=>` returns a value. Calls use positional arguments in declaration order.
 
 ```nave
-record User
-    name: Text
-    age: Int
-end
-
+# Comments directly above a unit appear in its AI context.
 unit Greet
-    user: User
+    name: Text
+    excited: Bool
     out Text
-    => "Hello, " + user.name
+    if excited
+        => "Hello, " + name + "!"
+    end
+    => "Hello, " + name
 end
 
 unit Main
     out Text
-    let user = User("Alex", 24)
-    => Greet(user)
+    => Greet("Alex", true)
 end
 ```
 
-Calls and record constructors use positional arguments in declaration order. Declarations may refer to types or units declared later in the file. Record fields are read using `value.field`. Records cannot contain themselves, directly or through other records or lists.
+```output
+Hello, Alex!
+```
+
+Every path through a unit must return. Statements after a return in the same block are an error.
+
+The entry unit is `Main` unless `--entry` names another. Its inputs come from the command line and can be Int, Decimal, Bool or Text. Its result can have any type and is printed followed by a newline. Lists print as `[1, 2]` and records as `{name: Alex, age: 24}`.
 
 ## Types
 
-| Type | Meaning |
-| --- | --- |
-| `Int` | Signed 64-bit integer on supported targets |
-| `Decimal` | Binary64 floating point on supported targets |
-| `Bool` | `true` or `false` |
-| `Text` | UTF-8 text |
-| `List[T]` | An ordered list of values of type `T` |
-| Record name | A value with the declared typed fields |
+| Type | Meaning | Example |
+| --- | --- | --- |
+| `Int` | Signed 64-bit integer | `42` |
+| `Decimal` | Binary64 floating point | `2.5`, `1e3` |
+| `Bool` | Truth value | `true`, `false` |
+| `Text` | UTF-8 text | `"Hello"` |
+| `List[T]` | Ordered values of type `T` | `[1, 2, 3]` |
+| Record name | Named fields | `User("Alex", 24)` |
 
-Integer addition, subtraction, multiplication and negation wrap modulo 2^64. An `Int` is promoted to `Decimal` when a Decimal is expected or mixed with an Int. There is no implicit conversion from Decimal to Int. Decimal uses binary floating-point rounding, so values such as 0.1 are generally approximate. It is unsuitable for exact base-10 financial calculations. Decimal arithmetic may produce infinities or NaNs. NaN compares unequal to itself. Exact base-10 arithmetic remains a future feature.
+Types are checked before the program runs. An `Int` becomes a `Decimal` where a Decimal is expected. No other conversion is automatic. There is no null value. Use `MaybeInt` or `MaybeText` from [std.core](standard-library.md#core) for a value that may be absent.
 
-Dividing two Ints with `/` truncates toward zero, and `%` gives the remainder with the sign of the left operand. Dividing by zero stops the program with a diagnostic. Dividing the minimum Int by -1 wraps. If either operand is a Decimal, `/` performs binary64 division, where dividing by zero gives an infinity or NaN. `%` accepts Int operands only.
-
-`toInt(decimal)` truncates toward zero and stops the program when the result does not fit an Int. `toText(value)` converts an Int, Decimal, Bool or Text to the same text the program would print. `toText(number, places)` writes a fixed number of decimal places, from 0 to 100.
-
-## Text
-
-Text literals use double quotes. Supported escapes are `\"`, `\\`, `\n`, `\r` and `\t`. Text supports concatenation with `+` and equality or inequality with `==` and `!=`. Text equality compares UTF-8 bytes. `size(text)` counts Unicode code points in valid UTF-8, not grapheme clusters. Text cannot contain a null byte.
-
-`splitText(text, separator)` returns a `List[Text]` with the pieces between separators, including empty pieces. An empty separator splits the text into code points.
-
-## Lists and iteration
+## Numbers
 
 ```nave
-unit Sum
-    values: List[Int]
-    out Int
-    var total = 0
-    for value in values
-        set total = total + value
-    end
-    => total
-end
-
 unit Main
-    out Int
-    let values = [10, 20, 30]
-    => Sum(values) + values[0] + size(List[Int]())
+    out List[Int]
+    => [7 + 2, 7 - 2, 7 * 2, 7 / 2, 7 % 2, -7 / 2, -7 % 2, 2 + 3 * 4, (2 + 3) * 4]
 end
 ```
 
-List literals infer their element type. Use `List[Int]()` for an empty list or `List[Decimal](1, 2.5)` to specify the type. Lists may contain records or other lists. Numeric Int elements may be promoted to Decimal. Indexes start at zero. An out-of-range index stops the program with a diagnostic. `size(list)` returns the number of elements.
+```output
+[9, 5, 14, 3, 1, -3, -1, 14, 20]
+```
 
-A `for` loop visits each element in order. The loop variable is local and immutable. Lists and record fields cannot be modified in place.
+Int `/` truncates toward zero, and `%` gives the remainder with the sign of the left operand. Addition, subtraction, multiplication and negation wrap modulo 2^64. Dividing the minimum Int by -1 also wraps. Dividing an Int by zero stops the program.
 
-`append(list, value)` returns a list with one more element and leaves the original unchanged. Repeatedly appending to the newest list is efficient because lists share storage. Appending to an older list copies it.
+```nave
+unit Main
+    out List[Decimal]
+    => [7 / 2.0, 1 + 0.5, 0.1 + 0.2, 1.0 / 0, toInt(2.9)]
+end
+```
 
-`joinText(values, separator)` takes a `List[Text]` and a `Text` separator. It returns the joined text, with an empty result for an empty list. The runtime allocates the result once. The standard library exposes this operation as `std.text.Join` through a relative module import.
+```output
+[3.5, 1.5, 0.30000000000000004, inf, 2]
+```
 
-## Local values and decisions
+If either operand is a Decimal, the result is a Decimal. Decimal uses binary rounding, so values such as 0.1 are approximate and unsuitable for exact financial calculations. Use Int cents for money. Decimal operations may give infinities or NaN, and NaN is unequal to itself. `%` accepts Int operands only.
 
-`let` binds an immutable local value. `var` binds a mutable local value, and `set` assigns to it without changing its type. A binding cannot be redeclared in its scope. Bindings introduced inside a branch or loop do not escape it.
+`toInt(decimal)` truncates toward zero and stops the program when the result does not fit an Int. To round instead, use `Round` from [std.math](standard-library.md#math).
 
-`if` requires a Bool condition. Add `else if` branches and an `else` block as needed. One `end` closes the whole chain.
+## Text
+
+```nave
+unit Main
+    out Text
+    let name = "Zoë"
+    => "Name:\t" + name + "\n" + "Quoted: \"" + name + "\""
+end
+```
+
+```output
+Name:	Zoë
+Quoted: "Zoë"
+```
+
+Text literals use double quotes with the escapes `\"`, `\\`, `\n`, `\r` and `\t`. `+` joins two Texts. `==` and `!=` compare their bytes. Text cannot be ordered with `<`, and cannot contain a null byte.
+
+```nave
+unit Main
+    out List[Text]
+    let parts = splitText("red,green,,blue", ",")
+    let joined = joinText(parts, "/")
+    => [toText(size(parts)), joined, toText(size("Zoë")), toText(2.5), toText(2.5, 2), toText(true)]
+end
+```
+
+```output
+[4, red/green//blue, 3, 2.5, 2.50, true]
+```
+
+`splitText` keeps empty pieces. An empty separator splits into characters, which is how to reach a single character. `size` counts Unicode code points, not bytes or visible letters made of several code points.
+
+```nave
+unit Main
+    out Text
+    let letters = splitText("héllo", "")
+    => letters[1]
+end
+```
+
+```output
+é
+```
+
+Each `+` copies both Texts. To build long text in a loop, append pieces to a list and join them once.
+
+## Lists
+
+```nave
+unit Main
+    out List[Int]
+    let values = [10, 20, 30]
+    let longer = append(values, 40)
+    => [values[0], size(values), size(longer), longer[size(longer) - 1]]
+end
+```
+
+```output
+[10, 3, 4, 40]
+```
+
+List literals infer their element type. Use `List[Int]()` for an empty list, or `List[Decimal](1, 2.5)` to state the type. A literal that mixes Int and Decimal is a `List[Decimal]`. Lists may contain records or other lists.
+
+```nave
+unit Main
+    out List[List[Int]]
+    var grid = List[List[Int]]()
+    for start in [1, 4]
+        set grid = append(grid, [start, start + 1, start + 2])
+    end
+    => append(grid, List[Int]())
+end
+```
+
+```output
+[[1, 2, 3], [4, 5, 6], []]
+```
+
+Indexes start at zero. An index outside the list stops the program. Lists cannot be modified in place. `append(list, value)` returns a list with one more element and leaves the original unchanged. Repeatedly appending to the newest list is efficient because lists share storage. Appending to an older list copies it. Lists cannot be compared with `==`.
+
+## Records
+
+```nave
+record Address
+    city: Text
+end
+
+record User
+    name: Text
+    age: Int
+    address: Address
+end
+
+unit Birthday
+    user: User
+    out User
+    => User(user.name, user.age + 1, user.address)
+end
+
+unit Main
+    out User
+    let user = Birthday(User("Alex", 24, Address("Kochi")))
+    => user
+end
+```
+
+```output
+{name: Alex, age: 25, address: {city: Kochi}}
+```
+
+Create a record by calling its name with all fields in order. Read a field with `value.field`, which can be chained as in `user.address.city`. Fields cannot be changed, so build a new record instead. Records cannot contain themselves, directly or through other records or lists, and cannot be compared with `==`.
+
+## Local values
+
+`let` binds a value that cannot change. `var` binds one that `set` can replace with a value of the same type.
+
+```nave
+unit Main
+    out Int
+    let step = 5
+    var count = 1
+    set count = count + step
+    set count = count * 2
+    => count
+end
+```
+
+```output
+12
+```
+
+A name cannot be declared again while it is in scope. Names declared inside a branch or loop end with it, so separate blocks can reuse a name.
+
+## Conditions
+
+`if` requires a Bool. Add `else if` branches and an `else` block as needed. One `end` closes the whole chain.
 
 ```nave
 unit Grade
@@ -93,35 +249,128 @@ unit Grade
     end
     => "fail"
 end
-```
-
-Each path through a unit must return with `=>`. An `if` without `else` may run no branch, so a return must follow it. A loop may execute zero times, so a return inside a loop alone does not satisfy this requirement.
-
-## Expressions and source layout
-
-Expressions support numeric and Boolean literals, Text and list literals, names, calls, field access, indexing, parentheses, unary `+`, `-` and `not`, arithmetic `+`, `-`, `*`, `/` and `%`, and comparisons `==`, `!=`, `<`, `<=`, `>` and `>=`. Use parentheses when negating a comparison, such as `not (a == b)`.
-
-`and` and `or` combine Bool values. `and` binds more tightly than `or`, and both bind less tightly than comparisons. They evaluate the right side only when the left side does not decide the result, so `i < size(values) and values[i] == 0` is safe.
-
-Only numeric values support ordering.
-
-Each statement occupies one line. Indentation is for readability. A `#` outside a text literal starts a comment.
-
-## Modules
-
-Each file is a module. Put relative imports before declarations and give each import a local alias. Only declarations marked `export` can be referenced from another file.
-
-```nave
-import "pricing.nave" as pricing
 
 unit Main
-    out Decimal
-    let item = pricing.Item("Tea", 2.5)
-    => pricing.Total(item, 4)
+    out List[Text]
+    => [Grade(80), Grade(20), Grade(101)]
 end
 ```
 
-The imported file can contain
+```output
+[pass, fail, invalid]
+```
+
+An `if` without `else` may run no branch, so a return must follow it.
+
+`and` and `or` combine Bool values, and `not` reverses one. They evaluate the right side only when the left side does not decide the result, which makes the index below safe.
+
+```nave
+unit StartsWithZero
+    values: List[Int]
+    out Bool
+    => size(values) > 0 and values[0] == 0
+end
+
+unit Main
+    out List[Bool]
+    => [StartsWithZero([0, 1]), StartsWithZero(List[Int]()), not (1 == 2)]
+end
+```
+
+```output
+[true, false, true]
+```
+
+`not` binds tightly, so use parentheses when negating a comparison, such as `not (a == b)`.
+
+## Loops and recursion
+
+`for` visits each element of a list in order. The loop variable cannot be changed. A return inside a loop leaves the unit.
+
+```nave
+unit FirstNegative
+    values: List[Int]
+    out Int
+    for value in values
+        if value < 0
+            => value
+        end
+    end
+    => 0
+end
+
+unit Main
+    out Int
+    => FirstNegative([4, -2, 7, -9])
+end
+```
+
+```output
+-2
+```
+
+There is no `while`, `break` or `continue`. Count with `RangeInt` from [std.collections](standard-library.md#collections), or use recursion to repeat until a condition holds.
+
+```nave
+unit Halvings
+    n: Int
+    steps: Int
+    out Int
+    if n <= 1
+        => steps
+    end
+    => Halvings(n / 2, steps + 1)
+end
+
+unit Main
+    out Int
+    => Halvings(1000, 0)
+end
+```
+
+```output
+9
+```
+
+On the direct Linux backend, a unit that directly returns a call to itself uses no extra stack. Other deep recursion can exhaust the stack, which stops the program with a message.
+
+## Operators
+
+From tightest to loosest
+
+| Operators | Operands | Result |
+| --- | --- | --- |
+| `-` `+` (unary), `not` | Number, Bool | Same type |
+| `*` `/` | Numbers | Int or Decimal |
+| `%` | Int | Int |
+| `+` `-` | Numbers, or `+` for two Texts | Int, Decimal or Text |
+| `<` `<=` `>` `>=` | Numbers | Bool |
+| `==` `!=` | Numbers, two Bools or two Texts | Bool |
+| `and` | Bool | Bool |
+| `or` | Bool | Bool |
+
+Comparisons do not chain, so write `a < b and b < c`. Parentheses group any expression.
+
+## Built-in operations
+
+These are available without an import. Each row is run by the test suite.
+
+| Operation | Result type | Example | Result |
+| --- | --- | --- | --- |
+| `size(list)` | Int | `size([4, 5])` | `2` |
+| `size(text)` | Int | `size("é!")` | `2` |
+| `append(list, value)` | List[Int] | `append([1, 2], 3)` | `[1, 2, 3]` |
+| `splitText(text, separator)` | List[Text] | `splitText("a-b", "-")` | `[a, b]` |
+| `joinText(list, separator)` | Text | `joinText(["a", "b"], "-")` | `a-b` |
+| `toText(value)` | Text | `toText(1.5)` | `1.5` |
+| `toText(number, places)` | Text | `toText(2, 2)` | `2.00` |
+| `toInt(decimal)` | Int | `toInt(-2.9)` | `-2` |
+
+`toText(value)` accepts Int, Decimal, Bool or Text and gives the text the program would print. `toText(number, places)` rounds to between 0 and 100 decimal places. `splitText("", ",")` gives one empty piece, and `splitText("", "")` gives an empty list. `joinText` measures the result and allocates it once.
+
+## Modules
+
+Each file is a module. Put relative imports before declarations and give each import a local alias. Only declarations marked `export` can be referenced from another file. With `pricing.nave` containing
 
 ```nave
 export record Item
@@ -137,4 +386,63 @@ export unit Total
 end
 ```
 
-Imports resolve relative to the file containing the import. Use `alias.Name` for exported units and types, including inside `List[alias.Type]`. Names without an export are private to their file. Import aliases cannot be reused as local bindings. A file can import another file through multiple paths, but import cycles are rejected.
+another file in the same directory can use it.
+
+```nave
+import "pricing.nave" as pricing
+
+unit Count
+    items: List[pricing.Item]
+    out Int
+    => size(items)
+end
+
+unit Main
+    out Text
+    let tea = pricing.Item("Tea", 2.5)
+    => toText(pricing.Total(tea, 4)) + " for " + toText(Count([tea]))
+end
+```
+
+```output
+10 for 1
+```
+
+Use `alias.Name` for exported units and types, including inside `List[alias.Type]`. Names without `export` are private to their file. An import alias cannot be reused as a local name. A file can be imported through several paths, but import cycles are rejected.
+
+## Error messages
+
+The compiler stops at the first mistake and prints `file:line: message`. Each statement below is checked by the test suite.
+
+| Statement | Message |
+| --- | --- |
+| `let x = nmae` | `unknown value nmae` |
+| `let x = Missing(1)` | `unknown unit Missing` |
+| `let x = "Total: " + 5` | `expected numeric operands or Text + Text` |
+| `let x = size(5)` | `size requires Text or List` |
+| `let x = [1, "a"]` | `list expects Int, got Text` |
+| `let x = []` | `empty list needs a type, such as List[Int]()` |
+| `let x = 1.5 % 2` | `% requires Int operands` |
+| `let x = "a" < "b"` | `invalid comparison` |
+| `let x = 1 < 2 < 3` | `unexpected token <` |
+| `let x = 1 and true` | `and requires Bool operands` |
+| `let size = 1` | `invalid or reserved name size` |
+| `set x = 1` | `cannot set immutable or unknown value x` |
+| `=> "text"` | `expected Int, got Text` |
+
+A unit that can finish without returning gives `Main does not return on every path`.
+
+Some mistakes only appear while the program runs. It then prints a message on standard error and exits with status 1. Messages in this table start with `nave:`, the file and the line.
+
+| Expression | Message |
+| --- | --- |
+| `1 / 0` | `division by zero` |
+| `[1, 2][5]` | `list index out of bounds` |
+| `toInt(1e30)` | `Decimal outside Int range` |
+| `size(toText(1.5, 200))` | `decimal places must be 0 to 100` |
+
+Running out of stack prints `nave: stack overflow` on the direct Linux backend. Invalid command-line arguments exit with status 2, as described in the [compiler guide](compiler.md#commands).
+
+## Reserved names
+
+`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `for`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.

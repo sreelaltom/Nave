@@ -26,7 +26,12 @@ On Windows, a compatible C++ compiler can build the bootstrap directly with `c++
 
 ## Documentation
 
-Read the [documentation index](docs/README.md) for the language reference, grammar, compiler guide and AI context workflow. Update these documents alongside language changes.
+- [Getting started](docs/getting-started.md) builds a first program step by step.
+- [Language reference](docs/language.md) describes every feature with examples.
+- [Standard library](docs/standard-library.md) lists every library unit with an example.
+- [Documentation index](docs/README.md) also covers the grammar, compiler and AI guides.
+
+The test suite runs the examples in the first three documents. Update these documents alongside language changes.
 
 ## Language v0.3
 
@@ -160,6 +165,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Add `and` and `or`, `else if` chains and optional `else`.
 - [x] Add edit context: one unit's source with the contracts it uses and its callers.
 - [x] Add a compact language guide for AI models and measure its size.
+- [x] Document every language feature, built-in operation and library unit with examples that the test suite runs.
 - [ ] `std.time` — timestamps, durations and elapsed time.
 - [ ] `std.io` — streams and console input and output.
 - [ ] `std.fs` — paths, directories and file operations.
