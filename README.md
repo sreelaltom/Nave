@@ -127,6 +127,7 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 - [x] Add an allocation arena with cleanup at normal program exit.
 - [x] Run supported Linux x86-64 programs without a C compiler.
 - [x] Compare direct output with the C backend and test runtime diagnostics.
+- [x] Report stack overflow in direct executables with a diagnostic.
 
 ### v0.4 — Modules
 

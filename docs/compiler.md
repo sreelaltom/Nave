@@ -42,6 +42,8 @@ nave build examples/order.nave --backend native -o order
 
 `src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` contains the direct x86-64 emitter, with runtime routines in `src/native_runtime.hpp`. Both backends keep dynamically allocated values until program exit. The direct backend uses a linked allocation arena backed by glibc malloc and free. It releases the arena on normal exit.
 
+Direct executables report exhausted stack space as `nave: stack overflow` on standard error and exit with status 1. A signal handler installed at startup detects the fault, so calls carry no extra check. The available depth depends on the operating system's stack limit and the size of each call frame. Direct self-tail calls do not consume stack. The C backend does not provide this diagnostic, and its recursion depth depends on the C compiler's optimizations.
+
 The optional Python reference in `nave/` covers the original v0.1 subset and does not implement v0.3. Other operating systems and architectures currently require the C backend. Direct executables do not require a C compiler, though the compiler itself is built with C++17.
 
 ## Modules and incremental builds

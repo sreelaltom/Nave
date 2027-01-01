@@ -486,6 +486,48 @@ struct X64 {
         b({0x80,0x39,0}); condition(0x85,"runtime:bad-args");
     }
 #include "native_runtime.hpp"
+    // Report stack overflow through SIGSEGV, so calls need no depth check.
+    // The alternate signal stack is reserved above all Nave frames.
+    static constexpr uint32_t signal_stack_size = 65536;
+    void install_overflow_handler() {
+        b({0x48,0x81,0xec}); number(signal_stack_size,4);
+        b({0x48,0x89,0xe0});
+        // stack_t: base, flags, size. Syscall 131 is sigaltstack.
+        b({0x68}); number(signal_stack_size,4);
+        b({0x6a,0,0x50,0x48,0x89,0xe7,0x31,0xf6});
+        b({0xb8}); number(131,4); b({0x0f,0x05});
+        adjust_stack(24);
+        // Kernel sigaction: handler, flags, restorer, mask. Syscall 13 is
+        // rt_sigaction. Flags: RESETHAND | ONSTACK | RESTORER | SIGINFO.
+        b({0x6a,0}); address("runtime:signal-return"); b({0x50});
+        b({0xb8}); number(0x8c000004,4); b({0x50});
+        address("runtime:overflow-handler"); b({0x50});
+        b({0xbf,11,0,0,0,0x48,0x89,0xe6,0x31,0xd2,0x41,0xba,8,0,0,0});
+        b({0xb8}); number(13,4); b({0x0f,0x05});
+        adjust_stack(32);
+    }
+    void overflow_handler() {
+        const string message = "nave: stack overflow\n";
+        label("runtime:overflow-handler");
+        // Accept faults from 64 KiB below to 1 MiB above the interrupted RSP.
+        b({0x48,0x8b,0x46,16});                     // rax = siginfo.si_addr
+        b({0x48,0x2b,0x82}); number(160,4);         // rax -= ucontext RSP
+        b({0x48,0x05}); number(65536,4);
+        b({0x48,0x3d}); number(65536 + (1 << 20),4);
+        condition(0x83,"runtime:other-fault");
+        b({0x48,0x8d,0x35}); relative("data:overflow");
+        b({0xba}); number(message.size(),4);
+        b({0xb8,1,0,0,0,0xbf,2,0,0,0,0x0f,0x05});
+        exit_code(1);
+        // RESETHAND restored the default action. Raise SIGSEGV again so other
+        // faults still terminate the process normally after this returns.
+        label("runtime:other-fault");
+        b({0xb8,39,0,0,0,0x0f,0x05,0x89,0xc7,0xbe,11,0,0,0,0xb8,62,0,0,0,0x0f,0x05,0xc3});
+        label("runtime:signal-return");
+        b({0xb8,15,0,0,0,0x0f,0x05});
+        label("data:overflow");
+        bytes.insert(bytes.end(),message.begin(),message.end());
+    }
     void program(Program &p, const string &entry) {
         const Unit &root = p.units.at(entry);
         vector<string> reachable = {entry};
@@ -505,6 +547,7 @@ struct X64 {
         // Save the initial stack pointer for argv while pushing entry arguments.
         b({0x49,0x89,0xe4,0x48,0xb8}); number(root.inputs.size()+1,8);
         b({0x49,0x39,0x04,0x24}); condition(0x85,"runtime:bad-args");
+        install_overflow_handler();
         bool need_int_parser = false, need_bool_parser = false;
         size_t allocation = 0;
         if (dynamic) {
@@ -553,6 +596,7 @@ struct X64 {
         }
         exit_code(0);
         label("runtime:bad-args"); exit_code(2);
+        overflow_handler();
         for (const auto &name : reachable) function(p.units.at(name),p);
         if (need_int_parser) parse_integer();
         if (need_bool_parser) parse_boolean();

@@ -13,6 +13,7 @@ test: build/nave
 	sh tests/constant_folding.sh
 	sh tests/tail_calls.sh
 	sh tests/native_optimizations.sh
+	sh tests/stack_overflow.sh
 	sh tests/v03.sh
 	sh tests/direct_runtime.sh
 	sh tests/modules.sh
