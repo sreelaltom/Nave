@@ -1,0 +1,23 @@
+import "../../std/time.nave" as time
+import "../../std/text.nave" as text
+
+unit IsDate
+    value: Text
+    out Bool
+    let moment = time.ParseMoment(value)
+    let formatted = time.FormatMoment(moment.value)
+    => moment.ok and text.Slice(formatted, 0, 10) == value
+end
+
+unit Main
+    first: Text
+    second: Text
+    out Text
+    if not IsDate(first) or not IsDate(second)
+        => "bad date"
+    end
+    let start = time.ParseMoment(first)
+    let finish = time.ParseMoment(second)
+    let days = (finish.value - start.value) / time.Days(1)
+    => toText(days) + " " + toText(time.Weekday(finish.value))
+end

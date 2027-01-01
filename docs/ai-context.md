@@ -1,6 +1,6 @@
 # AI context guide
 
-Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. The guide covers the syntax, rules and library in under 6 KB. Keep it in step with language and library changes. `tests/docs.sh` checks its example and library list.
+Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. Add the [library page](ai-libraries.md) when a task involves files, the console, time, JSON, exact numbers or encodings. The guide is about 7 KB and the library page about 4 KB. Keep both in step with language and library changes. `tests/docs.sh` checks their examples and library lists.
 
 Start with the requested unit's contract and dependency names.
 
@@ -14,7 +14,7 @@ To inspect behavior, request source. Add `--deps` to include transitive unit and
 nave context examples/collections.nave --unit Main --deps --source --json
 ```
 
-JSON is an array of objects. Unit objects contain `unit`, `inputs`, `output`, `dependencies` and `line`. They may also contain `types`, the names of referenced records. Record objects contain `record`, `fields` and `line`. With `--source`, objects also contain `source`. The command checks the entire file before returning context.
+JSON is an array of objects. Unit objects contain `unit`, `inputs`, `output`, `dependencies` and `line`. They may also contain `types`, the names of referenced records, and `capabilities`, the effects named in the unit's `uses` line. Record objects contain `record`, `fields` and `line`. With `--source`, objects also contain `source`. The command checks the entire file before returning context.
 
 ## Edit context
 
@@ -24,7 +24,7 @@ To change one unit, request its edit context.
 nave context examples/std/report.nave --unit Row --edit
 ```
 
-The output contains the unit's source and file imports, a one-line contract for each unit it calls, the record types those contracts mention and each line that calls the unit. Names appear as the unit's own file would write them, so `text.Format(template: Text, values: List[Text]) out Text` can be called exactly as shown. Comments directly above a unit or record are included, so use them to state behavior that types cannot express.
+The output contains the unit's source and file imports, a one-line contract for each unit it calls, the record types those contracts mention and each line that calls the unit. Names appear as the unit's own file would write them, so `text.Format(template: Text, values: List[Text]) out Text` can be called exactly as shown. Comments directly above a unit or record are included, so use them to state behavior that types cannot express. A contract with `uses files` or another [capability](language.md#capabilities) belongs to a unit with effects. One without it only computes its result.
 
 Add `--json` for machine-readable output. Select a unit in an imported file with its alias, such as `pricing.Total`, or by its displayed name, such as `pricing.nave::Helper`. Private units can be selected both ways. Called units are shown without their source, so request their own edit context when a comment does not explain enough.
 

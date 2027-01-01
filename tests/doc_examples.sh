@@ -10,7 +10,7 @@ export LC_ALL=C.UTF-8
 
 # Programs followed by an output block must print it. Others must compile.
 programs=0
-for doc in getting-started language standard-library; do
+for doc in getting-started language standard-library interoperability; do
     awk -v base="$tmp/$doc" '
         /^```nave/ { n++; file=base "-" n ".nave"; args=$0
                      if (sub(/^```nave args="/,"",args)) { sub(/"$/,"",args); print args > (base "-" n ".args") }
@@ -26,7 +26,7 @@ for program in "$tmp"/*-*.nave; do
         if [ -f "$base.args" ]; then args=$(cat "$base.args"); fi
         for backend in native c; do
             # Example arguments contain no spaces, so splitting is intended.
-            "$nave" run "$program" --backend "$backend" $args > "$tmp/actual" 2> "$tmp/err" ||
+            (cd "$tmp" && "$nave" run "$program" --backend "$backend" $args) > "$tmp/actual" 2> "$tmp/err" ||
                 { echo "$base failed: $(cat "$tmp/err")" >&2; exit 1; }
             diff "$base.out" "$tmp/actual" || { echo "$base prints something else" >&2; exit 1; }
         done
@@ -40,39 +40,64 @@ imports='import "std/text.nave" as text
 import "std/math.nave" as math
 import "std/collections.nave" as items
 import "std/core.nave" as core
+import "std/encoding.nave" as encoding
+import "std/io.nave" as io
+import "std/fs.nave" as fs
+import "std/time.nave" as time
+import "std/json.nave" as json
+import "std/exact.nave" as exact
 '
 # Table cells are separated by " | " and wrapped in backquotes.
 cells() { awk -F ' \\| ' -v tag="$2" 'index($0,tag) { print }' "docs/$1.md" | grep '^| `' || true; }
 cell() { printf '%s\n' "$1" | awk -F ' \\| ' -v n="$2" '{ c=$n; sub(/^\| /,"",c); sub(/ \|$/,"",c); gsub(/^`|`$/,"",c); print c }'; }
 evaluate() {
-    printf '%sunit Main\n    out %s\n    => %s\nend\n' "$imports" "$1" "$2" > "$tmp/row.nave"
-    actual=$("$nave" run "$tmp/row.nave" --backend native)
+    before=
+    case $2 in
+        *document*) before='let parsed = json.Parse("{\"a\": {\"b\": [1, 2.5, true, \"x\"]}}")
+    let document = parsed.value';;
+        *file.value*) before='let file = io.OpenRead("notes.txt")';;
+        *log.value*) before='let log = io.OpenAppend("log.txt")';;
+    esac
+    printf '%sunit Main\n%s    out %s\n    %s\n    => %s\nend\n' "$imports" "${4:-}" "$1" "$before" "$2" > "$tmp/row.nave"
+    # A result in words cannot be compared.
+    if [ "$3" = words ]; then "$nave" check "$tmp/row.nave" > /dev/null; return; fi
+    rm -rf "$tmp/files"
+    mkdir -p "$tmp/files/logs"
+    printf 'one\ntwo\n' > "$tmp/files/notes.txt"
+    actual=$(cd "$tmp/files" && "$nave" run "$tmp/row.nave" --backend native)
     [ "$actual" = "$3" ] || { echo "$2 gives $actual, documented as $3" >&2; exit 1; }
 }
 
 # Library rows: unit, behavior, example, result. The unit gives the result type.
 rows=0
 : > "$tmp/documented"
-for module in text math items core; do
+for module in text math items core encoding io fs time json exact; do
     file=$module
     if [ "$module" = items ]; then file=collections; fi
     cells standard-library "| \`$module." > "$tmp/rows"
     while IFS= read -r row; do
         example=$(cell "$row" 3)
-        name=${example#"$module".}; name=${name%%(*}
         signature=$(cell "$row" 1)
+        name=${signature%%(*}
+        case $example in *"$module.$name("*) ;; *) echo "$signature has no example" >&2; exit 1;; esac
         actual=$(awk -v name="$name" '/^export unit / { on=$3==name; list=""; next }
+            on && /^ +uses / { next }
             on && / out / { print name "(" list ")"; exit }
             on { sub(/:$/,"",$1); list=list (list == "" ? "" : ", ") $1 }' "std/$file.nave")
         [ "$signature" = "$actual" ] || { echo "$signature should be $actual" >&2; exit 1; }
-        type=$(awk -v name="$name" '/^export unit / { on=$3==name } on && / out / { print $2; exit }' "std/$file.nave")
-        case $type in Maybe*|Result*) type=core.$type;; esac
-        evaluate "$type" "$example" "$(cell "$row" 4)"
+        # The outermost call of the example decides its type.
+        outer=${example#"$module".}; outer=${outer%%(*}
+        type=$(awk -v name="$outer" '/^export unit / { on=$3==name } on && / out / { print $2; exit }' "std/$file.nave")
+        case $type in Int|Decimal|Bool|Text|List*|*.*) ;; *) type=$module.$type;; esac
+        uses=$(awk -v name="$name" '/^export unit / { on=$3==name } on && /^ +uses / && $2 != "nothing" { print; exit } on && / out / { exit }' "std/$file.nave")
+        case $row in *'` |') expected=$(cell "$row" 4);; *) expected=words;; esac
+        evaluate "$type" "$example" "$expected" "${uses:+$uses
+}"
         echo "$file $name" >> "$tmp/documented"
         rows=$((rows+1))
     done < "$tmp/rows"
 done
-for file in text math collections core; do
+for file in text math collections core encoding io fs time json exact; do
     sed -n "s/^export unit /$file /p" "std/$file.nave"
 done | sort > "$tmp/exported"
 sort "$tmp/documented" | diff - "$tmp/exported"
@@ -106,5 +131,5 @@ while IFS= read -r row; do
     [ "$(cat "$tmp/err")" = "nave:$tmp/row.nave:3: $(cell "$row" 2)" ]
     rows=$((rows+1))
 done < "$tmp/rows"
-[ "$programs" -ge 25 ] && [ "$rows" -ge 90 ]
+[ "$programs" -ge 25 ] && [ "$rows" -ge 160 ]
 echo "$programs documented programs and $rows table examples passed"

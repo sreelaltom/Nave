@@ -6,7 +6,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 for backend in native c; do
     [ "$("$nave" run examples/std/text.nave --backend "$backend")" = 'Hello, Nave' ]
 done
-cp std/text.nave "$tmp/text.nave"
+cp std/text.nave std/core.nave "$tmp/"
 cat > "$tmp/main.nave" <<'PROGRAM'
 import "text.nave" as text
 unit Main

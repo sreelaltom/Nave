@@ -1,0 +1,77 @@
+# Adds up the expenses in a JSON file, exactly.
+# nave run examples/std/expenses.nave examples/std/expenses.json
+import "../../std/core.nave" as core
+import "../../std/exact.nave" as exact
+import "../../std/fs.nave" as fs
+import "../../std/io.nave" as io
+import "../../std/json.nave" as json
+import "../../std/text.nave" as text
+
+record Summary
+    ok: Bool
+    total: exact.Number
+    lines: List[Text]
+    error: Text
+end
+
+unit Failed
+    error: Text
+    out Summary
+    => Summary(false, exact.Of(0, 2), List[Text](), error)
+end
+
+# Amounts are texts such as "12.50", so that no digit is lost.
+unit Summarize
+    document: json.Document
+    out Summary
+    let found = json.Find(document, "expenses")
+    if not found.present
+        => Failed("expenses is missing")
+    end
+    var total = exact.Of(0, 2)
+    var lines = List[Text]()
+    for position in json.Children(document, found.value)
+        let amount = json.Member(document, position, "amount")
+        let name = json.Member(document, position, "name")
+        if not amount.present or not name.present
+            => Failed("an expense needs a name and an amount")
+        end
+        let number = exact.Parse(document.nodes[amount.value].value)
+        if not number.ok
+            => Failed(number.error)
+        end
+        set total = exact.Add(total, number.value)
+        set lines = append(lines, text.PadRight(document.nodes[name.value].value, 10, " ") + text.PadLeft(exact.Show(number.value), 8, " "))
+    end
+    => Summary(true, total, lines, "")
+end
+
+unit Load
+    path: Text
+    uses files
+    out Summary
+    let file = fs.Read(path)
+    if not file.ok
+        => Failed(file.error)
+    end
+    let parsed = json.Parse(file.value)
+    if not parsed.ok
+        => Failed(path + ": " + parsed.error)
+    end
+    => Summarize(parsed.value)
+end
+
+unit Main
+    path: Text
+    uses console, files
+    out Text
+    let summary = Load(path)
+    if not summary.ok
+        do io.WriteError(summary.error)
+        => "No total"
+    end
+    for line in summary.lines
+        do io.WriteLine(line)
+    end
+    => "Total " + exact.Show(summary.total)
+end

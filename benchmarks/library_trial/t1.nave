@@ -1,0 +1,21 @@
+import "../../std/fs.nave" as fs
+
+unit Main
+    path: Text
+    uses files
+    out Text
+    let file = fs.Read(path)
+    if not file.ok
+        => "cannot read " + path
+    end
+    let lines = splitText(file.value, "\n")
+    var words = 0
+    for line in lines
+        for piece in splitText(line, " ")
+            if not (piece == "" or piece == "\r")
+                set words = words + 1
+            end
+        end
+    end
+    => toText(size(lines) - 1) + " lines, " + toText(words) + " words"
+end

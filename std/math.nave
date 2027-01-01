@@ -280,3 +280,76 @@ export unit Sqrt
         => SqrtStep(value, MaxDecimal(value, 1))
     end
 end
+
+# The following units call the C math library.
+
+# e to the power of the value.
+export unit Exp
+    value: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double exp
+end
+
+# Natural logarithm. Zero gives negative infinity and negative input NaN.
+export unit Log
+    value: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double log
+end
+
+# Base-10 logarithm.
+export unit Log10
+    value: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double log10
+end
+
+# Angles are in radians.
+export unit Sin
+    angle: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double sin
+end
+
+export unit Cos
+    angle: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double cos
+end
+
+export unit Tan
+    angle: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double tan
+end
+
+export unit Atan
+    value: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double atan
+end
+
+# The angle of the point x, y, from -pi to pi.
+export unit Atan2
+    y: Decimal
+    x: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double atan2
+end
+
+# Any real exponent. Use PowDecimal for whole ones.
+export unit PowReal
+    base: Decimal
+    exponent: Decimal
+    uses nothing
+    out Decimal
+    from "libm.so.6" call double pow
+end

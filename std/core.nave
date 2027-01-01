@@ -88,3 +88,39 @@ export unit OrText
         => fallback
     end
 end
+
+export record ResultDecimal
+    ok: Bool
+    value: Decimal
+    error: Text
+end
+
+export record ResultBool
+    ok: Bool
+    value: Bool
+    error: Text
+end
+
+export unit OkDecimal
+    value: Decimal
+    out ResultDecimal
+    => ResultDecimal(true, value, "")
+end
+
+export unit ErrDecimal
+    error: Text
+    out ResultDecimal
+    => ResultDecimal(false, 0, error)
+end
+
+export unit OkBool
+    value: Bool
+    out ResultBool
+    => ResultBool(true, value, "")
+end
+
+export unit ErrBool
+    error: Text
+    out ResultBool
+    => ResultBool(false, false, error)
+end

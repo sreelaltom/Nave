@@ -1,0 +1,46 @@
+{
+  "runs": 9,
+  "includes": "process startup",
+  "json_round_trip": {
+    "python": {
+      "median_ms": 24.6,
+      "peak_kb": 13308
+    },
+    "native": {
+      "median_ms": 184.5,
+      "peak_kb": 116836
+    },
+    "c": {
+      "median_ms": 79.4,
+      "peak_kb": 63848
+    }
+  },
+  "exact_sum": {
+    "python": {
+      "median_ms": 170.3,
+      "peak_kb": 11788
+    },
+    "native": {
+      "median_ms": 61.4,
+      "peak_kb": 42576
+    },
+    "c": {
+      "median_ms": 4.9,
+      "peak_kb": 4884
+    }
+  },
+  "read_lines": {
+    "python": {
+      "median_ms": 28.8,
+      "peak_kb": 9936
+    },
+    "native": {
+      "median_ms": 61.5,
+      "peak_kb": 20272
+    },
+    "c": {
+      "median_ms": 47.2,
+      "peak_kb": 10652
+    }
+  }
+}

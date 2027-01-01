@@ -1,0 +1,70 @@
+import "../../std/fs.nave" as fs
+import "../../std/json.nave" as json
+import "../../std/exact.nave" as exact
+import "../../std/collections.nave" as collections
+
+unit Main
+    source: Text
+    target: Text
+    uses files
+    out Text
+    let file = fs.Read(source)
+    if not file.ok
+        => "bad input"
+    end
+    let parsed = json.Parse(file.value)
+    if not parsed.ok
+        => "bad input"
+    end
+    let orders = json.Find(parsed.value, "orders")
+    if not orders.present
+        => "bad input"
+    end
+    var customers = List[Text]()
+    var amounts = List[exact.Number]()
+    var names = List[Text]()
+    var index = 0
+    for position in json.Children(parsed.value, orders.value)
+        let prefix = "orders." + toText(index)
+        let customer = json.TextAt(parsed.value, prefix + ".customer")
+        let amount = json.TextAt(parsed.value, prefix + ".amount")
+        if not customer.ok or not amount.ok
+            => "bad input"
+        end
+        let number = exact.Parse(amount.value)
+        if not number.ok
+            => "bad input"
+        end
+        set customers = append(customers, customer.value)
+        set amounts = append(amounts, number.value)
+        if not collections.ContainsText(names, customer.value)
+            set names = append(names, customer.value)
+        end
+        set index = index + 1
+    end
+    var fields = List[json.Field]()
+    for name in names
+        set fields = append(fields, json.Field(name, json.Quote(TotalFor(name, customers, amounts))))
+    end
+    let written = fs.Write(target, json.Object(fields))
+    if not written.ok
+        => "bad input"
+    end
+    => toText(size(names))
+end
+
+unit TotalFor
+    name: Text
+    customers: List[Text]
+    amounts: List[exact.Number]
+    out Text
+    var sum = exact.Of(0, 2)
+    var index = 0
+    for customer in customers
+        if customer == name
+            set sum = exact.Add(sum, amounts[index])
+        end
+        set index = index + 1
+    end
+    => exact.Show(exact.Round(sum, 2))
+end

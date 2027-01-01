@@ -6,14 +6,20 @@ The C++ frontend reads one statement per line. Blank lines and comments are igno
 program    := (record | unit)+
 record     := "record" name NL field+ "end" NL
 field      := name ":" type NL
-unit       := "unit" name NL input* output block "end" NL
+unit       := "unit" name NL input* uses? output (block | external) "end" NL
 input      := name ":" type NL
+uses       := "uses" ("nothing" | capability ("," capability)*) NL
+capability := "console" | "files" | "clock" | "native"
 output     := "out" type NL
+external   := "from" '"nave"' "call" name NL
+            | "from" '"' library '"' "call" kind name NL
+kind       := "int" | "unsigned" | "long" | "double" | "text" | "void"
 type       := "Int" | "Decimal" | "Bool" | "Text" | record-name
             | "List[" type "]"
 block      := statement*
 statement  := ("let" | "var" | "set") name "=" expression NL
             | "=>" expression NL
+            | "do" expression NL
             | "if" expression NL block
               ("else if" expression NL block)* ("else" NL block)? "end" NL
             | "for" name "in" expression NL block "end" NL
@@ -39,6 +45,8 @@ Names begin with a letter or underscore and continue with letters, digits or und
 Unary operators bind most tightly, followed by multiplication, division and remainder, then addition and subtraction, comparisons, `and`, and finally `or`. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
 
 The second form of `call` names every input or field. The third copies a record with changes, so its first expression must have that record type. Built-in operations accept the first form only.
+
+`uses nothing` is for external units only, which always need a `uses` line. `library` is a file name such as `libm.so.6`. See [Capabilities](language.md#capabilities) and [Interoperability](interoperability.md).
 
 Type annotations use the compact spelling `List[Int]`. See the [language reference](language.md) for behavior.
 

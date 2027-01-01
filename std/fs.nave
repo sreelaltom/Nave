@@ -1,0 +1,315 @@
+import "core.nave" as core
+import "encoding.nave" as encoding
+import "text.nave" as text
+
+unit LoadText
+    path: Text
+    uses files
+    out Text
+    from "nave" call read_file
+end
+
+unit LoadHex
+    path: Text
+    uses files
+    out Text
+    from "nave" call read_file_hex
+end
+
+unit StoreText
+    path: Text
+    content: Text
+    add: Bool
+    uses files
+    out Int
+    from "nave" call write_file
+end
+
+unit StoreHex
+    path: Text
+    content: Text
+    uses files
+    out Int
+    from "nave" call write_file_hex
+end
+
+unit Kind
+    path: Text
+    uses files
+    out Int
+    from "nave" call file_kind
+end
+
+unit Length
+    path: Text
+    uses files
+    out Int
+    from "nave" call file_size
+end
+
+unit Names
+    path: Text
+    uses files
+    out Text
+    from "nave" call list_directory
+end
+
+unit Make
+    path: Text
+    uses files
+    out Bool
+    from "nave" call make_directory
+end
+
+unit Delete
+    path: Text
+    uses files
+    out Bool
+    from "nave" call remove_path
+end
+
+unit Move
+    source: Text
+    target: Text
+    uses files
+    out Bool
+    from "nave" call rename_path
+end
+
+unit Duplicate
+    source: Text
+    target: Text
+    uses files
+    out Bool
+    from "nave" call copy_file
+end
+
+# The message of the last failed operation, or empty text.
+unit Problem
+    uses nothing
+    out Text
+    from "nave" call last_error
+end
+
+unit CheckedText
+    path: Text
+    value: Text
+    out core.ResultText
+    let error = Problem()
+    if error != ""
+        => core.ErrText(path + ": " + error)
+    end
+    => core.OkText(value)
+end
+
+unit CheckedInt
+    path: Text
+    value: Int
+    out core.ResultInt
+    if value < 0
+        => core.ErrInt(path + ": " + Problem())
+    end
+    => core.OkInt(value)
+end
+
+unit CheckedPath
+    path: Text
+    ok: Bool
+    out core.ResultText
+    if ok
+        => core.OkText(path)
+    end
+    => core.ErrText(path + ": " + Problem())
+end
+
+# The content of a UTF-8 file. Use ReadBytes for other files.
+export unit Read
+    path: Text
+    uses files
+    out core.ResultText
+    let value = LoadText(path)
+    => CheckedText(path, value)
+end
+
+export unit ReadBytes
+    path: Text
+    uses files
+    out encoding.ResultBytes
+    let hex = LoadHex(path)
+    let error = Problem()
+    if error != ""
+        => encoding.ResultBytes(false, List[Int](), path + ": " + error)
+    end
+    => encoding.FromHex(hex)
+end
+
+# Replaces the file and gives the number of bytes written.
+export unit Write
+    path: Text
+    content: Text
+    uses files
+    out core.ResultInt
+    let written = StoreText(path, content, false)
+    => CheckedInt(path, written)
+end
+
+# Adds to the end of the file, or creates it.
+export unit Append
+    path: Text
+    content: Text
+    uses files
+    out core.ResultInt
+    let written = StoreText(path, content, true)
+    => CheckedInt(path, written)
+end
+
+export unit WriteBytes
+    path: Text
+    bytes: List[Int]
+    uses files
+    out core.ResultInt
+    let written = StoreHex(path, encoding.ToHex(bytes))
+    => CheckedInt(path, written)
+end
+
+# Gives false when the path cannot be inspected.
+export unit Exists
+    path: Text
+    uses files
+    out Bool
+    => Kind(path) > 0
+end
+
+export unit IsFile
+    path: Text
+    uses files
+    out Bool
+    => Kind(path) == 1
+end
+
+export unit IsDirectory
+    path: Text
+    uses files
+    out Bool
+    => Kind(path) == 2
+end
+
+# Size in bytes.
+export unit Size
+    path: Text
+    uses files
+    out core.ResultInt
+    let bytes = Length(path)
+    => CheckedInt(path, bytes)
+end
+
+export record ResultNames
+    ok: Bool
+    value: List[Text]
+    error: Text
+end
+
+# Names in a directory in byte order, without "." and "..".
+export unit ListNames
+    path: Text
+    uses files
+    out ResultNames
+    let names = Names(path)
+    let error = Problem()
+    if error != ""
+        => ResultNames(false, List[Text](), path + ": " + error)
+    else if names == ""
+        => ResultNames(true, List[Text](), "")
+    end
+    => ResultNames(true, splitText(names, "/"), "")
+end
+
+# The directory that contains the new one must exist. Gives the path.
+export unit MakeDirectory
+    path: Text
+    uses files
+    out core.ResultText
+    let ok = Make(path)
+    => CheckedPath(path, ok)
+end
+
+# Removes one file or one empty directory. Gives the path.
+export unit Remove
+    path: Text
+    uses files
+    out core.ResultText
+    let ok = Delete(path)
+    => CheckedPath(path, ok)
+end
+
+# Fails when the target exists. Gives the target.
+export unit Rename
+    source: Text
+    target: Text
+    uses files
+    out core.ResultText
+    let ok = Move(source, target)
+    if not ok
+        => core.ErrText(source + " to " + target + ": " + Problem())
+    end
+    => core.OkText(target)
+end
+
+# Copies one file. Fails when the target exists. Gives the target.
+export unit Copy
+    source: Text
+    target: Text
+    uses files
+    out core.ResultText
+    let ok = Duplicate(source, target)
+    if not ok
+        => core.ErrText(source + " to " + target + ": " + Problem())
+    end
+    => core.OkText(target)
+end
+
+# Joins two parts with one slash. An absolute second part replaces the first.
+export unit JoinPath
+    first: Text
+    second: Text
+    out Text
+    if first == "" or text.StartsWith(second, "/")
+        => second
+    else if text.EndsWith(first, "/")
+        => first + second
+    end
+    => first + "/" + second
+end
+
+# The part after the last slash.
+export unit FileName
+    path: Text
+    out Text
+    let parts = splitText(path, "/")
+    => parts[size(parts) - 1]
+end
+
+# The part before the last slash, "/" for a path in the root and "" without a slash.
+export unit Parent
+    path: Text
+    out Text
+    let parts = splitText(path, "/")
+    if size(parts) == 1
+        => ""
+    else if size(parts) == 2 and parts[0] == ""
+        => "/"
+    end
+    => text.Slice(path, 0, size(path) - size(parts[size(parts) - 1]) - 1)
+end
+
+# The last dot of the file name and what follows. A name that only starts with a dot has none.
+export unit Extension
+    path: Text
+    out Text
+    let parts = splitText(FileName(path), ".")
+    let last = parts[size(parts) - 1]
+    if size(parts) == 1 or size(parts) == 2 and parts[0] == ""
+        => ""
+    end
+    => "." + last
+end

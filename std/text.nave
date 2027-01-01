@@ -1,3 +1,5 @@
+import "core.nave" as core
+
 # Text helpers.
 export unit IsEmpty
     text: Text
@@ -253,4 +255,68 @@ export unit FormatDecimal
     places: Int
     out Text
     => toText(value, places)
+end
+
+# Parses an optional minus and digits.
+export unit ParseInt
+    text: Text
+    out core.ResultInt
+    let bad = core.ErrInt("not a whole number: " + text)
+    let negative = StartsWith(text, "-")
+    let digits = Characters(text)
+    if size(digits) == 0 or negative and size(digits) == 1
+        => bad
+    end
+    # Collect a negative value, because the smallest Int has no positive form.
+    var total = 0
+    var first = negative
+    for digit in digits
+        if first
+            set first = false
+        else
+            let value = IndexOf("0123456789", digit)
+            if value < 0
+                => bad
+            end
+            # -922337203685477580 * 10 - 8 is the smallest Int.
+            if total < -922337203685477580 or total == -922337203685477580 and value > 8
+                => core.ErrInt("outside Int range: " + text)
+            end
+            set total = total * 10 - value
+        end
+    end
+    if negative
+        => core.OkInt(total)
+    else if total == -total and total != 0
+        => core.ErrInt("outside Int range: " + text)
+    end
+    => core.OkInt(-total)
+end
+
+unit IsDecimal
+    text: Text
+    uses nothing
+    out Bool
+    from "nave" call is_decimal
+end
+
+unit ReadDecimal
+    text: Text
+    uses nothing
+    out Decimal
+    from "nave" call parse_decimal
+end
+
+# Parses forms such as 12, -0.5 and 1e3.
+export unit ParseDecimal
+    text: Text
+    out core.ResultDecimal
+    if not IsDecimal(text)
+        => core.ErrDecimal("not a number: " + text)
+    end
+    let value = ReadDecimal(text)
+    if value - value != 0
+        => core.ErrDecimal("outside Decimal range: " + text)
+    end
+    => core.OkDecimal(value)
 end

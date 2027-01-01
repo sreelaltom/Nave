@@ -2,6 +2,9 @@
 // Included after the frontend definitions in main.cpp.
 #include <cstdint>
 #include <limits>
+#if __has_include("../build/operations.inc")
+#include "../build/operations.inc"
+#endif
 
 struct NativeUnsupported : Error { using Error::Error; };
 
@@ -12,7 +15,8 @@ struct X64 {
     vector<Fixup> fixups;
     size_t counter = 0;
     size_t last_push = static_cast<size_t>(-1);
-    bool dynamic = false, complex = false;
+    bool dynamic = false, complex = false, operations_used = false;
+    vector<std::pair<string,External>> externals; // Unit names and their code.
     std::map<string,string> literals;
 
     void b(std::initializer_list<uint8_t> data) { bytes.insert(bytes.end(),data); }
@@ -427,6 +431,7 @@ struct X64 {
                 store(offset);
             } else if (s.kind == "set") store(slots.at(s.name));
             else if (s.kind == "return") b({0xc9,0xc3});
+            else if (s.kind == "do") continue;
             else if (s.kind == "for") {
                 int32_t data = slot(locals), length = slot(locals);
                 int32_t index = slot(locals), item = slot(locals);
@@ -475,6 +480,44 @@ struct X64 {
         int32_t locals = 0;
         block(u.body,slots,env,u,p,locals);
         patch(allocation,static_cast<uint32_t>(locals));
+    }
+    // Move the inputs of an external unit from the stack to the registers of the
+    // C calling convention, call it and convert the result to a 64-bit slot.
+    void external_unit(const Unit &u) {
+        while (bytes.size() % 64) b({0xcc});
+        label("unit:" + u.name);
+        b({0x55,0x48,0x89,0xe5,0x48,0x83,0xe4,0xf0});
+        static const uint8_t registers[6][3] = {
+            {0x48,0x8b,0xbd},{0x48,0x8b,0xb5},{0x48,0x8b,0x95},{0x48,0x8b,0x8d},{0x4c,0x8b,0x85},{0x4c,0x8b,0x8d}};
+        bool own = u.code.kind.empty();
+        size_t integers = own ? 1 : 0, decimals = 0;
+        for (size_t i=0; i<u.inputs.size(); ++i) {
+            if (u.inputs[i].second == "Decimal") b({0xf2,0x0f,0x10,static_cast<uint8_t>(0x85 + 8*decimals++)});
+            else { const uint8_t *r = registers[integers++]; b({r[0],r[1],r[2]}); }
+            number(16 + 8*(u.inputs.size()-1-i),4);
+        }
+        if (own) { operations_address(); call("operation:" + u.code.symbol); }
+        else { b({0xb8}); number(decimals,4); b({0xff,0x15}); relative("external:" + u.name); }
+        const string &kind = u.code.kind;
+        if (u.output == "Decimal") b({0x66,0x48,0x0f,0x7e,0xc0});
+        else if (kind == "void") b({0xb8,1,0,0,0});
+        else if (u.output == "Bool") b({0x85,0xc0,0x0f,0x95,0xc0,0x0f,0xb6,0xc0});
+        else if (kind == "int") b({0x48,0x63,0xc0});
+        else if (kind == "unsigned") b({0x89,0xc0});
+        else if (kind == "text") { b({0x48,0x89,0xc6}); operations_address(); call("operation:adopt_text"); }
+        b({0xc9,0xc3});
+    }
+    void operations_address() { b({0x48,0x8d,0x3d}); relative("global:operations"); }
+    void emit_operations() {
+#ifdef NAVE_OPERATIONS
+        if (!operation_offsets.empty()) {
+            while (bytes.size() % 64) b({0xcc});
+            for (const auto &item : operation_offsets) labels["operation:" + item.first] = bytes.size() + item.second;
+            bytes.insert(bytes.end(),std::begin(operation_code),std::end(operation_code));
+            return;
+        }
+#endif
+        throw NativeUnsupported("this compiler was built without direct support for external units, build it with make");
     }
     void print_integer() {
         label("runtime:integer");
@@ -628,6 +671,10 @@ struct X64 {
         std::set<string> seen = {entry};
         for (size_t i = 0; i < reachable.size(); ++i) {
             const Unit &u = p.units.at(reachable[i]);
+            if (u.external) {
+                operations_used = true;
+                if (!u.code.kind.empty()) externals.emplace_back(u.name,u.code);
+            }
             if (u.needs_runtime || u.output == "Text" || !primitive(u.output)) complex = true;
             for (const auto &input : u.inputs)
                 if (input.second == "Text" || !primitive(input.second)) complex = true;
@@ -693,9 +740,19 @@ struct X64 {
         argument_error("runtime:bad-number","invalid number\n");
         argument_error("runtime:bad-bool","expected Bool\n");
         label("runtime:fail"); // RSI points to the diagnostic and RDX is its length.
+        if (operations_used) {
+            // Write out buffered output before leaving without exit().
+            b({0x49,0x89,0xf4,0x49,0x89,0xd5,0x48,0x83,0xe4,0xf0,0x31,0xff,0xff,0x15}); relative("got:fflush");
+            b({0x4c,0x89,0xe6,0x4c,0x89,0xea});
+        }
         b({0xb8,1,0,0,0,0xbf,2,0,0,0,0x0f,0x05}); exit_code(1);
         overflow_handler();
-        for (const auto &name : reachable) function(p.units.at(name),p);
+        for (const auto &name : reachable) {
+            Unit &u = p.units.at(name);
+            if (u.external) external_unit(u);
+            else function(u,p);
+        }
+        if (operations_used) emit_operations();
         if (need_int_parser) parse_integer();
         if (need_bool_parser) parse_boolean();
         if (!complex && root.output == "Int") print_integer();
@@ -728,10 +785,25 @@ struct X64 {
             uint64_t strtab = address();
             number(0,1);
             auto str_offset = [&]() { return address() - strtab; };
-            uint64_t libc = str_offset(); text("libc.so.6");
+            vector<uint64_t> libraries = {str_offset()}; text("libc.so.6");
+            std::set<string> named = {"libc.so.6"};
+            for (const auto &item : externals)
+                if (named.insert(item.second.library).second) { libraries.push_back(str_offset()); text(item.second.library); }
             vector<string> symbols = {"printf","strtod","exit","__errno_location",
                                       "malloc","free","strlen","memcpy","strcmp",
                                       "snprintf","strstr"};
+            vector<string> slots;
+            for (const auto &symbol : symbols) slots.push_back("got:" + symbol);
+            const size_t table = symbols.size();
+            if (operations_used)
+                for (const auto &symbol : operation_symbols) {
+                    symbols.push_back(symbol);
+                    slots.push_back(symbol == "fflush" ? "got:fflush" : "");
+                }
+            for (const auto &item : externals) {
+                symbols.push_back(item.second.symbol);
+                slots.push_back("external:" + item.first);
+            }
             vector<uint64_t> names;
             for (const auto &symbol : symbols) { names.push_back(str_offset()); text(symbol); }
             uint64_t strsize = address() - strtab;
@@ -739,7 +811,7 @@ struct X64 {
             uint64_t symtab = address();
             for (int i=0; i<24; ++i) number(0,1);
             for (auto name : names) {
-                number(name,4); number(0x12,1); number(0,1); number(0,2);
+                number(name,4); number(0x10,1); number(0,1); number(0,2);
                 number(0,8); number(0,8);
             }
             uint64_t hash = address();
@@ -748,10 +820,18 @@ struct X64 {
             for (size_t i=1; i<=symbols.size(); ++i) number(i == symbols.size() ? 0 : i+1,4);
             align();
             vector<uint64_t> got;
-            for (const auto &symbol : symbols) {
-                label("got:" + symbol); got.push_back(address()); number(0,8);
+            for (size_t i=0; i<symbols.size(); ++i) {
+                // The operations expect their symbols and state in one table.
+                if (operations_used && i == table) label("global:operations");
+                if (!slots[i].empty()) label(slots[i]);
+                got.push_back(address()); number(0,8);
+                if (operations_used && i + 1 == table + operation_symbols.size()) {
+                    number(address() + operation_state_size,8);
+                    for (size_t n=8; n<operation_state_size; n+=8) number(0,8);
+                    label("global:arena"); number(0,8);
+                }
             }
-            label("global:arena"); number(0,8);
+            if (!operations_used) { label("global:arena"); number(0,8); }
             uint64_t rela = address();
             for (size_t i=0; i<got.size(); ++i) {
                 number(got[i],8); number(((i+1) << 32) | 6,8); number(0,8);
@@ -759,7 +839,8 @@ struct X64 {
             uint64_t relasz = address() - rela;
             dynamic_offset = address() - base;
             auto tag = [&](uint64_t key, uint64_t value) { number(key,8); number(value,8); };
-            tag(1,libc); tag(5,strtab); tag(10,strsize); tag(6,symtab); tag(11,24);
+            for (auto library : libraries) tag(1,library);
+            tag(5,strtab); tag(10,strsize); tag(6,symtab); tag(11,24);
             tag(4,hash); tag(7,rela); tag(8,relasz); tag(9,24); tag(0,0);
             dynamic_size = address() - base - dynamic_offset;
             meta_size = address() - base - meta_offset;

@@ -1,0 +1,23 @@
+import "../../std/io.nave" as io
+
+unit Echo
+    count: Int
+    uses console
+    out Text
+    let line = io.ReadLine()
+    if not line.ok
+        => toText(count) + " lines"
+    end
+    if line.value == ""
+        => Echo(count)
+    end
+    let number = count + 1
+    do io.WriteLine(toText(number) + ": " + line.value)
+    => Echo(number)
+end
+
+unit Main
+    uses console
+    out Text
+    => Echo(0)
+end

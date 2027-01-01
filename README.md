@@ -29,6 +29,7 @@ On Windows, a compatible C++ compiler can build the bootstrap directly with `c++
 - [Getting started](docs/getting-started.md) builds a first program step by step.
 - [Language reference](docs/language.md) describes every feature with examples.
 - [Standard library](docs/standard-library.md) lists every library unit with an example.
+- [Interoperability](docs/interoperability.md) explains how programs reach files, the console and C libraries.
 - [Documentation index](docs/README.md) also covers the grammar, compiler and AI guides.
 
 The test suite runs the examples in the first three documents. Update these documents alongside language changes.
@@ -56,7 +57,7 @@ end
 
 Nave supports Int, Decimal, Bool, Text, typed lists, records, unit calls, conditionals and iteration. Use `var` and `set` for mutable local values, and copy a record with changes as in `User(user, age: 25)`. See the [language reference](docs/language.md) for syntax and semantics.
 
-Decimal uses binary floating point and is unsuitable for exact financial calculations. Exact base-10 arithmetic remains planned.
+Decimal uses binary floating point and is unsuitable for exact financial calculations. Use [std.exact](docs/standard-library.md#exact) for exact base-10 numbers such as amounts of money.
 
 ## Modules
 
@@ -70,6 +71,32 @@ nave build examples/modules/main.nave -o app --incremental
 
 See the [module reference](docs/language.md#modules) for syntax and the [compiler guide](docs/compiler.md) for cache behavior.
 
+## Files, input and C libraries
+
+A unit that reaches outside the program lists its capabilities, and so does every unit that calls it.
+
+```nave
+import "std/fs.nave" as fs
+
+unit Main
+    path: Text
+    uses files
+    out Text
+    let file = fs.Read(path)
+    if file.ok
+        => toText(size(file.value)) + " characters"
+    end
+    => file.error
+end
+```
+
+```sh
+nave run examples/std/expenses.nave examples/std/expenses.json
+nave run examples/interop/zlib.nave README.md
+```
+
+External units call functions in C libraries. Capabilities make effects visible but are not a sandbox. See [Interoperability](docs/interoperability.md).
+
 ## AI context
 
 ```sh
@@ -82,7 +109,7 @@ To change one unit or record, ask for its edit context. It contains the source, 
 nave context examples/std/report.nave --unit Row --edit
 ```
 
-Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md).
+Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, time, JSON and exact numbers.
 
 Without `--edit`, the command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
 
@@ -131,7 +158,7 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 - [x] Extend C code generation, context output, documentation and tests for new types.
 - [x] Add token measurements and an AI editing task evaluation harness.
 - [x] Measure AI editing accuracy with actual model-generated candidates, in a [first small comparison](benchmarks/README.md#nave-and-python-editing-comparison).
-- [ ] Add exact base-10 decimal arithmetic.
+- [x] Add exact base-10 decimal arithmetic, as `std.exact` with 64-bit units.
 
 ### v0.3.1 — Direct native runtime
 
@@ -157,9 +184,9 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 #### Standard libraries and runtime
 
-- [x] `std.core` — optional values and results for `Int` and `Text`. Generic types remain planned.
-- [x] `std.text` — joining, searching, splitting, slicing, trimming, replacing, padding and formatting.
-- [x] `std.math` — min, max, clamp, absolute value, rounding, integer powers, divisors and square root.
+- [x] `std.core` — optional values for `Int` and `Text`, and results for `Int`, `Text`, `Decimal` and `Bool`. Generic types remain planned.
+- [x] `std.text` — joining, searching, splitting, slicing, trimming, replacing, padding, formatting and number parsing.
+- [x] `std.math` — min, max, clamp, absolute value, rounding, powers, divisors, roots, logarithms and trigonometry.
 - [x] `std.collections` — searching, slicing, reversing, concatenating and removing duplicates for `Int` and `Text` lists, plus integer ranges, sums, extremes and sorting. Generic operations remain planned.
 - [x] Add the operations these libraries need: division, remainder, list append, text splitting and number conversion.
 - [x] Add `and` and `or`, `else if` chains and optional `else`.
@@ -168,12 +195,12 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Add named arguments for units and records, copying a record with changes and an error for swapped names.
 - [x] Add a compact language guide for AI models and measure its size.
 - [x] Document every language feature, built-in operation and library unit with examples that the test suite runs.
-- [ ] `std.time` — timestamps, durations and elapsed time.
-- [ ] `std.io` — streams and console input and output.
-- [ ] `std.fs` — paths, directories and file operations.
-- [ ] `std.encoding` — byte, UTF-8 and Base64 conversions.
-- [ ] `std.json` — JSON parsing and serialization.
-- [ ] Define the runtime operations needed by these libraries and document which parts are written in Nave.
+- [x] `std.time` — timestamps, UTC dates, durations and elapsed time. Time zones remain planned.
+- [x] `std.io` — line streams and console input and output.
+- [x] `std.fs` — paths, directories and file operations.
+- [x] `std.encoding` — byte, UTF-8 and Base64 conversions.
+- [x] `std.json` — JSON parsing and serialization.
+- [x] Define the runtime operations needed by these libraries and document which parts are written in Nave.
 
 #### Application libraries planned for later milestones
 
@@ -185,10 +212,10 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 #### Interoperability work
 
-- [ ] Specify external operations and explicit capabilities.
-- [ ] Add runtime support for external operations and evaluate its behavior independently.
-- [ ] Add bindings to existing libraries.
-- [ ] Document the interoperability model.
+- [x] Specify external operations and explicit capabilities.
+- [x] Add runtime support for external operations and evaluate its behavior independently.
+- [x] Add bindings to existing libraries: the C mathematics library in `std.math` and zlib as an example.
+- [x] Document the interoperability model.
 
 ### v0.6 — Backend applications
 

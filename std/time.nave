@@ -1,0 +1,268 @@
+import "core.nave" as core
+import "text.nave" as text
+
+# A moment is the number of milliseconds since 1970-01-01 in UTC.
+# A duration is a number of milliseconds.
+unit ReadClock
+    uses clock
+    out Int
+    from "nave" call unix_milliseconds
+end
+
+unit ReadSteady
+    uses clock
+    out Int
+    from "nave" call steady_nanoseconds
+end
+
+unit Wait
+    duration: Int
+    uses clock
+    out Bool
+    from "nave" call sleep_milliseconds
+end
+
+# The current moment.
+export unit Now
+    uses clock
+    out Int
+    => ReadClock()
+end
+
+# Nanoseconds from a clock that never goes back. Subtract two values to measure.
+export unit Steady
+    uses clock
+    out Int
+    => ReadSteady()
+end
+
+# Waits for a duration. Gives false if waiting fails.
+export unit Sleep
+    duration: Int
+    uses clock
+    out Bool
+    => Wait(duration)
+end
+
+export unit Seconds
+    count: Int
+    out Int
+    => count * 1000
+end
+
+export unit Minutes
+    count: Int
+    out Int
+    => count * 60000
+end
+
+export unit Hours
+    count: Int
+    out Int
+    => count * 3600000
+end
+
+export unit Days
+    count: Int
+    out Int
+    => count * 86400000
+end
+
+# A date and time of day in UTC.
+export record Date
+    year: Int
+    month: Int
+    day: Int
+    hour: Int
+    minute: Int
+    second: Int
+    millisecond: Int
+end
+
+# Division that rounds down.
+unit FloorDivide
+    value: Int
+    divisor: Int
+    out Int
+    let quotient = value / divisor
+    if value % divisor < 0
+        => quotient - 1
+    end
+    => quotient
+end
+
+# Counts years from March, so that a leap day ends a year.
+export unit ToDate
+    moment: Int
+    out Date
+    let days = FloorDivide(moment, 86400000)
+    let rest = moment - days * 86400000
+    let shifted = days + 719468
+    let era = FloorDivide(shifted, 146097)
+    let day = shifted - era * 146097
+    let year = (day - day / 1460 + day / 36524 - day / 146096) / 365
+    let inYear = day - (365 * year + year / 4 - year / 100)
+    let march = (5 * inYear + 2) / 153
+    var month = march + 3
+    var add = 0
+    if month > 12
+        set month = month - 12
+        set add = 1
+    end
+    => Date(year: year + era * 400 + add, month: month, day: inYear - (153 * march + 2) / 5 + 1, hour: rest / 3600000, minute: rest / 60000 % 60, second: rest / 1000 % 60, millisecond: rest % 1000)
+end
+
+export unit IsLeapYear
+    year: Int
+    out Bool
+    => year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+end
+
+export unit DaysInMonth
+    year: Int
+    month: Int
+    out Int
+    if month == 2 and IsLeapYear(year)
+        => 29
+    else if month == 2
+        => 28
+    else if month == 4 or month == 6 or month == 9 or month == 11
+        => 30
+    end
+    => 31
+end
+
+# The moment of a date. Impossible dates and times are errors.
+export unit FromDate
+    date: Date
+    out core.ResultInt
+    if date.year < -200000000 or date.year > 200000000
+        => core.ErrInt("year outside range")
+    else if date.month < 1 or date.month > 12 or date.day < 1 or date.day > DaysInMonth(date.year, date.month)
+        => core.ErrInt("no such date")
+    else if date.hour < 0 or date.hour > 23 or date.minute < 0 or date.minute > 59
+        => core.ErrInt("no such time")
+    else if date.second < 0 or date.second > 59 or date.millisecond < 0 or date.millisecond > 999
+        => core.ErrInt("no such time")
+    end
+    var year = date.year
+    var month = date.month - 3
+    if month < 0
+        set year = year - 1
+        set month = month + 12
+    end
+    let era = FloorDivide(year, 400)
+    let inEra = year - era * 400
+    let day = inEra * 365 + inEra / 4 - inEra / 100 + (153 * month + 2) / 5 + date.day - 1
+    let days = era * 146097 + day - 719468
+    => core.OkInt(Days(days) + Hours(date.hour) + Minutes(date.minute) + Seconds(date.second) + date.millisecond)
+end
+
+# 1 for Monday to 7 for Sunday.
+export unit Weekday
+    moment: Int
+    out Int
+    let days = FloorDivide(moment, 86400000)
+    => days + 3 - FloorDivide(days + 3, 7) * 7 + 1
+end
+
+unit Pad
+    value: Int
+    width: Int
+    out Text
+    => text.PadLeft(toText(value), width, "0")
+end
+
+# ISO 8601 in UTC, for years 0 to 9999.
+export unit FormatMoment
+    moment: Int
+    out Text
+    let date = ToDate(moment)
+    let day = Pad(date.year, 4) + "-" + Pad(date.month, 2) + "-" + Pad(date.day, 2)
+    let clock = Pad(date.hour, 2) + ":" + Pad(date.minute, 2) + ":" + Pad(date.second, 2)
+    => day + "T" + clock + "." + Pad(date.millisecond, 3) + "Z"
+end
+
+# Numbers in a text that must match a pattern, where # stands for a digit.
+unit Numbers
+    value: Text
+    pattern: Text
+    out List[Int]
+    let characters = splitText(value, "")
+    let expected = splitText(pattern, "")
+    var numbers = List[Int]()
+    if size(characters) != size(expected)
+        => numbers
+    end
+    var at = 0
+    var number = 0
+    for mark in expected
+        let digit = text.IndexOf("0123456789", characters[at])
+        if mark == "#" and digit >= 0
+            set number = number * 10 + digit
+        else if mark != "#" and mark == characters[at]
+            set numbers = append(numbers, number)
+            set number = 0
+        else
+            => List[Int]()
+        end
+        set at = at + 1
+    end
+    => append(numbers, number)
+end
+
+# Accepts 2027-01-02, 2027-01-02T03:04:05Z and 2027-01-02T03:04:05.678Z.
+export unit ParseMoment
+    value: Text
+    out core.ResultInt
+    let day = Numbers(value, "####-##-##")
+    let whole = Numbers(value, "####-##-##T##:##:##Z")
+    let exact = Numbers(value, "####-##-##T##:##:##.###Z")
+    if size(day) > 0
+        => FromDate(Date(day[0], day[1], day[2], 0, 0, 0, 0))
+    else if size(whole) > 0
+        => FromDate(Date(whole[0], whole[1], whole[2], whole[3], whole[4], whole[5], 0))
+    else if size(exact) > 0
+        => FromDate(Date(exact[0], exact[1], exact[2], exact[3], exact[4], exact[5], exact[6]))
+    end
+    => core.ErrInt("expected a date such as 2027-01-02 or 2027-01-02T03:04:05Z")
+end
+
+unit Positive
+    value: Int
+    out Int
+    if value < 0
+        => -value
+    end
+    => value
+end
+
+# Forms such as 1d 2h 3m 4.005s. Leaves out zero parts.
+export unit FormatDuration
+    duration: Int
+    out Text
+    var parts = List[Text]()
+    let days = Positive(duration / 86400000)
+    let hours = Positive(duration / 3600000 % 24)
+    let minutes = Positive(duration / 60000 % 60)
+    let seconds = Positive(duration / 1000 % 60)
+    let rest = Positive(duration % 1000)
+    if days > 0
+        set parts = append(parts, toText(days) + "d")
+    end
+    if hours > 0
+        set parts = append(parts, toText(hours) + "h")
+    end
+    if minutes > 0
+        set parts = append(parts, toText(minutes) + "m")
+    end
+    if rest > 0
+        set parts = append(parts, toText(seconds) + "." + Pad(rest, 3) + "s")
+    else if seconds > 0 or size(parts) == 0
+        set parts = append(parts, toText(seconds) + "s")
+    end
+    if duration < 0
+        => "-" + joinText(parts, " ")
+    end
+    => joinText(parts, " ")
+end

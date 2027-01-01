@@ -1,0 +1,189 @@
+import "core.nave" as core
+
+unit Put
+    stream: Int
+    text: Text
+    uses console
+    out Bool
+    from "nave" call write_console
+end
+
+unit TakeLine
+    uses console
+    out Text
+    from "nave" call read_line
+end
+
+unit TakeAll
+    uses console
+    out Text
+    from "nave" call read_input
+end
+
+unit Open
+    path: Text
+    mode: Int
+    uses files
+    out Int
+    from "nave" call open_stream
+end
+
+unit StreamLine
+    stream: Int
+    uses files
+    out Text
+    from "nave" call stream_line
+end
+
+unit StreamPut
+    stream: Int
+    text: Text
+    uses files
+    out Bool
+    from "nave" call stream_write
+end
+
+unit StreamEnd
+    stream: Int
+    uses files
+    out Bool
+    from "nave" call stream_close
+end
+
+# The message of the last failed operation, or empty text.
+unit Problem
+    uses nothing
+    out Text
+    from "nave" call last_error
+end
+
+# Writes to standard output. Gives false when writing fails.
+export unit Write
+    text: Text
+    uses console
+    out Bool
+    => Put(1, text)
+end
+
+export unit WriteLine
+    text: Text
+    uses console
+    out Bool
+    => Put(1, text + "\n")
+end
+
+# Writes a line to standard error.
+export unit WriteError
+    text: Text
+    uses console
+    out Bool
+    => Put(2, text + "\n")
+end
+
+unit Checked
+    text: Text
+    out core.ResultText
+    let error = Problem()
+    if error != ""
+        => core.ErrText(error)
+    end
+    => core.OkText(text)
+end
+
+# One line of standard input without its line break. The error is "end of input" after the last line.
+export unit ReadLine
+    uses console
+    out core.ResultText
+    let line = TakeLine()
+    => Checked(line)
+end
+
+# The rest of standard input.
+export unit ReadAll
+    uses console
+    out core.ResultText
+    let text = TakeAll()
+    => Checked(text)
+end
+
+# An open file. At most 64 can be open.
+export record Stream
+    id: Int
+end
+
+export record ResultStream
+    ok: Bool
+    value: Stream
+    error: Text
+end
+
+unit Opened
+    path: Text
+    id: Int
+    out ResultStream
+    if id == 0
+        => ResultStream(false, Stream(0), path + ": " + Problem())
+    end
+    => ResultStream(true, Stream(id), "")
+end
+
+export unit OpenRead
+    path: Text
+    uses files
+    out ResultStream
+    let id = Open(path, 0)
+    => Opened(path, id)
+end
+
+# Replaces an existing file.
+export unit OpenWrite
+    path: Text
+    uses files
+    out ResultStream
+    let id = Open(path, 1)
+    => Opened(path, id)
+end
+
+export unit OpenAppend
+    path: Text
+    uses files
+    out ResultStream
+    let id = Open(path, 2)
+    => Opened(path, id)
+end
+
+# The next line of an open file. The error is "end of input" after the last line.
+export unit NextLine
+    stream: Stream
+    uses files
+    out core.ResultText
+    let line = StreamLine(stream.id)
+    => Checked(line)
+end
+
+unit Done
+    ok: Bool
+    out core.ResultBool
+    if ok
+        => core.OkBool(true)
+    end
+    => core.ErrBool(Problem())
+end
+
+# Adds text to an open file. Errors may only appear when it is closed.
+export unit Send
+    stream: Stream
+    text: Text
+    uses files
+    out core.ResultBool
+    let ok = StreamPut(stream.id, text)
+    => Done(ok)
+end
+
+export unit Close
+    stream: Stream
+    uses files
+    out core.ResultBool
+    let ok = StreamEnd(stream.id)
+    => Done(ok)
+end

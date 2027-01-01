@@ -1,0 +1,123 @@
+# Interoperability
+
+Nave programs reach the system and other libraries through external units. This page defines how they work, which operations the runtime provides, and where the guarantees of the language end.
+
+## Model
+
+There are three layers.
+
+1. **Ordinary units** are written in Nave and checked completely.
+2. **Runtime operations** are about thirty small functions that come with the compiler. They cover files, the console, clocks and a few text and number operations. The standard library is built on them, and the compiler checks the types and the capability of each one.
+3. **Other libraries** are shared C libraries such as `libm.so.6`. The author of the external unit describes the function, and the compiler trusts the description.
+
+Each external unit states a capability, and every unit that calls it must state it too. `nave context` shows the capabilities of a unit in its contract. See [Capabilities](language.md#capabilities).
+
+## Calling a C library
+
+```nave
+unit Variable
+    name: Text
+    uses native
+    out Text
+    from "libc.so.6" call text getenv
+end
+```
+
+The body is one line: `from`, the file name of the library, `call`, a result kind and the name of the function. The library is found by the system loader at run time. A path is not accepted.
+
+| Result kind | C type | `out` |
+| --- | --- | --- |
+| `int` | `int` | `Int`, or `Bool` where 0 is false |
+| `unsigned` | `unsigned int` | `Int` |
+| `long` | `int64_t` | `Int` |
+| `double` | `double` | `Decimal` |
+| `text` | `const char *` | `Text` |
+| `void` | none | `Bool`, always true |
+
+Inputs are passed in order.
+
+| Input | C type |
+| --- | --- |
+| `Int` | `int64_t`, which also suits smaller integers and `size_t` |
+| `Decimal` | `double` |
+| `Bool` | `int` with 0 or 1 |
+| `Text` | `const char *`, UTF-8 and ending in a null byte |
+
+There can be at most 8 Decimal inputs and 6 others. A returned text is copied and checked, so the library keeps ownership of it. A null pointer stops the program with `external unit returned no text`, and invalid UTF-8 also stops it.
+
+Write a small Nave unit around each external unit, to turn the library's error values into a `ResultInt` or `ResultText`. Keep the external unit private and export the other one. [examples/interop/zlib.nave](../examples/interop/zlib.nave) calls zlib, and [std/math.nave](../std/math.nave) binds nine functions of the C mathematics library.
+
+```sh
+nave run examples/interop/zlib.nave README.md
+```
+
+### What the author must ensure
+
+The compiler cannot see C declarations, so a wrong description can crash the program or give a wrong result. Make sure that
+
+- the result kind and input types match the C function
+- the function does not keep or change a Text it receives
+- `uses nothing` is true, meaning that the result depends only on the inputs and nothing else changes
+- the function does not take callbacks, structures, `float`, output pointers or a variable number of arguments, none of which are supported.
+
+To use such a function, write a small C library around it with the types above.
+
+## Limits of capabilities
+
+Capabilities make effects visible and keep them from being added by accident. `--allow` checks the declaration of the entry unit before anything runs.
+
+They are not a sandbox. An external unit can call any function and declare `uses nothing`, so a program from someone you do not trust can still do anything that your account can. Search a program for `from "` to find every place where it leaves Nave. Use the operating system's own isolation for untrusted programs.
+
+## Runtime operations
+
+An external unit with the library name `"nave"` calls a runtime operation, as in `from "nave" call read_file`. Programs normally use the standard library instead.
+
+| Operation | Inputs | Result | Capability | Used by |
+| --- | --- | --- | --- | --- |
+| `last_error` | none | Text | nothing | fs, io |
+| `write_console` | Int, Text | Bool | console | io |
+| `read_line` | none | Text | console | io |
+| `read_input` | none | Text | console | io |
+| `read_file` | Text | Text | files | fs |
+| `read_file_hex` | Text | Text | files | fs |
+| `write_file` | Text, Text, Bool | Int | files | fs |
+| `write_file_hex` | Text, Text | Int | files | fs |
+| `file_kind` | Text | Int | files | fs |
+| `file_size` | Text | Int | files | fs |
+| `list_directory` | Text | Text | files | fs |
+| `make_directory` | Text | Bool | files | fs |
+| `remove_path` | Text | Bool | files | fs |
+| `rename_path` | Text, Text | Bool | files | fs |
+| `copy_file` | Text, Text | Bool | files | fs |
+| `open_stream` | Text, Int | Int | files | io |
+| `stream_line` | Int | Text | files | io |
+| `stream_write` | Int, Text | Bool | files | io |
+| `stream_close` | Int | Bool | files | io |
+| `unix_milliseconds` | none | Int | clock | time |
+| `steady_nanoseconds` | none | Int | clock | time |
+| `sleep_milliseconds` | Int | Bool | clock | time |
+| `code_point` | Text | Int | nothing | encoding, json |
+| `from_code_point` | Int | Text | nothing | encoding, json |
+| `is_decimal` | Text | Bool | nothing | json, text |
+| `parse_decimal` | Text | Decimal | nothing | text |
+| `exact_add` | Int, Int | Int | nothing | exact |
+| `exact_multiply` | Int, Int | Int | nothing | exact |
+| `exact_divide` | Int, Int, Int | Int | nothing | exact |
+
+Operations that fail give `""`, `false`, `0` or `-1`. The reason is available from `last_error` until the next operation, so read it in the following statement. The `exact_` operations stop the program instead when the result does not fit an Int. `write_file` takes the path, the text and whether to add to the end. `exact_divide(a, b, places)` gives `a * 10^places / b` with halves rounded to even. `open_stream` takes 0 to read, 1 to replace and 2 to add.
+
+### What is written in Nave
+
+Everything else in `std` is Nave. That includes JSON parsing and writing, Base64, hexadecimal and UTF-8 bytes, dates and their text forms, paths, exact arithmetic apart from the three operations above, and all of `std.text`, `std.math` and `std.collections` except number parsing and the functions from `libm.so.6`. File and stream units in Nave add error messages and result records.
+
+### Where the operations live
+
+`src/operations.hpp` holds one C source for both backends, so they behave the same. The C backend includes it in the program it generates. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. It adds about 7 KB. Programs that use no operation do not contain it.
+
+## Platform support
+
+External units need Linux. On the direct backend they need x86-64 and glibc, version 2.33 or later for runtime operations. Other libraries must be installed on the computer that runs the program. With the C backend they are also needed when it is built, and the compiler in use must accept `-l:NAME`. Other operating systems have not been tested.
+
+## Verification
+
+`tests/test_capabilities.py` checks the rules, files, streams, the console and the clock. `tests/test_libraries.py` compares the encoding, JSON, time, exact, number and mathematics units with Python's implementations on random inputs. Both run every program on both backends. The [benchmark guide](../benchmarks/README.md#libraries-with-effects) records the results and their limits.
