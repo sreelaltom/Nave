@@ -1,0 +1,90 @@
+# Concrete optional values and results until generic records are available.
+export record MaybeInt
+    present: Bool
+    value: Int
+end
+
+export record MaybeText
+    present: Bool
+    value: Text
+end
+
+export record ResultInt
+    ok: Bool
+    value: Int
+    error: Text
+end
+
+export record ResultText
+    ok: Bool
+    value: Text
+    error: Text
+end
+
+export unit SomeInt
+    value: Int
+    out MaybeInt
+    => MaybeInt(true, value)
+end
+
+export unit NoneInt
+    out MaybeInt
+    => MaybeInt(false, 0)
+end
+
+export unit SomeText
+    value: Text
+    out MaybeText
+    => MaybeText(true, value)
+end
+
+export unit NoneText
+    out MaybeText
+    => MaybeText(false, "")
+end
+
+export unit OkInt
+    value: Int
+    out ResultInt
+    => ResultInt(true, value, "")
+end
+
+export unit ErrInt
+    error: Text
+    out ResultInt
+    => ResultInt(false, 0, error)
+end
+
+export unit OkText
+    value: Text
+    out ResultText
+    => ResultText(true, value, "")
+end
+
+export unit ErrText
+    error: Text
+    out ResultText
+    => ResultText(false, "", error)
+end
+
+export unit OrInt
+    item: MaybeInt
+    fallback: Int
+    out Int
+    if item.present
+        => item.value
+    else
+        => fallback
+    end
+end
+
+export unit OrText
+    item: MaybeText
+    fallback: Text
+    out Text
+    if item.present
+        => item.value
+    else
+        => fallback
+    end
+end

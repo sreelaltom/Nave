@@ -1,0 +1,7 @@
+import "../../std/core.nave" as core
+
+unit Main
+    out Int
+    let value = core.SomeInt(42)
+    => core.OrInt(value, 0)
+end
