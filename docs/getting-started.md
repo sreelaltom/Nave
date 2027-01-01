@@ -1,0 +1,250 @@
+# Getting started
+
+This guide takes you from building the compiler to a small program with records, lists and several files. It assumes you have programmed before, in any language.
+
+Every program on this page is compiled and run by the test suite, and its output is checked.
+
+## Install
+
+You need a C++17 compiler and Make on Linux or macOS. From the repository root, run
+
+```sh
+make
+export PATH="$PWD/build:$PATH"
+nave --help
+```
+
+Save the programs below in the repository root, so that imports such as `"std/text.nave"` resolve.
+
+## First program
+
+Save this as `hello.nave`.
+
+```nave
+unit Main
+    out Text
+    => "Hello, world"
+end
+```
+
+Run it with `nave run hello.nave`.
+
+```output
+Hello, world
+```
+
+A program is made of units, which are like functions. `out` gives the type of the result and `=>` returns it. The program starts at `Main` and prints what `Main` returns.
+
+## Inputs
+
+Inputs come first in a unit, one on each line with a type.
+
+```nave
+unit Area
+    width: Int
+    height: Int
+    out Int
+    => width * height
+end
+
+unit Main
+    out Text
+    => "The area is " + toText(Area(3, 4))
+end
+```
+
+```output
+The area is 12
+```
+
+`+` joins two Texts, so the number is converted with `toText` first.
+
+When `Main` has inputs, they come from the command line. With this program saved as `greet.nave`, `nave run greet.nave Alex 3` passes two arguments.
+
+```nave args="Alex 3"
+unit Main
+    name: Text
+    visits: Int
+    out Text
+    => name + " has visited " + toText(visits) + " times"
+end
+```
+
+```output
+Alex has visited 3 times
+```
+
+## Names that hold values
+
+`let` names a value that never changes. `var` names one that `set` can change. The type is inferred from the value.
+
+```nave
+unit Main
+    out Decimal
+    let price = 2.5
+    var total = price * 4
+    set total = total - 1
+    => total
+end
+```
+
+```output
+9
+```
+
+## Decisions
+
+```nave
+unit Describe
+    degrees: Int
+    out Text
+    if degrees < 0 or degrees > 40
+        => "extreme"
+    else if degrees < 15
+        => "cool"
+    end
+    => "warm"
+end
+
+unit Main
+    out List[Text]
+    => [Describe(-3), Describe(10), Describe(22)]
+end
+```
+
+```output
+[extreme, cool, warm]
+```
+
+One `end` closes the whole chain. Every path through a unit must return a value, and the compiler tells you when one does not.
+
+## Lists and loops
+
+```nave
+unit Main
+    out List[Int]
+    var squares = List[Int]()
+    for n in [1, 2, 3, 4]
+        set squares = append(squares, n * n)
+    end
+    => squares
+end
+```
+
+```output
+[1, 4, 9, 16]
+```
+
+`append` returns a new list, so assign the result. An empty list needs its type, as in `List[Int]()`. To count without writing the numbers out, use `RangeInt` from the collections library.
+
+```nave
+import "std/collections.nave" as items
+
+unit Main
+    out Int
+    var total = 0
+    for n in items.RangeInt(1, 101)
+        set total = total + n
+    end
+    => total
+end
+```
+
+```output
+5050
+```
+
+## Records
+
+A record groups named fields. Create one by giving its fields in order.
+
+```nave
+import "std/text.nave" as text
+
+record Book
+    title: Text
+    pages: Int
+end
+
+unit Longest
+    books: List[Book]
+    out Book
+    var best = books[0]
+    for book in books
+        if book.pages > best.pages
+            set best = book
+        end
+    end
+    => best
+end
+
+unit Main
+    out Text
+    let books = [Book("Dune", 612), Book("Emma", 474)]
+    let book = Longest(books)
+    => text.Format("{} has {} pages", [book.title, toText(book.pages)])
+end
+```
+
+```output
+Dune has 612 pages
+```
+
+Records do not change after they are created. To change a field, build a new record.
+
+## Several files
+
+Put shared code in its own file and mark what others may use with `export`. The repository contains this example in `examples/modules`. The file `pricing.nave` holds
+
+```nave
+export record Item
+    name: Text
+    price: Decimal
+end
+
+export unit Total
+    item: Item
+    quantity: Int
+    out Decimal
+    => item.price * quantity
+end
+```
+
+Another file imports it with a path relative to itself and a short name.
+
+```nave
+import "pricing.nave" as pricing
+
+unit Main
+    out Decimal
+    let item = pricing.Item("Tea", 2.5)
+    => pricing.Total(item, 4)
+end
+```
+
+```output
+10
+```
+
+## Check, run and build
+
+```sh
+nave check hello.nave
+nave run hello.nave
+nave build hello.nave -o hello
+./hello
+```
+
+`check` only looks for mistakes. `build` writes a program you can run without Nave. On Linux x86-64, Nave creates it directly. Elsewhere it uses a C compiler.
+
+When something is wrong, the message gives the file and line, such as `hello.nave:3: unknown value nmae`. The [language reference](language.md#error-messages) explains common messages.
+
+## What Nave cannot do yet
+
+Programs cannot read files, use the network or ask for input while running. There are no generic types, and library units exist separately for `Int` and `Text`. The [roadmap](../README.md#development-roadmap) lists what is planned.
+
+## Next steps
+
+- The [language reference](language.md) describes every feature.
+- The [standard library](standard-library.md) lists every unit with an example.
+- The [examples](../examples) directory has complete programs.
