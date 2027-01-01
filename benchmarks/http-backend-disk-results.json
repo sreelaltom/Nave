@@ -1,0 +1,87 @@
+{
+  "machine": "x86_64",
+  "python": {
+    "start_ms": 71.2,
+    "memory_idle_kb": 23236,
+    "memory_peak_kb": 25588,
+    "get_one": {
+      "requests_per_second": 7402,
+      "median_us": 4277,
+      "p99_us": 5384
+    },
+    "get_one_single_client": {
+      "requests_per_second": 9627,
+      "median_us": 101,
+      "p99_us": 148
+    },
+    "list_20": {
+      "requests_per_second": 6162,
+      "median_us": 5265,
+      "p99_us": 6530
+    },
+    "add_and_store": {
+      "requests_per_second": 668,
+      "median_us": 47446,
+      "p99_us": 54086
+    }
+  },
+  "sqlite": "3.46.1",
+  "seconds_per_run": 2,
+  "rounds": 3,
+  "storage": "ext4",
+  "load_generator": "one thread on the same computer, closed loop, keep-alive",
+  "native": {
+    "compile_ms": 18.0,
+    "file_bytes": 116040,
+    "start_ms": 1.3,
+    "memory_idle_kb": 3996,
+    "memory_peak_kb": 9188,
+    "get_one": {
+      "requests_per_second": 49977,
+      "median_us": 638,
+      "p99_us": 730
+    },
+    "get_one_single_client": {
+      "requests_per_second": 29134,
+      "median_us": 33,
+      "p99_us": 49
+    },
+    "list_20": {
+      "requests_per_second": 29272,
+      "median_us": 1081,
+      "p99_us": 1233
+    },
+    "add_and_store": {
+      "requests_per_second": 718,
+      "median_us": 44316,
+      "p99_us": 50632
+    }
+  },
+  "c": {
+    "compile_ms": 2207.7,
+    "file_bytes": 161128,
+    "start_ms": 1.8,
+    "memory_idle_kb": 3948,
+    "memory_peak_kb": 8780,
+    "get_one": {
+      "requests_per_second": 55168,
+      "median_us": 575,
+      "p99_us": 700
+    },
+    "get_one_single_client": {
+      "requests_per_second": 30403,
+      "median_us": 32,
+      "p99_us": 50
+    },
+    "list_20": {
+      "requests_per_second": 33408,
+      "median_us": 924,
+      "p99_us": 1174
+    },
+    "add_and_store": {
+      "requests_per_second": 720,
+      "median_us": 44061,
+      "p99_us": 50342
+    }
+  }
+}

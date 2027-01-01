@@ -1,0 +1,535 @@
+import "core.nave" as core
+import "encoding.nave" as encoding
+
+unit OpenFile
+    path: Text
+    timeout: Int
+    uses files
+    out Int
+    from "nave" call db_open
+end
+
+unit CloseFile
+    id: Int
+    uses files
+    out Bool
+    from "nave" call db_close
+end
+
+unit RunScript
+    id: Int
+    sql: Text
+    uses files
+    out Bool
+    from "nave" call db_script
+end
+
+unit Start
+    id: Int
+    sql: Text
+    uses files
+    out Int
+    from "nave" call db_start
+end
+
+unit BindText
+    id: Int
+    place: Int
+    value: Text
+    uses files
+    out Bool
+    from "nave" call db_bind_text
+end
+
+unit BindHex
+    id: Int
+    place: Int
+    value: Text
+    uses files
+    out Bool
+    from "nave" call db_bind_hex
+end
+
+unit BindInt
+    id: Int
+    place: Int
+    value: Int
+    uses files
+    out Bool
+    from "nave" call db_bind_int
+end
+
+unit BindDecimal
+    id: Int
+    place: Int
+    value: Decimal
+    uses files
+    out Bool
+    from "nave" call db_bind_decimal
+end
+
+unit BindNull
+    id: Int
+    place: Int
+    uses files
+    out Bool
+    from "nave" call db_bind_null
+end
+
+unit Step
+    id: Int
+    uses files
+    out Int
+    from "nave" call db_step
+end
+
+unit ColumnCount
+    id: Int
+    uses files
+    out Int
+    from "nave" call db_columns
+end
+
+unit ColumnName
+    id: Int
+    column: Int
+    uses files
+    out Text
+    from "nave" call db_name
+end
+
+unit CellKind
+    id: Int
+    column: Int
+    uses files
+    out Int
+    from "nave" call db_kind
+end
+
+unit CellText
+    id: Int
+    column: Int
+    uses files
+    out Text
+    from "nave" call db_text
+end
+
+unit CellHex
+    id: Int
+    column: Int
+    uses files
+    out Text
+    from "nave" call db_hex
+end
+
+unit CellInt
+    id: Int
+    column: Int
+    uses files
+    out Int
+    from "nave" call db_int
+end
+
+unit CellDecimal
+    id: Int
+    column: Int
+    uses files
+    out Decimal
+    from "nave" call db_decimal
+end
+
+unit End
+    id: Int
+    uses files
+    out Int
+    from "nave" call db_end
+end
+
+unit NewestId
+    id: Int
+    uses files
+    out Int
+    from "nave" call db_last_id
+end
+
+# The message of the last failed operation, or empty text.
+unit Problem
+    uses nothing
+    out Text
+    from "nave" call last_error
+end
+
+# An open database. Each program can have 16.
+export record Database
+    id: Int
+end
+
+# A value in a statement or a row. kind is int, decimal, text, bytes or null, and says which field counts.
+# text holds hexadecimal digits for bytes.
+export record Value
+    kind: Text
+    number: Int
+    decimal: Decimal
+    text: Text
+end
+
+# values are in the order of columns.
+export record Row
+    columns: List[Text]
+    values: List[Value]
+end
+
+export record ResultDatabase
+    ok: Bool
+    value: Database
+    error: Text
+end
+
+export record ResultRows
+    ok: Bool
+    value: List[Row]
+    error: Text
+end
+
+export unit OfInt
+    value: Int
+    out Value
+    => Value("int", value, 0, "")
+end
+
+export unit OfDecimal
+    value: Decimal
+    out Value
+    => Value("decimal", 0, value, "")
+end
+
+export unit OfText
+    value: Text
+    out Value
+    => Value("text", 0, 0, value)
+end
+
+# SQLite has no Bool, so it stores 1 or 0.
+export unit OfBool
+    value: Bool
+    out Value
+    if value
+        => OfInt(1)
+    end
+    => OfInt(0)
+end
+
+export unit OfBytes
+    bytes: List[Int]
+    out Value
+    => Value("bytes", 0, 0, encoding.ToHex(bytes))
+end
+
+export unit Null
+    out Value
+    => Value("null", 0, 0, "")
+end
+
+# Opens a database file, or creates it. ":memory:" gives an empty database that is not stored.
+# Foreign keys are checked. A statement waits up to 5 seconds for other programs that hold a lock.
+export unit Open
+    path: Text
+    uses files
+    out ResultDatabase
+    let id = OpenFile(path, 5000)
+    if id == 0
+        => ResultDatabase(false, Database(0), path + ": " + Problem())
+    end
+    => ResultDatabase(true, Database(id), "")
+end
+
+# Gives false when the database was closed before.
+export unit Close
+    database: Database
+    uses files
+    out Bool
+    => CloseFile(database.id)
+end
+
+# Runs one or more statements without values, such as CREATE TABLE, BEGIN and COMMIT. Rows are dropped.
+# Never put text from outside into sql. Use Run or Query with values.
+export unit Script
+    database: Database
+    sql: Text
+    uses files
+    out core.ResultBool
+    let ok = RunScript(database.id, sql)
+    if not ok
+        => core.ErrBool(Problem())
+    end
+    => core.OkBool(true)
+end
+
+unit Bind
+    id: Int
+    place: Int
+    value: Value
+    uses files
+    out Bool
+    if value.kind == "int"
+        => BindInt(id, place, value.number)
+    else if value.kind == "decimal"
+        => BindDecimal(id, place, value.decimal)
+    else if value.kind == "text"
+        => BindText(id, place, value.text)
+    else if value.kind == "bytes"
+        => BindHex(id, place, value.text)
+    end
+    => BindNull(id, place)
+end
+
+# Starts a statement with its values. Gives an error or empty text.
+unit Prepare
+    id: Int
+    sql: Text
+    values: List[Value]
+    uses files
+    out Text
+    let wanted = Start(id, sql)
+    if wanted < 0
+        => Problem()
+    else if wanted != size(values)
+        => "the statement needs " + toText(wanted) + " values, not " + toText(size(values))
+    end
+    var place = 0
+    for value in values
+        set place = place + 1
+        let ok = Bind(id, place, value)
+        if not ok
+            => Problem()
+        end
+    end
+    => ""
+end
+
+# Runs to the end and drops rows. Gives an error or empty text.
+unit Finish
+    id: Int
+    uses files
+    out Text
+    let more = Step(id)
+    if more < 0
+        => Problem()
+    else if more == 0
+        => ""
+    end
+    => Finish(id)
+end
+
+# Runs one statement with a value for each ? and gives the number of rows it changed.
+export unit Run
+    database: Database
+    sql: Text
+    values: List[Value]
+    uses files
+    out core.ResultInt
+    let bad = Prepare(database.id, sql, values)
+    if bad != ""
+        do End(database.id)
+        => core.ErrInt(bad)
+    end
+    let failed = Finish(database.id)
+    let changed = End(database.id)
+    if failed != ""
+        => core.ErrInt(failed)
+    end
+    => core.OkInt(changed)
+end
+
+# Text that is not valid in Nave becomes bytes.
+unit Cell
+    id: Int
+    column: Int
+    uses files
+    out Value
+    let kind = CellKind(id, column)
+    if kind == 1
+        let number = CellInt(id, column)
+        => OfInt(number)
+    else if kind == 2
+        let decimal = CellDecimal(id, column)
+        => OfDecimal(decimal)
+    else if kind == 5
+        => Null()
+    else if kind == 3
+        let text = CellText(id, column)
+        if Problem() == ""
+            => OfText(text)
+        end
+    end
+    let hex = CellHex(id, column)
+    => Value("bytes", 0, 0, hex)
+end
+
+unit Cells
+    id: Int
+    columns: List[Text]
+    uses files
+    out List[Value]
+    var values = List[Value]()
+    for name in columns
+        let value = Cell(id, size(values))
+        set values = append(values, value)
+    end
+    => values
+end
+
+unit Names
+    id: Int
+    count: Int
+    names: List[Text]
+    uses files
+    out List[Text]
+    if size(names) == count
+        => names
+    end
+    let name = ColumnName(id, size(names))
+    => Names(id, count, append(names, name))
+end
+
+unit Collect
+    id: Int
+    columns: List[Text]
+    rows: List[Row]
+    uses files
+    out ResultRows
+    let more = Step(id)
+    if more < 0
+        => ResultRows(false, List[Row](), Problem())
+    else if more == 0
+        => ResultRows(true, rows, "")
+    end
+    if size(rows) == 0
+        # A table can change after a statement was prepared, so its columns are known from the first row on.
+        let count = ColumnCount(id)
+        let names = Names(id, count, List[Text]())
+        let first = Cells(id, names)
+        => Collect(id, names, [Row(names, first)])
+    end
+    let values = Cells(id, columns)
+    => Collect(id, columns, append(rows, Row(columns, values)))
+end
+
+# Runs one statement with a value for each ? and gives all its rows. Use LIMIT for large tables.
+export unit Query
+    database: Database
+    sql: Text
+    values: List[Value]
+    uses files
+    out ResultRows
+    let bad = Prepare(database.id, sql, values)
+    if bad != ""
+        do End(database.id)
+        => ResultRows(false, List[Row](), bad)
+    end
+    let rows = Collect(database.id, List[Text](), List[Row]())
+    do End(database.id)
+    => rows
+end
+
+# The id of the row that was inserted last, or 0.
+export unit LastId
+    database: Database
+    uses files
+    out Int
+    => NewestId(database.id)
+end
+
+# The value of a column. A column that the row does not have gives kind "missing".
+export unit ValueOf
+    row: Row
+    column: Text
+    out Value
+    var place = 0
+    for name in row.columns
+        if name == column
+            => row.values[place]
+        end
+        set place = place + 1
+    end
+    => Value("missing", 0, 0, "")
+end
+
+export unit IsNull
+    row: Row
+    column: Text
+    out Bool
+    => ValueOf(row, column).kind == "null"
+end
+
+unit Wrong
+    column: Text
+    value: Value
+    wanted: Text
+    out Text
+    if value.kind == "missing"
+        => column + " is missing"
+    end
+    => column + " is " + value.kind + ", not " + wanted
+end
+
+export unit TextOf
+    row: Row
+    column: Text
+    out core.ResultText
+    let value = ValueOf(row, column)
+    if value.kind != "text"
+        => core.ErrText(Wrong(column, value, "text"))
+    end
+    => core.OkText(value.text)
+end
+
+export unit IntOf
+    row: Row
+    column: Text
+    out core.ResultInt
+    let value = ValueOf(row, column)
+    if value.kind != "int"
+        => core.ErrInt(Wrong(column, value, "int"))
+    end
+    => core.OkInt(value.number)
+end
+
+# Also accepts an int.
+export unit DecimalOf
+    row: Row
+    column: Text
+    out core.ResultDecimal
+    let value = ValueOf(row, column)
+    if value.kind == "int"
+        => core.OkDecimal(value.number)
+    else if value.kind != "decimal"
+        => core.ErrDecimal(Wrong(column, value, "decimal"))
+    end
+    => core.OkDecimal(value.decimal)
+end
+
+# Accepts 1 and 0.
+export unit BoolOf
+    row: Row
+    column: Text
+    out core.ResultBool
+    let value = ValueOf(row, column)
+    if value.kind != "int"
+        => core.ErrBool(Wrong(column, value, "bool"))
+    else if value.number != 0 and value.number != 1
+        => core.ErrBool(column + " is " + toText(value.number) + ", not bool")
+    end
+    => core.OkBool(value.number == 1)
+end
+
+export unit BytesOf
+    row: Row
+    column: Text
+    out encoding.ResultBytes
+    let value = ValueOf(row, column)
+    if value.kind != "bytes"
+        => encoding.ResultBytes(false, List[Int](), Wrong(column, value, "bytes"))
+    end
+    => encoding.FromHex(value.text)
+end

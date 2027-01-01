@@ -7,7 +7,7 @@ Nave programs reach the system and other libraries through external units. This 
 There are three layers.
 
 1. **Ordinary units** are written in Nave and checked completely.
-2. **Runtime operations** are about fifty small functions that come with the compiler. They cover files, the console, sockets, HTTP message framing, clocks and a few text and number operations. The standard library is built on them, and the compiler checks the types and the capability of each one.
+2. **Runtime operations** are about seventy small functions that come with the compiler. They cover files, the console, sockets, HTTP message framing, SQLite databases, clocks and a few text and number operations. The standard library is built on them, and the compiler checks the types and the capability of each one.
 3. **Other libraries** are shared C libraries such as `libm.so.6`. The author of the external unit describes the function, and the compiler trusts the description.
 
 Each external unit states a capability, and every unit that calls it must state it too. `nave context` shows the capabilities of a unit in its contract. See [Capabilities](language.md#capabilities).
@@ -74,7 +74,7 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 
 | Operation | Inputs | Result | Capability | Used by |
 | --- | --- | --- | --- | --- |
-| `last_error` | none | Text | nothing | fs, io, net, http |
+| `last_error` | none | Text | nothing | fs, io, net, http, sqlite |
 | `write_console` | Int, Text | Bool | console | io |
 | `read_line` | none | Text | console | io |
 | `read_input` | none | Text | console | io |
@@ -113,6 +113,25 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `http_receive` | Int, Bool, Int, Int | Bool | network | http |
 | `http_head` | Int | Text | network | http |
 | `http_body` | Int | Text | network | http |
+| `db_open` | Text, Int | Int | files | sqlite |
+| `db_close` | Int | Bool | files | sqlite |
+| `db_script` | Int, Text | Bool | files | sqlite |
+| `db_start` | Int, Text | Int | files | sqlite |
+| `db_bind_text` | Int, Int, Text | Bool | files | sqlite |
+| `db_bind_hex` | Int, Int, Text | Bool | files | sqlite |
+| `db_bind_int` | Int, Int, Int | Bool | files | sqlite |
+| `db_bind_decimal` | Int, Int, Decimal | Bool | files | sqlite |
+| `db_bind_null` | Int, Int | Bool | files | sqlite |
+| `db_step` | Int | Int | files | sqlite |
+| `db_columns` | Int | Int | files | sqlite |
+| `db_name` | Int, Int | Text | files | sqlite |
+| `db_kind` | Int, Int | Int | files | sqlite |
+| `db_text` | Int, Int | Text | files | sqlite |
+| `db_hex` | Int, Int | Text | files | sqlite |
+| `db_int` | Int, Int | Int | files | sqlite |
+| `db_decimal` | Int, Int | Decimal | files | sqlite |
+| `db_end` | Int | Int | files | sqlite |
+| `db_last_id` | Int | Int | files | sqlite |
 | `byte_size` | Text | Int | nothing | http |
 | `code_point` | Text | Int | nothing | encoding, json |
 | `from_code_point` | Int | Text | nothing | encoding, json |
@@ -127,18 +146,20 @@ Operations that fail give `""`, `false`, `0` or `-1`. The reason is available fr
 
 Connections and listeners are numbers that are never used twice, with 0 for a failure. The last input of the receiving, sending, accepting and connecting operations is a time limit in milliseconds, and the one before it in the receiving operations is a size limit in bytes. `http_next(listener, limit)` waits for a complete request on any connection of a listener. `http_receive(connection, headless, limit, timeout)` waits for a response, where `headless` says that the request was `HEAD`. Afterwards `http_head` gives the first line and then a line `name:value` for each header, and `http_body` the decoded body. `http_respond` takes the status line and headers, each ending with a line break, and adds the length and connection headers.
 
+The `db_` operations call the SQLite library, which is loaded when a program opens its first database. They have the capability `files`, because that is what SQLite reads and writes. `db_open` takes the path and the time to wait for a lock in milliseconds. `db_start(database, sql)` begins a statement and gives the number of values it needs. The `db_bind_` operations set a value by its place, counted from 1. `db_step` gives 1 for a row, 0 at the end and -1 for an error, and the operations after it read a column, counted from 0. `db_end` finishes the statement and gives the number of rows changed. Each database has one running statement at most, and keeps the last 16 prepared.
+
 ### What is written in Nave
 
 Everything else in `std` is Nave. For HTTP, the operations find where a message begins and ends, and the library does the rest: requests, responses, headers, status codes, queries, URLs and checks of outgoing headers. Nave code also includes JSON parsing and writing, Base64, hexadecimal and UTF-8 bytes, dates and their text forms, paths, exact arithmetic apart from the three operations above, and all of `std.text`, `std.math` and `std.collections` except number parsing and the functions from `libm.so.6`. File and stream units in Nave add error messages and result records.
 
 ### Where the operations live
 
-`src/operations.hpp` and `src/network.hpp` hold one C source for both backends, so they behave the same. The C backend includes it in the program it generates, with the network part only when it is used. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. Together with the memory management in `src/heap.hpp`, it takes about 37 KB in each program that uses texts, records or lists.
+`src/operations.hpp`, `src/network.hpp` and `src/database.hpp` hold one C source for both backends, so they behave the same. The C backend includes it in the program it generates, with the network and database parts only when they are used. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. Together with the memory management in `src/heap.hpp`, it takes about 18 KB in each program that uses texts, records or lists. The network part adds about 16 KB and the database part about 10 KB to programs that use them.
 
 ## Platform support
 
-External units need Linux. On the direct backend they need x86-64 and glibc, version 2.33 or later for runtime operations. Other libraries must be installed on the computer that runs the program. With the C backend they are also needed when it is built, and the compiler in use must accept `-l:NAME`. Other operating systems have not been tested.
+External units need Linux. On the direct backend they need x86-64 and glibc, version 2.34 or later for programs with texts, records, lists or runtime operations. Other libraries must be installed on the computer that runs the program. With the C backend they are also needed when it is built, and the compiler in use must accept `-l:NAME`. Other operating systems have not been tested.
 
 ## Verification
 
-`tests/test_capabilities.py` checks the rules, files, streams, the console and the clock. `tests/test_network.py` checks sockets, the HTTP library and the example backend with split, pipelined, malformed and randomly damaged messages, slow clients and clients that leave. `tests/test_libraries.py` compares the encoding, URL, JSON, time, exact, number and mathematics units with Python's implementations on random inputs. All three run every program on both backends. The [benchmark guide](../benchmarks/README.md#libraries-with-effects) records the results and their limits.
+`tests/test_capabilities.py` checks the rules, files, streams, the console and the clock. `tests/test_network.py` checks sockets, the HTTP library and the example backend with split, pipelined, malformed and randomly damaged messages, slow clients and clients that leave. `tests/test_sqlite.py` compares the SQLite library with Python's `sqlite3` module, and covers locks, a full database and a process that is killed while it writes. `tests/test_libraries.py` compares the encoding, URL, JSON, time, exact, number and mathematics units with Python's implementations on random inputs. All of them run every program on both backends. The [benchmark guide](../benchmarks/README.md#libraries-with-effects) records the results and their limits.

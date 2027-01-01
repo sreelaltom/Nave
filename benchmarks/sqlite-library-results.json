@@ -1,0 +1,16 @@
+{
+  "runs": 5,
+  "work": "100,000 inserts in one transaction, 100,000 single lookups, one query for all rows",
+  "python": {
+    "median_ms": 1921,
+    "peak_kb": 35800
+  },
+  "native": {
+    "median_ms": 1614,
+    "peak_kb": 33988
+  },
+  "c": {
+    "median_ms": 1392,
+    "peak_kb": 31560
+  }
+}

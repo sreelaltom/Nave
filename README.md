@@ -128,7 +128,7 @@ unit Main
 end
 ```
 
-The [example backend](examples/backend) is a JSON API that keeps tasks in a file. HTTPS is not supported, so a public server needs another server in front of it. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits.
+The [example backend](examples/backend) is a JSON API that keeps tasks in an [SQLite](docs/standard-library.md#sqlite) database. HTTPS is not supported, so a public server needs another server in front of it. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits.
 
 ## AI context
 
@@ -142,7 +142,7 @@ To change one unit or record, ask for its edit context. It contains the source, 
 nave context examples/std/report.nave --unit Row --edit
 ```
 
-Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, time, JSON and exact numbers.
+Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, SQLite, time, JSON and exact numbers.
 
 Without `--edit`, the command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
 
@@ -238,7 +238,8 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 #### Application libraries planned for later milestones
 
 - [x] `std.net`, `std.url` and `std.http` — TCP connections, URLs, and an HTTP server and client.
-- [ ] `db` packages — database drivers and query interfaces using existing libraries where useful.
+- [x] `std.sqlite` — SQLite databases through the existing library.
+- [ ] `db` packages — drivers for database servers such as PostgreSQL.
 - [ ] `web` packages — browser integration and frontend utilities for v0.7.
 - [ ] `ui` packages — desktop interface bindings and application components for v0.8.
 - [ ] Mobile packages — platform integration after the desktop milestone.
@@ -257,7 +258,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 ### v0.6 — Backend applications
 
-- [x] Add a standard library for common backend tasks: HTTP, URLs, JSON, files, time and exact numbers. Databases are listed above.
+- [x] Add a standard library for common backend tasks: HTTP, URLs, JSON, SQLite, files, time and exact numbers.
 - [x] Add HTTP server and API support.
 - [x] Build and test a small [backend example](examples/backend).
 - [x] Benchmark native execution time, memory use and compilation time.

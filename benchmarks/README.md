@@ -63,7 +63,7 @@ After `make`, run `python3 benchmarks/std_libraries.py`. It needs Python, a C co
 
 ### Edit context
 
-After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 317 units passed, including units with capabilities, external units and the example backend. The median edit context was 630 bytes, compared with 6,291 bytes for the file containing the unit.
+After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 364 units passed, including units with capabilities, external units and the example backend. The median edit context was 632 bytes, compared with 6,334 bytes for the file containing the unit.
 
 This shows that the types and contracts are complete. It does not show that an AI edits the unit correctly, and it excludes the language guide that a model needs. Most of these units are small library helpers. Sizes are in bytes because token counts need tiktoken.
 
@@ -83,7 +83,7 @@ On 3,000 random programs, the direct backend printed the values that a Python mo
 
 One Claude Sonnet agent, which was told to use only [docs/ai-guide.md](../docs/ai-guide.md), wrote the eight programs in [guide_trial](guide_trial) without running a compiler. It saw the task descriptions but not the test cases. All eight compiled and passed on the first attempt. After `make`, run `python3 benchmarks/guide_trial.py` to grade them again, or pass a directory of new candidates. See the [recorded results](guide_trial/results.json).
 
-The guide is now 7,150 bytes, and its [library page](../docs/ai-libraries.md) 6,956 bytes, compared with 60,986 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
+The guide is now 7,177 bytes, and its [library page](../docs/ai-libraries.md) 7,883 bytes, compared with 67,324 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
 
@@ -133,25 +133,40 @@ To look for values that are freed too early, about 2,800 random programs on the 
 
 | Measure | Nave, direct backend | Nave, C backend | Python |
 | --- | --- | --- | --- |
-| Read one task | 67,600 requests/s, 0.5 ms | 75,800 requests/s, 0.4 ms | 4,000 requests/s, 5.4 ms |
-| Read one task, one connection | 25,400 requests/s | 41,100 requests/s | 3,700 requests/s |
-| List 20 tasks | 34,400 requests/s, 0.9 ms | 67,600 requests/s, 0.5 ms | 3,000 requests/s, 8.5 ms |
-| Change a task and store the file | 10,300 requests/s, 3.1 ms | 24,700 requests/s, 1.3 ms | 1,600 requests/s, 19.8 ms |
-| Peak memory | 6.7 MB | 6.6 MB | 24.9 MB |
-| Time until it listens | 2 ms | 2 ms | 54 ms |
-| Compilation | 31 ms | 2,790 ms | none |
-| Executable | 104 KB | 152 KB | |
+| Read one task | 41,700 requests/s, 0.7 ms | 42,400 requests/s, 0.7 ms | 7,800 requests/s, 3.9 ms |
+| Read one task, one connection | 24,300 requests/s | 25,100 requests/s | 8,800 requests/s |
+| List 20 tasks | 23,800 requests/s, 1.3 ms | 28,200 requests/s, 1.1 ms | 6,400 requests/s, 4.9 ms |
+| Add a task, database in memory | 9,400 requests/s, 3.3 ms | 10,300 requests/s, 3.0 ms | 7,300 requests/s, 4.3 ms |
+| Add a task, database on a disk | 718 requests/s, 44 ms | 720 requests/s, 44 ms | 668 requests/s, 47 ms |
+| Peak memory | 8.9 MB | 9.1 MB | 25.5 MB |
+| Time until it listens | 1 ms | 2 ms | 70 ms |
+| Compilation | 17 ms | 2,090 ms | none |
+| Executable | 116 KB | 161 KB | |
 
 Times in milliseconds are median latencies. What these figures do not show:
 
+- On a disk, adding a task takes as long as the disk needs to store it, so the language makes almost no difference. The other rows used `tmpfs`, which is memory.
 - Python's `http.server` is a simple server for one process. Frameworks made for production, and other languages, have not been compared.
-- The files were on `tmpfs`, which is memory. On a disk, storing a change takes as long as the disk needs, which is usually most of the time.
-- The client ran on the same computer, so there was no real network. Figures vary between runs. Listing tasks on the C backend gave 42,400 requests per second in another run.
+- The client ran on the same computer, so there was no real network.
+- Figures vary much between runs. In another run on the same day, all three servers were slower, with 20,600, 27,700 and 3,000 requests per second for reading one task.
 - A Nave server uses one processor.
 
-With `--soak 120`, each backend alternated between listing and changing tasks for two minutes and answered about 5 million requests without an error. Memory rose from 6.7 to 7.2 MB (direct) and from 6.6 to 7.0 MB (C), and rose more slowly towards the end. In separate runs it stayed the same over 38,000 connections, and a leak checker found nothing. Runs of several hours have not been tested. See the [recorded results](http-backend-results.json).
+An earlier version of the example kept its tasks in memory and wrote a JSON file after each change. It read one task 67,600 times per second on the direct backend, because it did not ask a database. Adding to it would have become slower with every task, as the whole file was written.
 
-The network operations are part of every direct executable that uses texts, records or lists, so the smallest one grew from 28 to 46 KB. Programs on the C backend contain them only when they are used.
+With `--soak 60`, each backend alternated between reading and adding tasks for a minute and answered about 1.5 million requests without an error. Memory rose from 9.1 to 10.5 MB within the first 20 seconds and then stayed almost the same. Runs of several hours have not been tested. See the results [in memory](http-backend-results.json) and [on a disk](http-backend-disk-results.json).
+
+Direct executables contain the network and database operations only when they use them. The smallest one with a text has 30 KB.
+
+### SQLite library
+
+`python3 benchmarks/sqlite_library.py` runs the same statements with `std.sqlite` and with Python's `sqlite3` module: 100,000 inserts in one transaction, 100,000 single lookups and one query for all rows. These are medians of 5 interleaved runs with the database in memory, including process startup.
+
+| Measure | Nave, direct backend | Nave, C backend | Python |
+| --- | --- | --- | --- |
+| Time | 1.6 s | 1.4 s | 1.9 s |
+| Peak memory | 34 MB | 32 MB | 36 MB |
+
+Most of this time is spent in SQLite itself. Keeping prepared statements reduced the direct backend from 1.9 to 1.5 seconds in an earlier run. See the [recorded results](sqlite-library-results.json).
 
 ### Nave and Python editing comparison
 
