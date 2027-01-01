@@ -14,9 +14,12 @@ type       := "Int" | "Decimal" | "Bool" | "Text" | record-name
 block      := statement*
 statement  := ("let" | "var" | "set") name "=" expression NL
             | "=>" expression NL
-            | "if" expression NL block "else" NL block "end" NL
+            | "if" expression NL block
+              ("else if" expression NL block)* ("else" NL block)? "end" NL
             | "for" name "in" expression NL block "end" NL
-expression := sum (comparison sum)?
+expression := conjunction ("or" conjunction)*
+conjunction := comparison ("and" comparison)*
+comparison := sum (comparator sum)?
 sum        := product (("+" | "-") product)*
 product    := primary (("*" | "/" | "%") primary)*
 primary    := ("+" | "-" | "not") primary | atom postfix*
@@ -25,12 +28,12 @@ call       := name "(" (expression ("," expression)*)? ")"
 list       := "[" expression ("," expression)* "]"
             | type-list "(" (expression ("," expression)*)? ")"
 postfix    := "." name | "[" expression "]"
-comparison := "==" | "!=" | "<" | "<=" | ">" | ">="
+comparator := "==" | "!=" | "<" | "<=" | ">" | ">="
 ```
 
 Names begin with a letter or underscore and continue with letters, digits or underscores. Keywords, type names and the built-in operations `size`, `joinText`, `splitText`, `append`, `toText` and `toInt` are reserved. Numeric literals use base ten, with an optional decimal point or exponent for floating-point values. Text literals use double quotes and the escapes described in the language reference.
 
-Unary operators bind most tightly, followed by multiplication, division and remainder, then addition and subtraction, then comparisons. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
+Unary operators bind most tightly, followed by multiplication, division and remainder, then addition and subtraction, comparisons, `and`, and finally `or`. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
 
 Type annotations use the compact spelling `List[Int]`. See the [language reference](language.md) for behavior.
 

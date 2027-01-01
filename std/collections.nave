@@ -17,8 +17,6 @@ export unit ContainsInt
     for value in values
         if value == item
             => true
-        else
-            let ignored = value
         end
     end
     => false
@@ -52,7 +50,6 @@ export unit IndexOfInt
     for value in values
         if value == item
             => index
-        else
         end
         set index = index + 1
     end
@@ -67,7 +64,6 @@ export unit CountInt
     for value in values
         if value == item
             set count = count + 1
-        else
         end
     end
     => count
@@ -106,12 +102,10 @@ export unit SliceInt
     var result = List[Int]()
     for value in values
         if index >= start
-            if index - start < length
-                set result = append(result, value)
-            else
+            if index - start >= length
                 => result
             end
-        else
+            set result = append(result, value)
         end
         set index = index + 1
     end
@@ -123,8 +117,7 @@ export unit DistinctInt
     out List[Int]
     var result = List[Int]()
     for value in values
-        if ContainsInt(result, value)
-        else
+        if not ContainsInt(result, value)
             set result = append(result, value)
         end
     end
@@ -166,7 +159,6 @@ export unit IndexOfText
     for value in values
         if value == item
             => index
-        else
         end
         set index = index + 1
     end
@@ -181,7 +173,6 @@ export unit CountText
     for value in values
         if value == item
             set count = count + 1
-        else
         end
     end
     => count
@@ -220,12 +211,10 @@ export unit SliceText
     var result = List[Text]()
     for value in values
         if index >= start
-            if index - start < length
-                set result = append(result, value)
-            else
+            if index - start >= length
                 => result
             end
-        else
+            set result = append(result, value)
         end
         set index = index + 1
     end
@@ -237,8 +226,7 @@ export unit DistinctText
     out List[Text]
     var result = List[Text]()
     for value in values
-        if ContainsText(result, value)
-        else
+        if not ContainsText(result, value)
             set result = append(result, value)
         end
     end
@@ -255,7 +243,6 @@ export unit MinimumInt
         for value in values
             if value < best
                 set best = value
-            else
             end
         end
         => core.SomeInt(best)
@@ -272,7 +259,6 @@ export unit MaximumInt
         for value in values
             if value > best
                 set best = value
-            else
             end
         end
         => core.SomeInt(best)
@@ -287,13 +273,11 @@ unit AppendRange
     out List[Int]
     if start >= stop
         => result
+    else if stop - start == 1
+        => append(result, start)
     else
-        if stop - start == 1
-            => append(result, start)
-        else
-            let middle = start + (stop - start) / 2
-            => AppendRange(middle, stop, AppendRange(start, middle, result))
-        end
+        let middle = start + (stop - start) / 2
+        => AppendRange(middle, stop, AppendRange(start, middle, result))
     end
 end
 
@@ -313,15 +297,7 @@ unit MergeInt
     var j = 0
     var result = List[Int]()
     for ignored in ConcatInt(first, second)
-        var useFirst = j == size(second)
-        if i < size(first)
-            if j < size(second)
-                set useFirst = first[i] <= second[j]
-            else
-            end
-        else
-        end
-        if useFirst
+        if j == size(second) or i < size(first) and first[i] <= second[j]
             set result = append(result, first[i])
             set i = i + 1
         else

@@ -149,6 +149,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] `std.math` — min, max, clamp, absolute value, rounding, integer powers, divisors and square root.
 - [x] `std.collections` — searching, slicing, reversing, concatenating and removing duplicates for `Int` and `Text` lists, plus integer ranges, sums, extremes and sorting. Generic operations remain planned.
 - [x] Add the operations these libraries need: division, remainder, list append, text splitting and number conversion.
+- [x] Add `and` and `or`, `else if` chains and optional `else`.
 - [ ] `std.time` — timestamps, durations and elapsed time.
 - [ ] `std.io` — streams and console input and output.
 - [ ] `std.fs` — paths, directories and file operations.

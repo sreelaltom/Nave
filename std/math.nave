@@ -27,12 +27,10 @@ export unit ClampInt
     out Int
     if value < low
         => low
+    else if value > high
+        => high
     else
-        if value > high
-            => high
-        else
-            => value
-        end
+        => value
     end
 end
 
@@ -73,12 +71,10 @@ export unit SignInt
     out Int
     if value > 0
         => 1
+    else if value < 0
+        => -1
     else
-        if value < 0
-            => -1
-        else
-            => 0
-        end
+        => 0
     end
 end
 
@@ -100,14 +96,10 @@ export unit ModInt
     divisor: Int
     out Int
     let rest = value % divisor
-    if rest == 0
-        => 0
+    if rest == 0 or (rest < 0) == (divisor < 0)
+        => rest
     else
-        if (rest < 0) == (divisor < 0)
-            => rest
-        else
-            => rest + divisor
-        end
+        => rest + divisor
     end
 end
 
@@ -140,12 +132,10 @@ unit PowIntStep
     out Int
     if exponent == 0
         => result
+    else if exponent % 2 == 0
+        => PowIntStep(base * base, exponent / 2, result)
     else
-        if exponent % 2 == 0
-            => PowIntStep(base * base, exponent / 2, result)
-        else
-            => PowIntStep(base * base, exponent / 2, result * base)
-        end
+        => PowIntStep(base * base, exponent / 2, result * base)
     end
 end
 
@@ -178,12 +168,10 @@ export unit ClampDecimal
     out Decimal
     if value < low
         => low
+    else if value > high
+        => high
     else
-        if value > high
-            => high
-        else
-            => value
-        end
+        => value
     end
 end
 
@@ -249,12 +237,10 @@ unit PowDecimalStep
     out Decimal
     if exponent == 0
         => result
+    else if exponent % 2 == 0
+        => PowDecimalStep(base * base, exponent / 2, result)
     else
-        if exponent % 2 == 0
-            => PowDecimalStep(base * base, exponent / 2, result)
-        else
-            => PowDecimalStep(base * base, exponent / 2, result * base)
-        end
+        => PowDecimalStep(base * base, exponent / 2, result * base)
     end
 end
 
@@ -282,21 +268,15 @@ unit SqrtStep
     end
 end
 
-# Negative input gives NaN.
+# Negative input gives NaN. Only zero and infinity equal their own half.
 export unit Sqrt
     value: Decimal
     out Decimal
     if value < 0
         => 0.0 / 0.0
+    else if value == value / 2
+        => value
     else
-        if value == 0
-            => value
-        else
-            if value == value / 2
-                => value
-            else
-                => SqrtStep(value, MaxDecimal(value, 1))
-            end
-        end
+        => SqrtStep(value, MaxDecimal(value, 1))
     end
 end

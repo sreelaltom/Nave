@@ -142,6 +142,7 @@ struct X64 {
     }
     void emit_ops(const vector<Op> &input, const std::map<string,int32_t> &slots, Program &p) {
         const auto ops = fold_constants(input);
+        vector<string> joins;
         if (ops.empty()) throw NativeUnsupported("direct backend does not support Text, records or lists");
         for (size_t i=0; i<ops.size(); ++i) {
             const auto &op = ops[i];
@@ -195,6 +196,15 @@ struct X64 {
             if (op.kind == "const" || op.kind == "float") { imm(std::stoull(op.arg)); push(); }
             else if (op.kind == "load") { load(slots.at(op.arg)); push(); }
             else if (op.kind == "text") { text_address(op.arg); push(); }
+            else if (op.kind == "and" || op.kind == "or") {
+                // Keep the left value as the result when it decides the outcome.
+                joins.push_back(fresh());
+                pop(); b({0x50,0x48,0x85,0xc0});
+                condition(op.kind == "and" ? 0x84 : 0x85,joins.back());
+                b({0x59});
+            } else if (op.kind == "end-logic") {
+                label(joins.back()); joins.pop_back();
+            }
             else if (op.kind == "list" || op.kind == "record") aggregate(op.count,op.kind == "list");
             else if (op.kind == "field") {
                 auto sep = op.arg.find(':');
@@ -284,7 +294,7 @@ struct X64 {
                     auto value = Expression(target.body[0].expr,target.body[0].line,
                         parameters,target,p).evaluate();
                     static const std::set<string> pure = {
-                        "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not"};
+                        "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not","and","or","end-logic"};
                     bool eligible = !value.ir.empty() && value.ir.size() <= 16 &&
                         value.type == target.output;
                     for (const auto &part : value.ir) if (!pure.count(part.kind)) eligible = false;
@@ -374,7 +384,7 @@ struct X64 {
             Value v = Expression(s.expr,s.line,env,u,p).evaluate();
             if (s.kind == "let" && !v.ir.empty() && !mentions(body,statement+1,s.name)) {
                 static const std::set<string> pure = {
-                    "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not"};
+                    "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not","and","or","end-logic"};
                 bool removable = true;
                 for (const auto &part : v.ir) if (!pure.count(part.kind)) removable = false;
                 if (removable) continue;
