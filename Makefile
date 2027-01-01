@@ -25,6 +25,7 @@ test: build/nave
 	sh tests/std_text.sh
 	sh tests/std_math_collections.sh
 	sh tests/docs.sh
+	sh tests/doc_examples.sh
 
 clean:
 	rm -rf build
