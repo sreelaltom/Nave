@@ -23,7 +23,7 @@ JSON is an array of objects. Unit objects contain `unit`, `inputs`, `output`, `d
 5. Run relevant examples or tests and recheck affected callers when a contract changes.
 6. Refresh context after editing.
 
-Context covers one file. Imports across files and automatic behavioral summaries remain planned. The [v0.3 benchmark](../benchmarks/README.md) measures context size and provides tasks for evaluating candidate edits.
+Context follows imports across files, as described below. Automatic behavioral summaries remain planned. The [v0.3 benchmark](../benchmarks/README.md) measures context size and provides tasks for evaluating candidate edits.
 
 ## Multi-file context
 

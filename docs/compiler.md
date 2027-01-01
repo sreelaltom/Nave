@@ -56,7 +56,8 @@ nave build examples/modules/main.nave -o app --incremental
 ```
 
 Incremental checking and building are opt-in. A sidecar `.nave-cache` file records a fingerprint of the compiler, options and loaded source graph. Build cache hits also verify the output contents. The compiler still reads and parses the graph on each invocation. Any source change invalidates the whole graph, and a changed graph is checked and rebuilt in full. Remove the sidecar to force a rebuild, including after changing an external C toolchain.
-# Native integer optimizations
+
+## Native integer optimizations
 
 The Linux x86-64 backend folds constant integer and Boolean expressions and removes branches with a constant condition. Both branches are type checked before native emission. Integer folding follows the language's wrapping arithmetic. Decimal expressions, function calls and runtime operations are left intact.
 
