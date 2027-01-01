@@ -123,7 +123,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Allocated values live until program exit. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project and slower native execution than optimized C on one recursive workload.
+The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project and slower native execution than optimized C on one recursive workload.
 
 ## Development roadmap
 
@@ -164,7 +164,7 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 
 - [x] Generate Text operations and record values directly.
 - [x] Generate lists, indexing, loops and mutable locals directly.
-- [x] Add an allocation arena with cleanup at normal program exit.
+- [x] Add an allocation arena with cleanup at normal program exit. It has since been replaced by freeing values during the run.
 - [x] Run supported Linux x86-64 programs without a C compiler.
 - [x] Compare direct output with the C backend and test runtime diagnostics.
 - [x] Report stack overflow in direct executables with a diagnostic.
@@ -216,6 +216,11 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Add runtime support for external operations and evaluate its behavior independently.
 - [x] Add bindings to existing libraries: the C mathematics library in `std.math` and zlib as an example.
 - [x] Document the interoperability model.
+
+#### Memory
+
+- [x] Free values that are no longer used while a program runs, on both backends.
+- [x] Speed up JSON parsing and writing, and measure memory use before and after.
 
 ### v0.6 — Backend applications
 

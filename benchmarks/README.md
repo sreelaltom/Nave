@@ -97,15 +97,35 @@ The documents were 7,020 and 3,605 bytes at the time. The agent's questions, suc
 
 | Workload | Nave, direct backend | Nave, C backend | Python |
 | --- | --- | --- | --- |
-| Parse and write a 330 KB JSON file | 184 ms, 117 MB | 79 ms, 64 MB | 25 ms, 13 MB |
-| 200,000 exact products, rounded and added | 61 ms, 43 MB | 5 ms, 5 MB | 170 ms, 12 MB |
-| Read 200,000 lines | 61 ms, 20 MB | 47 ms, 11 MB | 29 ms, 10 MB |
+| Parse and write a 330 KB JSON file | 48 ms, 15 MB | 31 ms, 14 MB | 48 ms, 13 MB |
+| 200,000 exact products, rounded and added | 39 ms, 8 MB | 8 ms, 5 MB | 321 ms, 12 MB |
+| Read 200,000 lines | 20 ms, 6 MB | 17 ms, 6 MB | 38 ms, 10 MB |
 
-JSON is the weak point. The parser is written in Nave, handles one character at a time and keeps every intermediate value until the program exits, so it uses several hundred bytes of memory for each byte of input. Python's JSON and file code is written in C. Python's `decimal` has no fixed range, while `std.exact` is limited to 64 bits. See the [recorded results](effect-libraries-results.json).
+These figures include the changes described under [Memory](#memory). Python's `decimal` has no fixed range, while `std.exact` is limited to 64 bits. See the [recorded results](effect-libraries-results.json).
 
 The libraries are compared with Python's `json`, `base64`, `datetime`, `decimal`, `fractions` and `math` in `tests/test_libraries.py`, on about 9,000 random inputs for both backends. That covers the computing units. Files, streams, the console and the clock are covered by written cases in `tests/test_capabilities.py`, and disk errors such as a full disk have not been tested.
 
 Programs that use no runtime operation kept the same size, and checking a 3.9 ms example took as long as before. Of 6,000 randomly damaged programs, the compiler accepted the same ones as before, and 960 damaged programs with capabilities and external units caused no crash or memory error.
+
+### Memory
+
+`python3 benchmarks/memory.py OLD_REPOSITORY` compares two compilers, each with its own libraries. Before this change, values stayed until the program ended. These are medians of 9 interleaved runs on one machine, including process startup, with the peak memory of one run.
+
+| Workload | Direct, before | Direct, after | C, before | C, after |
+| --- | --- | --- | --- | --- |
+| Print an argument | 1.1 ms, 1.6 MB | 0.9 ms, 1.6 MB | 0.8 ms, 1.5 MB | 0.8 ms, 1.5 MB |
+| Parse and write a 330 KB JSON file | 206.0 ms, 116.4 MB | 27.9 ms, 14.8 MB | 90.5 ms, 64.0 MB | 17.0 ms, 13.5 MB |
+| Replace a small record 500,000 times | 158.7 ms, 103.3 MB | 29.3 ms, 13.8 MB | 96.0 ms, 63.6 MB | 19.3 ms, 9.9 MB |
+| Keep 200,000 records | 62.1 ms, 40.0 MB | 24.6 ms, 15.1 MB | 34.2 ms, 24.9 MB | 16.9 ms, 14.6 MB |
+| Add to a text 20,000 times | 233.9 ms, 393.6 MB | 18.6 ms, 7.3 MB | 230.7 ms, 393.0 MB | 16.3 ms, 7.2 MB |
+| Sort 50,000 numbers, and 1,000 distinct ones | 147.5 ms, 118.8 MB | 28.3 ms, 8.5 MB | 41.5 ms, 47.0 MB | 14.1 ms, 8.5 MB |
+| Recursive Fibonacci of 30 | 6.9 ms, 1.7 MB | 8.3 ms, 1.6 MB | 3.3 ms, 1.6 MB | 2.9 ms, 1.4 MB |
+
+JSON also gained from a scanner that takes whole strings instead of single characters, so its figures combine two changes. A 100 KB document with 50,000 nested arrays takes 13 MB. Fibonacci allocates almost nothing. Its difference on the direct backend is within the effect of [code placement](#code-placement), and a longer run with 31 showed 11.9 and 12.1 ms. The smallest executable with a text grew from 9,160 to 28,456 bytes on the direct backend, because it now contains the collector and the runtime operations.
+
+The program waits during a collection. The longest wait among two million small steps was 0.3 ms with little in use, and 4 ms (C) to 10 ms (direct) with a million records in use. Programs that run for hours and memory that becomes fragmented have not been tested.
+
+To look for values that are freed too early, about 2,800 random programs on the direct backend, and a tenth of them on the C backend, ran with a collection at every or every seventh opportunity and matched a Python model. The whole test suite also passes with `NAVE_GC_STRESS=40`. Three deliberately broken collectors were detected. This testing found one real error, in which GCC kept only an address calculated from that of a list. The random programs now include that case.
 
 ### Nave and Python editing comparison
 

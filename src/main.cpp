@@ -995,7 +995,7 @@ struct Expression {
         program.used_types.insert(args[0].type);
         Value value{element,args[1].code,convert_ir(args[1],element)};
         return {args[0].type,"n_append_" + mangle(args[0].type) + "(" + args[0].code + ", " + value.code + ")",
-                raw_ir(args[0],value,"append")};
+                raw_ir(args[0],value,primitive(element) && element != "Text" ? "append-number" : "append")};
     }
     Value product() {
         Value a = primary();
@@ -1018,7 +1018,7 @@ struct Expression {
             Value b = product();
             if (op == "+" && a.type == "Text" && b.type == "Text") {
                 unit.needs_runtime = true;
-                a = {"Text","n_concat(" + a.code + ", " + b.code + ")",raw_ir(a,b,"concat")};
+                a = {"Text","n_concat(&n_runtime, " + a.code + ", " + b.code + ")",raw_ir(a,b,"concat")};
                 continue;
             }
             if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text");
@@ -1115,7 +1115,7 @@ string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
             string loop = compile_block(s.yes,inner,u,p,ignored,depth+2,mutable_vars);
             code += pad + "{\n" + pad + "    " + ctype(v.type) + " " + collection + " = " + v.code + ";\n";
             code += pad + "    for (long long " + index + " = 0; " + index + " < " + collection + ".len; ++" + index + ") {\n";
-            code += pad + "        " + ctype(elem) + " n_" + s.name + " = " + collection + ".data[" + index + "];\n";
+            code += pad + "        " + ctype(elem) + " n_" + s.name + " = n_at_" + mangle(v.type) + "(" + collection + ", " + index + ");\n";
             code += loop + pad + "    }\n" + pad + "}\n";
         } else {
             if (v.type != "Bool") fail(s.line,"if requires Bool");
@@ -1128,6 +1128,7 @@ string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
     }
     return code;
 }
+#include "heap.hpp"
 #include "c_runtime.hpp"
 
 struct Mention { string name; bool called; };
@@ -1178,15 +1179,6 @@ string external_code(const Unit &u, const string &signature) {
     return "extern " + results.at(u.code.kind) + " n_ext_" + u.name + "(" + (types.empty() ? "void" : types)
          + ") __asm__(\"" + u.code.symbol + "\");\n" + signature + " {\n    "
          + (u.code.kind == "void" ? call + "; return 1" : "return " + call) + ";\n}\n\n";
-}
-// The runtime operations with a table of the C library functions they call.
-string operations_code() {
-    string code = operations_source() + "static int *n_error_number(void) { return &errno; }\nstatic n_ops n_runtime = {";
-    for (const auto &symbol : operation_symbols) {
-        if (symbol == "__errno_location") code += "n_error_number, ";
-        else code += (symbol.rfind("std",0) == 0 ? "&" : "") + symbol + ", ";
-    }
-    return code + "(void **)&n_allocations, NULL, {NULL}};\n";
 }
 string compile(Program &p) {
     string declarations, bodies;
@@ -1240,7 +1232,7 @@ string compile(Program &p) {
         if (item.second.failed) throw Error("internal error: a mistake in " + item.first + " was not reported");
     TypeEmitter types{p, {}, {}, {}};
     try {
-        return types.emit_all() + "\n" + (external ? operations_code() : "") + declarations + "\n" + bodies;
+        return types.emit_all() + "\n" + (external ? operations_source() : "") + declarations + "\n" + bodies;
     } catch (const SourceError &e) {
         report(e);
         return "";
@@ -1776,7 +1768,7 @@ void save_cache(const fs::path &cache, const string &key, const fs::path &output
 }
 string executable_source(const string &code, const Unit &entry) {
     string s = "#define _DEFAULT_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <string.h>\n";
-    s += code + "\nint main(int argc, char **argv) {\natexit(n_cleanup);\n";
+    s += code + "\nint main(int argc, char **argv) {\nn_start(&n_runtime, __builtin_frame_address(0));\n";
     s += "if (argc != " + std::to_string(entry.inputs.size()+1) +
          ") { fprintf(stderr, \"wrong number of arguments\\n\"); return 2; }\n";
     string args;

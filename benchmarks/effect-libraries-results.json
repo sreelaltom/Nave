@@ -3,44 +3,44 @@
   "includes": "process startup",
   "json_round_trip": {
     "python": {
-      "median_ms": 24.6,
-      "peak_kb": 13308
+      "median_ms": 47.6,
+      "peak_kb": 13492
     },
     "native": {
-      "median_ms": 184.5,
-      "peak_kb": 116836
+      "median_ms": 47.9,
+      "peak_kb": 14836
     },
     "c": {
-      "median_ms": 79.4,
-      "peak_kb": 63848
+      "median_ms": 31.0,
+      "peak_kb": 13648
     }
   },
   "exact_sum": {
     "python": {
-      "median_ms": 170.3,
-      "peak_kb": 11788
+      "median_ms": 320.7,
+      "peak_kb": 11904
     },
     "native": {
-      "median_ms": 61.4,
-      "peak_kb": 42576
+      "median_ms": 39.4,
+      "peak_kb": 7960
     },
     "c": {
-      "median_ms": 4.9,
-      "peak_kb": 4884
+      "median_ms": 8.1,
+      "peak_kb": 5016
     }
   },
   "read_lines": {
     "python": {
-      "median_ms": 28.8,
-      "peak_kb": 9936
+      "median_ms": 37.8,
+      "peak_kb": 9964
     },
     "native": {
-      "median_ms": 61.5,
-      "peak_kb": 20272
+      "median_ms": 19.8,
+      "peak_kb": 5824
     },
     "c": {
-      "median_ms": 47.2,
-      "peak_kb": 10652
+      "median_ms": 16.6,
+      "peak_kb": 5696
     }
   }
 }
