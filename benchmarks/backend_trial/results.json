@@ -8,13 +8,8 @@
   "checks": 334,
   "start_bytes": {
     "nave": 9419,
-    "python": 7434
-  },
-  "library_source_characters_read": {
-    "sonnet-nave-1": 57003,
-    "sonnet-nave-2": 61394,
-    "haiku-nave-1": 32981,
-    "haiku-nave-2": 18457
+    "python": 7434,
+    "nave_try": 8679
   },
   "runs": {
     "sonnet-nave-1": {
@@ -39,7 +34,10 @@
       "agent_tokens": 97955,
       "output_tokens": 21896,
       "tool_uses": 9,
-      "seconds": 121.4
+      "seconds": 121.4,
+      "setup_tokens": 38031,
+      "work_tokens": 59924,
+      "library_source_characters_read": 56855
     },
     "sonnet-nave-2": {
       "first": {
@@ -62,7 +60,10 @@
       "agent_tokens": 100341,
       "output_tokens": 22527,
       "tool_uses": 12,
-      "seconds": 133.4
+      "seconds": 133.4,
+      "setup_tokens": 38033,
+      "work_tokens": 62308,
+      "library_source_characters_read": 61387
     },
     "haiku-nave-1": {
       "first": {
@@ -82,7 +83,10 @@
       "agent_tokens": 139879,
       "output_tokens": 68368,
       "tool_uses": 18,
-      "seconds": 271.9
+      "seconds": 271.9,
+      "setup_tokens": 38053,
+      "work_tokens": 101826,
+      "library_source_characters_read": 32981
     },
     "haiku-nave-2": {
       "first": {
@@ -106,7 +110,10 @@
       "agent_tokens": 132996,
       "output_tokens": 65865,
       "tool_uses": 21,
-      "seconds": 263.7
+      "seconds": 263.7,
+      "setup_tokens": 38057,
+      "work_tokens": 94939,
+      "library_source_characters_read": 18457
     },
     "sonnet-python-1": {
       "first": {
@@ -123,7 +130,9 @@
       "agent_tokens": 63382,
       "output_tokens": 15081,
       "tool_uses": 5,
-      "seconds": 89.4
+      "seconds": 89.4,
+      "setup_tokens": 37925,
+      "work_tokens": 25457
     },
     "sonnet-python-2": {
       "first": {
@@ -140,7 +149,9 @@
       "agent_tokens": 67580,
       "output_tokens": 13541,
       "tool_uses": 5,
-      "seconds": 81.6
+      "seconds": 81.6,
+      "setup_tokens": 37927,
+      "work_tokens": 29653
     },
     "haiku-python-1": {
       "first": {
@@ -157,7 +168,9 @@
       "agent_tokens": 89731,
       "output_tokens": 39894,
       "tool_uses": 11,
-      "seconds": 162.4
+      "seconds": 162.4,
+      "setup_tokens": 37943,
+      "work_tokens": 51788
     },
     "haiku-python-2": {
       "first": {
@@ -174,7 +187,95 @@
       "agent_tokens": 88561,
       "output_tokens": 38187,
       "tool_uses": 11,
-      "seconds": 159.5
+      "seconds": 159.5,
+      "setup_tokens": 37951,
+      "work_tokens": 50610
+    },
+    "sonnet-nave-1-try": {
+      "first": {
+        "compiles": false,
+        "groups_passed": 0,
+        "checks_passed": 0,
+        "problem": [
+          "nave: routes.nave:57: name every input of QueryNumber or none: QueryNumber(request: http.Request, name: Text, fallback: Int, lowest: Int, highest: Int) out core.ResultInt"
+        ]
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 23149,
+      "agent_tokens": 100866,
+      "output_tokens": 19672,
+      "tool_uses": 12,
+      "seconds": 119.4,
+      "setup_tokens": 38237,
+      "work_tokens": 62629,
+      "library_source_characters_read": 48655
+    },
+    "sonnet-nave-2-try": {
+      "first": {
+        "compiles": false,
+        "groups_passed": 0,
+        "checks_passed": 0,
+        "problem": [
+          "nave: routes.nave:82: name every input of store.Page or none: store.Page(database: sqlite.Database, filter: store.Filter, limit: Int, offset: Int) uses files out store.ResultTasks"
+        ]
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 22391,
+      "agent_tokens": 93220,
+      "output_tokens": 17204,
+      "tool_uses": 12,
+      "seconds": 105.5,
+      "setup_tokens": 38235,
+      "work_tokens": 54985,
+      "library_source_characters_read": 39744
+    },
+    "haiku-nave-1-try": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 25625,
+      "agent_tokens": 135338,
+      "output_tokens": 65064,
+      "tool_uses": 24,
+      "seconds": 259.8,
+      "setup_tokens": 38255,
+      "work_tokens": 97083,
+      "library_source_characters_read": 25047
+    },
+    "haiku-nave-2-try": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 26787,
+      "agent_tokens": 142894,
+      "output_tokens": 72218,
+      "tool_uses": 21,
+      "seconds": 291.6,
+      "setup_tokens": 38253,
+      "work_tokens": 104641,
+      "library_source_characters_read": 29883
     }
   }
 }

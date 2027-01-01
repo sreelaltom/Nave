@@ -1,4 +1,3 @@
-import "../../std/core.nave" as core
 import "../../std/http.nave" as http
 import "../../std/json.nave" as json
 import "../../std/sqlite.nave" as sqlite
@@ -25,15 +24,6 @@ unit NotAllowed
     => http.WithHeader(Problem(405, "use " + methods), "Allow", methods)
 end
 
-unit Shown
-    tasks: store.ResultTasks
-    out http.Response
-    if not tasks.ok
-        => Broken()
-    end
-    => http.ReplyJson(200, store.ShowTasks(tasks.value))
-end
-
 # GET /tasks, with ?done=true or ?done=false to select.
 unit ListTasks
     request: http.Request
@@ -41,12 +31,14 @@ unit ListTasks
     uses files
     out http.Response
     let wanted = http.QueryOf(request, "done")
-    if not wanted.present
-        => Shown(store.All(database))
-    else if wanted.value == "true" or wanted.value == "false"
-        => Shown(store.WithState(database, wanted.value == "true"))
+    if wanted.present and wanted.value != "true" and wanted.value != "false"
+        => Problem(400, "done must be true or false")
+    else if wanted.present
+        let selected = try store.WithState(database, wanted.value == "true") else Broken()
+        => http.ReplyJson(200, store.ShowTasks(selected))
     end
-    => Problem(400, "done must be true or false")
+    let tasks = try store.All(database) else Broken()
+    => http.ReplyJson(200, store.ShowTasks(tasks))
 end
 
 # POST /tasks with {"title": "..."}.
@@ -55,19 +47,11 @@ unit CreateTask
     database: sqlite.Database
     uses files
     out http.Response
-    let body = json.Parse(request.body)
-    let title = store.CheckTitle(json.TextAt(body.value, "title"))
-    if not body.ok
-        => Problem(400, body.error)
-    else if not title.ok
-        => Problem(422, title.error)
-    end
-    let id = store.Add(database, title.value)
-    if not id.ok
-        => Broken()
-    end
-    let response = http.ReplyJson(201, store.ShowTask(store.Task(id.value, title.value, false)))
-    => http.WithHeader(response, "Location", "/tasks/" + toText(id.value))
+    let body = try json.Parse(request.body) else Problem(400, error)
+    let title = try store.CheckTitle(json.TextAt(body, "title")) else Problem(422, error)
+    let id = try store.Add(database, title) else Broken()
+    let response = http.ReplyJson(201, store.ShowTask(store.Task(id, title, false)))
+    => http.WithHeader(response, "Location", "/tasks/" + toText(id))
 end
 
 # PUT /tasks/ID with a title, done or both. What is missing stays as it is.
@@ -77,29 +61,17 @@ unit ChangeTask
     task: store.Task
     uses files
     out http.Response
-    let body = json.Parse(request.body)
-    if not body.ok
-        => Problem(400, body.error)
-    end
+    let body = try json.Parse(request.body) else Problem(400, error)
     var changed = task
-    if json.Find(body.value, "title").present
-        let title = store.CheckTitle(json.TextAt(body.value, "title"))
-        if not title.ok
-            => Problem(422, title.error)
-        end
-        set changed = store.Task(changed, title: title.value)
+    if json.Find(body, "title").present
+        let title = try store.CheckTitle(json.TextAt(body, "title")) else Problem(422, error)
+        set changed = store.Task(changed, title: title)
     end
-    if json.Find(body.value, "done").present
-        let done = json.BoolAt(body.value, "done")
-        if not done.ok
-            => Problem(422, "done must be true or false")
-        end
-        set changed = store.Task(changed, done: done.value)
+    if json.Find(body, "done").present
+        let done = try json.BoolAt(body, "done") else Problem(422, "done must be true or false")
+        set changed = store.Task(changed, done: done)
     end
-    let stored = store.Update(database, changed)
-    if not stored.ok
-        => Broken()
-    end
+    do try store.Update(database, changed) else Broken()
     => http.ReplyJson(200, store.ShowTask(changed))
 end
 
@@ -108,29 +80,22 @@ unit RemoveTask
     id: Int
     uses files
     out http.Response
-    let removed = store.Remove(database, id)
-    if not removed.ok
-        => Broken()
-    end
+    do try store.Remove(database, id) else Broken()
     => http.Response(204, List[http.Header](), "")
 end
 
 unit OneTask
     request: http.Request
     database: sqlite.Database
-    id: core.ResultInt
+    name: Text
     uses files
     out http.Response
-    if not id.ok
+    let id = try text.ParseInt(name) else Problem(404, "no such task")
+    let found = try store.Find(database, id) else Broken()
+    if size(found) == 0
         => Problem(404, "no such task")
     end
-    let found = store.Find(database, id.value)
-    if not found.ok
-        => Broken()
-    else if size(found.value) == 0
-        => Problem(404, "no such task")
-    end
-    let task = found.value[0]
+    let task = found[0]
     if request.method == "GET" or request.method == "HEAD"
         => http.ReplyJson(200, store.ShowTask(task))
     else if request.method == "PUT"
@@ -153,7 +118,7 @@ export unit Route
     else if path[0] != "tasks"
         => Problem(404, "not found")
     else if size(path) == 2
-        => OneTask(request, database, text.ParseInt(path[1]))
+        => OneTask(request, database, path[1])
     else if request.method == "GET" or request.method == "HEAD"
         => ListTasks(request, database)
     else if request.method == "POST"

@@ -20,6 +20,7 @@ test: build/nave
 	sh tests/arguments.sh
 	sh tests/operations.sh
 	sh tests/conditions.sh
+	sh tests/failures.sh
 	sh tests/edit_context.sh
 	sh tests/diagnostics.sh
 	sh tests/named_fields.sh

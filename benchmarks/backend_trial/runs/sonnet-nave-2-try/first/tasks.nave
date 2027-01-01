@@ -1,0 +1,378 @@
+import "../../std/collections.nave" as collections
+import "../../std/core.nave" as core
+import "../../std/json.nave" as json
+import "../../std/sqlite.nave" as sqlite
+import "../../std/text.nave" as text
+
+export record Task
+    id: Int
+    title: Text
+    done: Bool
+    priority: Int
+    version: Int
+    tags: List[Text]
+end
+
+# What GET /tasks selects. state is -1 for all tasks, 0 for open ones and 1 for done ones.
+# tag counts only when tagged is true.
+export record Filter
+    search: Text
+    state: Int
+    tagged: Bool
+    tag: Text
+end
+
+export record ResultTasks
+    ok: Bool
+    value: List[Task]
+    error: Text
+end
+
+# Adds a column that a database made by an older version does not have.
+unit AddColumn
+    database: sqlite.Database
+    name: Text
+    definition: Text
+    uses files
+    out core.ResultBool
+    let rows = sqlite.Query(database, "SELECT name FROM pragma_table_info('tasks') WHERE name = ?", [sqlite.OfText(name)])
+    if not rows.ok
+        => core.ErrBool(rows.error)
+    else if size(rows.value) > 0
+        => core.OkBool(true)
+    end
+    => sqlite.Script(database, "ALTER TABLE tasks ADD COLUMN " + name + " " + definition)
+end
+
+unit Prepare
+    database: sqlite.Database
+    uses files
+    out core.ResultBool
+    let columns = "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0"
+    do try sqlite.Script(database, "CREATE TABLE IF NOT EXISTS tasks (" + columns + ")")
+    do try AddColumn(database, "priority", "INTEGER NOT NULL DEFAULT 2")
+    do try AddColumn(database, "version", "INTEGER NOT NULL DEFAULT 1")
+    let tags = "task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY (task_id, tag)"
+    => sqlite.Script(database, "CREATE TABLE IF NOT EXISTS task_tags (" + tags + ")")
+end
+
+# Opens the database, creates the tables when they are missing and updates old ones.
+export unit Open
+    path: Text
+    uses files
+    out sqlite.ResultDatabase
+    let database = try sqlite.Open(path)
+    do try Prepare(database) else sqlite.ResultDatabase(false, database, path + ": " + error)
+    => sqlite.ResultDatabase(true, database, "")
+end
+
+# The tags of a task in ascending order.
+unit TagsOf
+    database: sqlite.Database
+    id: Int
+    uses files
+    out json.ResultTexts
+    let rows = sqlite.Query(database, "SELECT tag FROM task_tags WHERE task_id = ? ORDER BY tag", [sqlite.OfInt(id)])
+    var tags = List[Text]()
+    for row in rows.value
+        set tags = append(tags, sqlite.TextOf(row, "tag").value)
+    end
+    => json.ResultTexts(rows.ok, tags, rows.error)
+end
+
+unit ToTask
+    row: sqlite.Row
+    tags: List[Text]
+    out Task
+    let id = sqlite.IntOf(row, "id").value
+    let title = sqlite.TextOf(row, "title").value
+    let done = sqlite.BoolOf(row, "done").value
+    let priority = sqlite.IntOf(row, "priority").value
+    let version = sqlite.IntOf(row, "version").value
+    => Task(id: id, title: title, done: done, priority: priority, version: version, tags: tags)
+end
+
+unit ToTasks
+    database: sqlite.Database
+    rows: sqlite.ResultRows
+    uses files
+    out ResultTasks
+    var tasks = List[Task]()
+    for row in rows.value
+        let tags = TagsOf(database, sqlite.IntOf(row, "id").value)
+        if not tags.ok
+            => ResultTasks(false, List[Task](), tags.error)
+        end
+        set tasks = append(tasks, ToTask(row, tags.value))
+    end
+    => ResultTasks(rows.ok, tasks, rows.error)
+end
+
+# The condition of a filter, with the values that FilterValues gives.
+unit Matching
+    out Text
+    let search = "instr(lower(title), lower(?)) > 0"
+    let state = "(? < 0 OR done = ?)"
+    let tag = "(? = 0 OR EXISTS (SELECT 1 FROM task_tags WHERE task_id = tasks.id AND tag = ?))"
+    => " WHERE " + search + " AND " + state + " AND " + tag
+end
+
+unit FilterValues
+    filter: Filter
+    out List[sqlite.Value]
+    let search = sqlite.OfText(filter.search)
+    let state = sqlite.OfInt(filter.state)
+    => [search, state, state, sqlite.OfBool(filter.tagged), sqlite.OfText(filter.tag)]
+end
+
+# One page of the tasks that match, in the order of their ids.
+export unit Page
+    database: sqlite.Database
+    filter: Filter
+    limit: Int
+    offset: Int
+    uses files
+    out ResultTasks
+    let sql = "SELECT id, title, done, priority, version FROM tasks" + Matching() + " ORDER BY id LIMIT ? OFFSET ?"
+    let values = append(append(FilterValues(filter), sqlite.OfInt(limit)), sqlite.OfInt(offset))
+    let rows = sqlite.Query(database, sql, values)
+    => ToTasks(database, rows)
+end
+
+# One number from a query that gives it as n.
+unit Number
+    database: sqlite.Database
+    sql: Text
+    values: List[sqlite.Value]
+    uses files
+    out core.ResultInt
+    let rows = sqlite.Query(database, sql, values)
+    if not rows.ok
+        => core.ErrInt(rows.error)
+    end
+    => sqlite.IntOf(rows.value[0], "n")
+end
+
+# The number of tasks that match, on all pages together.
+export unit Count
+    database: sqlite.Database
+    filter: Filter
+    uses files
+    out core.ResultInt
+    => Number(database, "SELECT COUNT(*) AS n FROM tasks" + Matching(), FilterValues(filter))
+end
+
+# One task, or an empty list when there is none with this id.
+export unit Find
+    database: sqlite.Database
+    id: Int
+    uses files
+    out ResultTasks
+    let rows = sqlite.Query(database, "SELECT id, title, done, priority, version FROM tasks WHERE id = ?", [sqlite.OfInt(id)])
+    => ToTasks(database, rows)
+end
+
+unit AddTags
+    database: sqlite.Database
+    id: Int
+    tags: List[Text]
+    uses files
+    out core.ResultInt
+    for tag in tags
+        do try sqlite.Run(database, "INSERT INTO task_tags (task_id, tag) VALUES (?, ?)", [sqlite.OfInt(id), sqlite.OfText(tag)])
+    end
+    => core.OkInt(id)
+end
+
+# Gives the id of the new task. The id and version of task are ignored. Call it in a transaction.
+export unit Add
+    database: sqlite.Database
+    task: Task
+    uses files
+    out core.ResultInt
+    let values = [sqlite.OfText(task.title), sqlite.OfInt(task.priority)]
+    do try sqlite.Run(database, "INSERT INTO tasks (title, priority) VALUES (?, ?)", values)
+    let id = sqlite.LastId(database)
+    => AddTags(database, id, task.tags)
+end
+
+# Stores everything about a task. Call it in a transaction.
+export unit Update
+    database: sqlite.Database
+    task: Task
+    uses files
+    out core.ResultInt
+    let values = [sqlite.OfText(task.title), sqlite.OfBool(task.done), sqlite.OfInt(task.priority), sqlite.OfInt(task.version), sqlite.OfInt(task.id)]
+    do try sqlite.Run(database, "UPDATE tasks SET title = ?, done = ?, priority = ?, version = ? WHERE id = ?", values)
+    do try sqlite.Run(database, "DELETE FROM task_tags WHERE task_id = ?", [sqlite.OfInt(task.id)])
+    => AddTags(database, task.id, task.tags)
+end
+
+# Marks tasks as done and gives the number that were not done before.
+# Gives -1 and changes nothing when an id does not exist. Call it in a transaction.
+export unit Complete
+    database: sqlite.Database
+    ids: List[Int]
+    uses files
+    out core.ResultInt
+    for id in ids
+        let found = try Number(database, "SELECT COUNT(*) AS n FROM tasks WHERE id = ?", [sqlite.OfInt(id)])
+        if found == 0
+            => core.OkInt(-1)
+        end
+    end
+    var total = 0
+    for id in ids
+        let changed = try sqlite.Run(database, "UPDATE tasks SET done = 1, version = version + 1 WHERE id = ? AND done = 0", [sqlite.OfInt(id)])
+        set total = total + changed
+    end
+    => core.OkInt(total)
+end
+
+# Gives the number of tasks removed. Their tags go with them.
+export unit Remove
+    database: sqlite.Database
+    id: Int
+    uses files
+    out core.ResultInt
+    => sqlite.Run(database, "DELETE FROM tasks WHERE id = ?", [sqlite.OfInt(id)])
+end
+
+# A JSON object with the numbers of a query that gives name and n.
+unit Counts
+    rows: List[sqlite.Row]
+    out Text
+    var fields = List[json.Field]()
+    for row in rows
+        let name = sqlite.TextOf(row, "name").value
+        set fields = append(fields, json.Field(name, toText(sqlite.IntOf(row, "n").value)))
+    end
+    => json.Object(fields)
+end
+
+# The JSON of GET /stats.
+export unit Statistics
+    database: sqlite.Database
+    uses files
+    out core.ResultText
+    let sql = "SELECT COUNT(*) AS total, COALESCE(SUM(done), 0) AS done, COALESCE(SUM(priority = 1), 0) AS low, COALESCE(SUM(priority = 2), 0) AS middle, COALESCE(SUM(priority = 3), 0) AS high FROM tasks"
+    let totals = sqlite.Query(database, sql, List[sqlite.Value]())
+    if not totals.ok
+        => core.ErrText(totals.error)
+    end
+    let tags = sqlite.Query(database, "SELECT tag AS name, COUNT(*) AS n FROM task_tags GROUP BY tag ORDER BY tag", List[sqlite.Value]())
+    if not tags.ok
+        => core.ErrText(tags.error)
+    end
+    let row = totals.value[0]
+    let low = json.Field("1", toText(sqlite.IntOf(row, "low").value))
+    let middle = json.Field("2", toText(sqlite.IntOf(row, "middle").value))
+    let high = json.Field("3", toText(sqlite.IntOf(row, "high").value))
+    let total = json.Field("total", toText(sqlite.IntOf(row, "total").value))
+    let done = json.Field("done", toText(sqlite.IntOf(row, "done").value))
+    let priorities = json.Field("by_priority", json.Object([low, middle, high]))
+    => core.OkText(json.Object([total, done, priorities, json.Field("tags", Counts(tags.value))]))
+end
+
+export unit ShowTask
+    task: Task
+    out Text
+    let id = json.Field("id", toText(task.id))
+    let title = json.Field("title", json.Quote(task.title))
+    let done = json.Field("done", toText(task.done))
+    let priority = json.Field("priority", toText(task.priority))
+    let version = json.Field("version", toText(task.version))
+    var tags = List[Text]()
+    for tag in task.tags
+        set tags = append(tags, json.Quote(tag))
+    end
+    => json.Object([id, title, done, priority, json.Field("tags", json.Array(tags)), version])
+end
+
+export unit ShowTasks
+    tasks: List[Task]
+    out Text
+    var shown = List[Text]()
+    for task in tasks
+        set shown = append(shown, ShowTask(task))
+    end
+    => json.Array(shown)
+end
+
+# Checks a title that a client sent.
+export unit CheckTitle
+    title: core.ResultText
+    out core.ResultText
+    let given = try title else core.ErrText("title must be a text")
+    let trimmed = text.Trim(given)
+    if trimmed == "" or size(trimmed) > 200
+        => core.ErrText("title must have 1 to 200 characters")
+    end
+    => core.OkText(trimmed)
+end
+
+# Checks a priority that a client sent.
+export unit CheckPriority
+    priority: core.ResultInt
+    out core.ResultInt
+    let given = try priority else core.ErrInt("priority must be 1, 2 or 3")
+    if given < 1 or given > 3
+        => core.ErrInt("priority must be 1, 2 or 3")
+    end
+    => core.OkInt(given)
+end
+
+unit IsTag
+    tag: Text
+    out Bool
+    if size(tag) < 1 or size(tag) > 20
+        => false
+    end
+    for character in splitText(tag, "")
+        if not text.Contains("abcdefghijklmnopqrstuvwxyz0123456789-", character)
+            => false
+        end
+    end
+    => true
+end
+
+unit BadTags
+    out json.ResultTexts
+    => json.ResultTexts(false, List[Text](), "tags must be at most 10 texts of 1 to 20 characters from a-z, 0-9 and -")
+end
+
+# Checks the tags that a client sent and drops duplicates.
+export unit CheckTags
+    tags: json.ResultTexts
+    out json.ResultTexts
+    let given = try tags else BadTags()
+    var kept = List[Text]()
+    for tag in given
+        if not IsTag(tag)
+            => BadTags()
+        end
+        if not collections.ContainsText(kept, tag)
+            set kept = append(kept, tag)
+            if size(kept) > 10
+                => BadTags()
+            end
+        end
+    end
+    => json.ResultTexts(true, kept, "")
+end
+
+# Whether two lists without duplicates hold the same tags.
+export unit SameTags
+    first: List[Text]
+    second: List[Text]
+    out Bool
+    if size(first) != size(second)
+        => false
+    end
+    for tag in first
+        if not collections.ContainsText(second, tag)
+            => false
+        end
+    end
+    => true
+end

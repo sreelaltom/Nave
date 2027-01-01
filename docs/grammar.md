@@ -17,12 +17,13 @@ kind       := "int" | "unsigned" | "long" | "double" | "text" | "void"
 type       := "Int" | "Decimal" | "Bool" | "Text" | record-name
             | "List[" type "]"
 block      := statement*
-statement  := ("let" | "var" | "set") name "=" expression NL
+statement  := ("let" | "var" | "set") name "=" (expression | attempt) NL
             | "=>" expression NL
-            | "do" expression NL
+            | "do" (expression | attempt) NL
             | "if" expression NL block
               ("else if" expression NL block)* ("else" NL block)? "end" NL
             | "for" name "in" expression NL block "end" NL
+attempt    := "try" expression ("else" expression)?
 expression := conjunction ("or" conjunction)*
 conjunction := comparison ("and" comparison)*
 comparison := sum (comparator sum)?
@@ -45,6 +46,8 @@ Names begin with a letter or underscore and continue with letters, digits or und
 Unary operators bind most tightly, followed by multiplication, division and remainder, then addition and subtraction, comparisons, `and`, and finally `or`. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
 
 The second form of `call` names every input or field. The third copies a record with changes, so its first expression must have that record type. Built-in operations accept the first form only.
+
+An `attempt` returns from the unit when its first expression is a failure. That expression must have a record type with an `ok` or `present` field of type Bool. See [Failures](language.md#failures).
 
 `uses nothing` is for external units only, which always need a `uses` line. `library` is a file name such as `libm.so.6`. See [Capabilities](language.md#capabilities) and [Interoperability](interoperability.md).
 

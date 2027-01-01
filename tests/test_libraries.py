@@ -72,12 +72,12 @@ unit Row
     line: Text
     out Text
     let document = json.Parse(line).value
-    let found = json.TextAt(document, "a").error + "|" + json.IntAt(document, "").error
+    let found = json.TextAt(document, "a").error + "|" + json.IntAt(document, "").error + "|" + json.TextsAt(document, "a").error
     let places = toText(size(json.Children(document, 0))) + toText(json.Find(document, "").present)
     => found + "|" + places + toText(json.Member(document, 0, "a").present)
 end
 """
-        self.assertEqual(self.each(unit, ["{", "x", "[1"]), ["a is missing| is missing|0falsefalse"] * 3)
+        self.assertEqual(self.each(unit, ["{", "x", "[1"]), ["a is missing| is missing|a is missing|0falsefalse"] * 3)
 
     def test_base64_and_hex(self):
         unit = """

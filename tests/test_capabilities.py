@@ -63,7 +63,7 @@ class CapabilityTests(unittest.TestCase):
         self.refuse(make("console, console", "=> 1"), "capability console is given twice")
         self.refuse(make("nothing", "=> 1"), "uses nothing is only for external units")
         self.refuse('import "std/fs.nave" as fs\nunit Main\n    uses files\n    out Int\n    do fs.Remove("x")\n    => 1\nend\n',
-                    "do would ignore a possible failure, use let and check ok")
+                    "do would ignore a possible failure, use do try to return it or let to check ok")
 
     def test_external_rules(self):
         unit = lambda line, out="Int", uses="uses nothing\n    ", first="x: Int": f"unit Main\n    {first}\n    {uses}out {out}\n    {line}\nend\n"

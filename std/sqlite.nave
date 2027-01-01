@@ -265,6 +265,31 @@ export unit Script
     => core.OkBool(true)
 end
 
+# Starts a transaction. Later changes are stored together by Finish, or not at all.
+export unit Begin
+    database: Database
+    uses files
+    out core.ResultBool
+    => Script(database, "BEGIN IMMEDIATE")
+end
+
+# Ends a transaction. Stores its changes when keep is true, and undoes them otherwise or when storing fails.
+export unit Finish
+    database: Database
+    keep: Bool
+    uses files
+    out core.ResultBool
+    if not keep
+        => Script(database, "ROLLBACK")
+    end
+    let stored = Script(database, "COMMIT")
+    if not stored.ok
+        # SQLite may have undone the changes itself, so the result does not matter.
+        let undone = Script(database, "ROLLBACK")
+    end
+    => stored
+end
+
 unit Bind
     id: Int
     place: Int
@@ -308,7 +333,7 @@ unit Prepare
 end
 
 # Runs to the end and drops rows. Gives an error or empty text.
-unit Finish
+unit Drain
     id: Int
     uses files
     out Text
@@ -318,7 +343,7 @@ unit Finish
     else if more == 0
         => ""
     end
-    => Finish(id)
+    => Drain(id)
 end
 
 # Runs one statement with a value for each ? and gives the number of rows it changed.
@@ -333,7 +358,7 @@ export unit Run
         do End(database.id)
         => core.ErrInt(bad)
     end
-    let failed = Finish(database.id)
+    let failed = Drain(database.id)
     let changed = End(database.id)
     if failed != ""
         => core.ErrInt(failed)

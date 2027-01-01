@@ -82,7 +82,7 @@ bool identifier(const string &s) {
     if (s.empty() || !ident_start(s[0])) return false;
     return std::all_of(s.begin(), s.end(), ident_char);
 }
-const std::set<string> reserved = {"unit","out","end","let","if","else","uses",
+const std::set<string> reserved = {"unit","out","end","let","if","else","uses","try",
                                   "true","false","not","and","or","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","splitText","append","toText","toInt","import","export","as"};
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
@@ -929,6 +929,7 @@ struct Expression {
                 unit.deps.insert(t);
                 return {target.output,code + ")",ir,t == unit.name,inputs};
             }
+            if (t == "try") fail(line,"try must start the right side of let, var, set or do");
             auto it = env.find(t);
             if (it == env.end())
                 fail(line,"unknown value " + t + (peek() == "." ? ", import a file as " + t + " if it is a module" : ""));
@@ -1088,12 +1089,96 @@ struct Expression {
         return result;
     }
 };
-string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
+// The value of a type that holds nothing, as an expression.
+string empty_value(const string &type, const Program &p) {
+    if (type == "Text") return "\"\"";
+    if (type == "Bool") return "false";
+    if (primitive(type)) return "0";
+    if (list_type(type)) return type + "()";
+    string values;
+    for (const auto &field : p.records.at(type).fields)
+        values += (values.empty() ? "" : ", ") + empty_value(field.second,p);
+    return type + "(" + values + ")";
+}
+bool has_field(const Program &p, const string &type, const string &name, const string &wanted) {
+    auto record = p.records.find(type);
+    if (record == p.records.end()) return false;
+    for (const auto &field : record->second.fields)
+        if (field.first == name && (wanted.empty() || field.second == wanted)) return true;
+    return false;
+}
+// Position of a word outside text literals that is not a field or argument name, or npos.
+size_t find_word(const string &text, const string &word) {
+    for (size_t i=0; i<text.size();) {
+        if (text[i] == '"') {
+            for (++i; i < text.size() && text[i] != '"'; ++i) if (text[i] == '\\') ++i;
+            ++i;
+        } else if (ident_char(text[i])) {
+            size_t start = i++;
+            while (i < text.size() && ident_char(text[i])) ++i;
+            size_t next = i;
+            while (next < text.size() && text[next] == ' ') ++next;
+            bool label = next < text.size() && text[next] == ':';
+            if (text.substr(start,i-start) == word && !label && (!start || text[start-1] != '.')) return start;
+        } else ++i;
+    }
+    return string::npos;
+}
+bool tries(const Stmt &s) {
+    return s.kind != "if" && s.kind != "for" && s.expr.rfind("try",0) == 0 && (s.expr.size() == 3 || !ident_char(s.expr[3]));
+}
+// Replace a statement with try by the let, if and return that it stands for.
+vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
+    if (s.kind == "return") fail(s.line,"=> cannot use try, return the result itself or take its value with let first");
+    string call = trim(s.expr.substr(3)), otherwise;
+    auto split = find_word(call,"else");
+    bool answers = split != string::npos;
+    if (answers) {
+        otherwise = trim(call.substr(split+4));
+        call = trim(call.substr(0,split));
+        if (otherwise.empty()) fail(s.line,"else after try needs the value to return");
+    }
+    if (call.empty()) fail(s.line,"try needs a call that can fail");
+    string type = Expression(call,s.line,env,u,p).evaluate().type;
+    string test = has_field(p,type,"ok","Bool") ? "ok" : has_field(p,type,"present","Bool") ? "present" : "";
+    if (test.empty()) fail(s.line,"try needs a record with an ok or present field, got " + type);
+    // No program can declare a name like this.
+    string result = "__nave_m_try" + std::to_string(p.temp_id++);
+    Stmt check{"if","","not " + result + "." + test,s.line,{},{}};
+    bool explains = has_field(p,type,"error","Text");
+    if (answers) {
+        if (explains && find_word(otherwise,"error") != string::npos)
+            check.yes.push_back({"let","error",result + ".error",s.line,{},{}});
+        check.yes.push_back({"return","",otherwise,s.line,{},{}});
+    } else {
+        if (test != "ok" || !explains) fail(s.line,"try needs else here, because " + type + " has no ok and error to pass on");
+        if (!has_field(p,u.output,"ok","Bool") || !has_field(p,u.output,"error","Text"))
+            fail(s.line,"try needs else here, because " + u.output + " has no ok and error to pass the failure on");
+        string failure = result;
+        if (type != u.output) {
+            failure.clear();
+            for (const auto &field : p.records.at(u.output).fields)
+                failure += (failure.empty() ? "" : ", ") + (field.first == "ok" ? "false" : field.first == "error" ? result + ".error" : empty_value(field.second,p));
+            failure = u.output + "(" + failure + ")";
+        }
+        check.yes.push_back({"return","",failure,s.line,{},{}});
+    }
+    vector<Stmt> steps{{"let",result,call,s.line,{},{}},check};
+    if (s.kind != "do") steps.push_back({s.kind,s.name,result + (has_field(p,type,"value","") ? ".value" : ""),s.line,{},{}});
+    return steps;
+}
+string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                      bool &returned, int depth, std::set<string> mutable_vars = {}) {
     string code, pad(depth * 4,' ');
     returned = false;
-    for (const auto &s : body) {
-        if (returned) fail(s.line,"unreachable statement");
+    for (size_t at = 0; at < body.size(); ++at) {
+        if (returned) fail(body[at].line,"unreachable statement");
+        if (tries(body[at])) {
+            auto steps = expand_try(body[at],env,u,p);
+            body.erase(body.begin() + static_cast<std::ptrdiff_t>(at));
+            body.insert(body.begin() + static_cast<std::ptrdiff_t>(at),steps.begin(),steps.end());
+        }
+        auto &s = body[at];
         Expression expression(s.expr,s.line,env,u,p);
         Value v = expression.evaluate();
         p.used_types.insert(v.type);
@@ -1113,7 +1198,7 @@ string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
             if (record != p.records.end())
                 for (const auto &field : record->second.fields)
                     if (field.first == "ok" && field.second == "Bool")
-                        fail(s.line,"do would ignore a possible failure, use let and check ok");
+                        fail(s.line,"do would ignore a possible failure, use do try to return it or let to check ok");
             code += pad + "(void)(" + v.code + ");\n";
         } else if (s.kind == "return") {
             if (!compatible(v.type,u.output)) fail(s.line,"expected " + u.output + ", got " + v.type);
