@@ -336,7 +336,7 @@ struct Program {
         while (!at_boundary()) {
             const string &text = lines[pos].text;
             auto colon = text.find(':');
-            if (colon == string::npos || text.rfind("=>",0) == 0) break;
+            if (colon == string::npos || text.rfind("=>",0) == 0 || text.find('(') < colon) break;
             Line p = lines[pos++];
             string n = trim(p.text.substr(0,colon)), t = trim(p.text.substr(colon+1));
             name_check(n,p.number);
@@ -518,7 +518,7 @@ struct Expression {
                     while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) ++i;
                     if (digits == i) fail(line,"invalid exponent");
                 }
-            } else if (string("+-*/%(),<>=![].").find(c) != string::npos) {
+            } else if (string("+-*/%(),:<>=![].").find(c) != string::npos) {
                 if (i < s.size() && s[i] == '=' && string("<>!=").find(c) != string::npos) ++i;
             } else fail(line,"unexpected expression character");
             tokens.push_back({s.substr(start,i-start)});
@@ -558,6 +558,131 @@ struct Expression {
             code += items[i].code;
         }
         return {type,code + "})",ir};
+    }
+    // shown is the name an argument ends with, as in hours or user.hours. It is
+    // empty for other expressions.
+    struct Argument { string name; Value value; string shown; };
+    vector<Argument> arguments() {
+        vector<Argument> result;
+        if (take(")")) return result;
+        do {
+            Argument argument;
+            if (identifier(peek()) && tokens[pos+1].text == ":") {
+                argument.name = peek();
+                pos += 2;
+            }
+            size_t start = pos;
+            argument.value = compare();
+            bool plain = true;
+            for (size_t i=start; i<pos; ++i)
+                plain = plain && ((i-start) % 2 ? tokens[i].text == "." : identifier(tokens[i].text));
+            if (plain) argument.shown = tokens[pos-1].text;
+            result.push_back(std::move(argument));
+        } while (take(","));
+        expect(")");
+        return result;
+    }
+    using Fields = vector<std::pair<string,string>>;
+    size_t find_named(const Argument &argument, const Fields &fields, const string &owner,
+                      const string &noun, const string &contract) {
+        for (size_t i=0; i<fields.size(); ++i) if (fields[i].first == argument.name) return i;
+        fail(line,owner + " has no " + noun + " " + argument.name + ": " + contract);
+    }
+    void check_argument(const Value &value, const std::pair<string,string> &field, const string &owner, const string &noun) {
+        if (!compatible(value.type,field.second))
+            fail(line,owner + " " + noun + " " + field.first + " expects " + field.second + ", got " + value.type);
+    }
+    // Put arguments in declaration order. Either all or none of them are named.
+    vector<Value> match(const vector<Argument> &given, const Fields &fields, const string &owner,
+                        const string &noun, const string &contract) {
+        size_t named = std::count_if(given.begin(),given.end(),[](const Argument &a) { return !a.name.empty(); });
+        if (named && named != given.size()) fail(line,"name every " + noun + " of " + owner + " or none: " + contract);
+        vector<Value> result(fields.size());
+        if (!named) {
+            if (given.size() != fields.size())
+                fail(line,owner + " expects " + counted(fields.size(),noun) + ", got " + std::to_string(given.size()) + ": " + contract);
+            for (size_t i=0; i<given.size(); ++i) {
+                check_argument(given[i].value,fields[i],owner,noun);
+                result[i] = given[i].value;
+            }
+            check_order(given,fields,contract);
+            return result;
+        }
+        vector<bool> seen(fields.size());
+        for (const auto &argument : given) {
+            size_t i = find_named(argument,fields,owner,noun,contract);
+            if (seen[i]) fail(line,noun + " " + argument.name + " is given twice");
+            seen[i] = true;
+            check_argument(argument.value,fields[i],owner,noun);
+            result[i] = argument.value;
+        }
+        string missing;
+        for (size_t i=0; i<fields.size(); ++i) if (!seen[i]) missing += (missing.empty() ? "" : ", ") + fields[i].first;
+        if (!missing.empty()) fail(line,owner + " is missing " + noun + " " + missing + ": " + contract);
+        return result;
+    }
+    // Values named like each other's positions, as in Size(height, width) for
+    // Size(width, height), have correct types but are probably swapped.
+    void check_order(const vector<Argument> &given, const Fields &fields, const string &contract) {
+        auto position = [&](const string &name) {
+            for (size_t i=0; i<fields.size(); ++i) if (fields[i].first == name) return i;
+            return fields.size();
+        };
+        for (size_t i=0; i<given.size(); ++i) {
+            size_t next = position(given[i].shown);
+            if (next == i) continue;
+            string names = given[i].shown;
+            for (size_t steps=0; next < fields.size() && next != i && steps < fields.size(); ++steps) {
+                names += " and " + given[next].shown;
+                next = position(given[next].shown);
+            }
+            if (next == i) fail(line,names + " look swapped, reorder them or name the arguments: " + contract);
+        }
+    }
+    Value construct(const Record &record) {
+        const string &t = record.name;
+        vector<Argument> given = arguments();
+        if (record.broken) give_up(line);
+        const Fields &fields = record.fields;
+        const string contract = t + signature(fields);
+        program.used_types.insert(t);
+        track_type(unit,t,program);
+        unit.needs_runtime = true;
+        vector<string> types;
+        for (const auto &field : fields) types.push_back(field.second);
+        bool copy = given.size() > 1 && given[0].name.empty() && given[0].value.type == t
+                 && std::all_of(given.begin()+1,given.end(),[](const Argument &a) { return !a.name.empty(); });
+        if (!copy) {
+            auto args = match(given,fields,t,"field",contract);
+            string code = "(" + ctype(t) + "){";
+            for (size_t i=0; i<args.size(); ++i) code += (i ? ", " : "") + args[i].code;
+            return {t,code + "}",aggregate_ir(args,types,"record",t)};
+        }
+        // Copy the first argument with the named fields changed. It is evaluated
+        // once and stays on the stack below the new fields until they are stored.
+        vector<const Value *> changes(fields.size());
+        for (size_t i=1; i<given.size(); ++i) {
+            size_t field = find_named(given[i],fields,t,"field",contract);
+            if (changes[field]) fail(line,"field " + given[i].name + " is given twice");
+            check_argument(given[i].value,fields[field],t,"field");
+            changes[field] = &given[i].value;
+        }
+        const Value &base = given[0].value;
+        string old = "g_tmp_old_" + std::to_string(program.temp_id++);
+        string code = "__extension__ ({ " + ctype(t) + " " + old + " = " + base.code + "; (" + ctype(t) + "){";
+        vector<Op> ir = base.ir;
+        bool native = !ir.empty();
+        for (size_t i=0; i<fields.size(); ++i) {
+            code += (i ? ", " : "") + (changes[i] ? changes[i]->code : old + ".f_" + fields[i].first);
+            if (!changes[i]) { ir.push_back({"old-field",std::to_string(i),i}); continue; }
+            auto part = convert_ir(*changes[i],types[i]);
+            native = native && !part.empty();
+            ir.insert(ir.end(),part.begin(),part.end());
+        }
+        ir.push_back({"record",t,fields.size()});
+        ir.push_back({"drop-old",""});
+        if (!native) ir.clear();
+        return {t,"(" + code + "}; }))",ir};
     }
     Value primary() {
         Value v = atom();
@@ -664,52 +789,21 @@ struct Expression {
                     fail(line,"size requires Text or List");
                 }
                 auto rec = program.records.find(t);
-                if (rec != program.records.end()) {
-                    vector<Value> args;
-                    if (!take(")")) {
-                        do { args.push_back(compare()); } while (take(","));
-                        expect(")");
-                    }
-                    if (rec->second.broken) give_up(line);
-                    const auto &fields = rec->second.fields;
-                    if (args.size() != fields.size())
-                        fail(line,t + " expects " + counted(fields.size(),"field") + ", got " + std::to_string(args.size())
-                             + ": " + t + signature(fields));
-                    string code = "(" + ctype(t) + "){";
-                    for (size_t i = 0; i < args.size(); ++i) {
-                        if (!compatible(args[i].type,fields[i].second)) fail(line,t + " field " + fields[i].first + " expects " + fields[i].second + ", got " + args[i].type);
-                        if (i) code += ", ";
-                        code += args[i].code;
-                    }
-                    program.used_types.insert(t);
-                    track_type(unit,t,program);
-                    unit.needs_runtime = true;
-                    vector<string> types;
-                    for (const auto &field : fields) types.push_back(field.second);
-                    return {t,code + "}",aggregate_ir(args,types,"record",t)};
-                }
+                if (rec != program.records.end()) return construct(rec->second);
                 auto it = program.units.find(t);
                 if (it == program.units.end()) fail(line,"unknown unit " + t);
                 Unit &target = it->second;
-                vector<Value> args;
-                if (!take(")")) {
-                    do { args.push_back(compare()); } while (take(","));
-                    expect(")");
-                }
+                vector<Argument> given = arguments();
                 if (target.broken) give_up(line);
-                if (args.size() != target.inputs.size())
-                    fail(line,t + " expects " + counted(target.inputs.size(),"argument") + ", got " + std::to_string(args.size())
-                         + ": " + t + signature(target.inputs) + " out " + target.output);
+                auto args = match(given,target.inputs,t,"input",t + signature(target.inputs) + " out " + target.output);
                 string code = "u_" + t + "(";
                 vector<Op> ir;
                 bool native = true;
                 for (size_t i = 0; i < args.size(); ++i) {
-                    const string &expected = target.inputs[i].second;
-                    if (!compatible(args[i].type,expected)) fail(line,t + " input " + target.inputs[i].first + " expects " + expected + ", got " + args[i].type);
                     if (i) code += ", ";
                     code += args[i].code;
                     if (args[i].ir.empty()) native = false;
-                    auto arg_ir = convert_ir(args[i],expected);
+                    auto arg_ir = convert_ir(args[i],target.inputs[i].second);
                     ir.insert(ir.end(),arg_ir.begin(),arg_ir.end());
                 }
                 if (native) ir.push_back({"call",t});
@@ -924,7 +1018,8 @@ string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
 #include "c_runtime.hpp"
 
 struct Mention { string name; bool called; };
-// Names in a line outside text literals, except fields after a dot.
+// Names in a line outside text literals, except fields after a dot and names
+// before a colon.
 vector<Mention> mentions(const string &text) {
     vector<Mention> found;
     for (size_t i=0; i<text.size();) {
@@ -936,7 +1031,8 @@ vector<Mention> mentions(const string &text) {
             while (i < text.size() && ident_char(text[i])) ++i;
             size_t next = i;
             while (next < text.size() && std::isspace(static_cast<unsigned char>(text[next]))) ++next;
-            if (!start || text[start-1] != '.')
+            bool label = next < text.size() && text[next] == ':';
+            if (!label && (!start || text[start-1] != '.'))
                 found.push_back({text.substr(start,i-start),next < text.size() && text[next] == '('});
         } else ++i;
     }

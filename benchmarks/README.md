@@ -73,11 +73,17 @@ One agent wrote a payroll report and a bank ledger in Nave, then made four later
 
 The two runs are not a controlled comparison. The first agent had written the programs, the task wording differed, and the second run is one attempt by one model. The programs were checked by hand with additional inputs and are not stored in the repository.
 
+### Named arguments and record copies
+
+Copying a five-field record with one change took as long as listing all five fields, at 371 ms against 371 ms on the direct backend and 45 ms on the C backend for three million copies. These are medians of 25 interleaved runs of one small loop on one machine, including process startup. Checking a 233-line program took 4.8 ms, compared with 4.7 ms before the change.
+
+On 3,000 random programs, the direct backend printed the values that a Python model predicted, and the C backend did so on a sample of 600. Of 6,000 randomly damaged programs, the compiler accepted the same ones as before. None of this shows that an AI makes fewer mistakes with names. That has not been measured.
+
 ### AI guide trial
 
 One Claude Sonnet agent, which was told to use only [docs/ai-guide.md](../docs/ai-guide.md), wrote the eight programs in [guide_trial](guide_trial) without running a compiler. It saw the task descriptions but not the test cases. All eight compiled and passed on the first attempt. After `make`, run `python3 benchmarks/guide_trial.py` to grade them again, or pass a directory of new candidates. See the [recorded results](guide_trial/results.json).
 
-The guide is 5,771 bytes, compared with 27,858 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
+The guide is 5,956 bytes, compared with 30,384 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
 

@@ -151,7 +151,8 @@ struct Modules {
                 while (i < text.size() && ident_char(text[i])) ++i;
                 string name = text.substr(start,i-start);
                 bool after_dot = start > 0 && text[start-1] == '.';
-                if (!after_dot && files[id].imports.count(name) && i < text.size() && text[i] == '.') {
+                bool import = files[id].imports.count(name) || files[id].failed_imports.count(name);
+                if (!after_dot && import && i < text.size() && text[i] == '.') {
                     size_t member = ++i;
                     while (i < text.size() && ident_char(text[i])) ++i;
                     if (member == i) fail(line,"expected imported name");
@@ -183,7 +184,8 @@ struct Modules {
         if (clean.rfind("unit ",0) == 0) return "unit " + resolve_or_keep(id,trim(clean.substr(5)),line);
         if (clean.rfind("record ",0) == 0) return "record " + resolve_or_keep(id,trim(clean.substr(7)),line);
         auto colon = clean.find(':');
-        if (colon != string::npos && clean.find('"') == string::npos)
+        // A colon inside an expression names an argument instead.
+        if (colon != string::npos && identifier(trim(clean.substr(0,colon))) && clean.find('"') == string::npos)
             return trim(clean.substr(0,colon)) + ": " + type_name(id,trim(clean.substr(colon+1)),line);
         if (clean.rfind("out ",0) == 0) return "out " + type_name(id,trim(clean.substr(4)),line);
         return expression(id,clean,line);

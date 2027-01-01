@@ -11,6 +11,7 @@ Programs followed by an output block are run by the test suite, which checks the
 - [Text](#text)
 - [Lists](#lists)
 - [Records](#records)
+- [Named arguments](#named-arguments)
 - [Local values](#local-values)
 - [Conditions](#conditions)
 - [Loops and recursion](#loops-and-recursion)
@@ -30,7 +31,7 @@ Names begin with a letter or underscore and continue with letters, digits or und
 
 ## Units
 
-A unit declares its inputs, its output type after `out`, and its body. `=>` returns a value. Calls use positional arguments in declaration order.
+A unit declares its inputs, its output type after `out`, and its body. `=>` returns a value. Calls give the inputs in declaration order or [by name](#named-arguments).
 
 ```nave
 # Comments directly above a unit appear in its AI context.
@@ -211,7 +212,70 @@ end
 {name: Alex, age: 25, address: {city: Kochi}}
 ```
 
-Create a record by calling its name with all fields in order. Read a field with `value.field`, which can be chained as in `user.address.city`. Fields cannot be changed, so build a new record instead. Records cannot contain themselves, directly or through other records or lists, and cannot be compared with `==`.
+Create a record by calling its name with all fields, in order or [by name](#named-arguments). Read a field with `value.field`, which can be chained as in `user.address.city`. Fields cannot be changed, so [copy the record](#copying-a-record-with-changes) instead. Records cannot contain themselves, directly or through other records or lists, and cannot be compared with `==`.
+
+### Copying a record with changes
+
+Give an existing record first, then the fields that differ by name. The other fields keep their values, and the original record is unchanged.
+
+```nave
+record Account
+    owner: Text
+    balance: Int
+    frozen: Bool
+end
+
+unit Deposit
+    account: Account
+    amount: Int
+    out Account
+    => Account(account, balance: account.balance + amount)
+end
+
+unit Main
+    out List[Account]
+    let first = Account("Asha", 100, false)
+    => [first, Deposit(first, 50), Account(Deposit(first, 5), frozen: true)]
+end
+```
+
+```output
+[{owner: Asha, balance: 100, frozen: false}, {owner: Asha, balance: 150, frozen: false}, {owner: Asha, balance: 105, frozen: true}]
+```
+
+A copy keeps working when a field is added to the record. The first value may be any expression of the record's type and is evaluated once. To change a field of a nested record, copy both, as in `User(user, address: Address(user.address, city: "Kochi"))`.
+
+## Named arguments
+
+Unit inputs and record fields can be given by name, in any order.
+
+```nave
+record Shift
+    hours: Int
+    rate: Int
+end
+
+unit Pay
+    shift: Shift
+    bonus: Int
+    out Int
+    => shift.hours * shift.rate + bonus
+end
+
+unit Main
+    out Int
+    let shift = Shift(rate: 20, hours: 8)
+    => Pay(shift, 5) + Pay(bonus: 1, shift: shift)
+end
+```
+
+```output
+326
+```
+
+Name every argument or none. Only a record copy combines the two forms. The values are evaluated in declaration order, whatever order they are written in. Built-in operations and lists do not accept names.
+
+Use names when neighbouring inputs have the same type, since the compiler cannot see that two such values are in the wrong order. It reports one common case. When plain values have the names of each other's positions, as in `Shift(rate, hours)` or `Shift(old.rate, old.hours)`, it stops with `rate and hours look swapped, reorder them or name the arguments: Shift(hours: Int, rate: Int)`. If the order is intended, write `Shift(hours: rate, rate: hours)`.
 
 ## Local values
 
@@ -419,7 +483,8 @@ The compiler prints one line, `file:line: message`, for the first mistake in eac
 | `let x = nmae` | `unknown value nmae` |
 | `let x = Missing(1)` | `unknown unit Missing` |
 | `let x = text.Trim("a")` | `unknown value text, import a file as text if it is a module` |
-| `let x = Main(1)` | `Main expects 0 arguments, got 1: Main() out Int` |
+| `let x = Main(a: 1)` | `Main has no input a: Main() out Int` |
+| `let x = Main(1)` | `Main expects 0 inputs, got 1: Main() out Int` |
 | `let x = "Total: " + 5` | `expected numeric operands or Text + Text` |
 | `let x = size(5)` | `size requires Text or List` |
 | `let x = [1, "a"]` | `list expects Int, got Text` |

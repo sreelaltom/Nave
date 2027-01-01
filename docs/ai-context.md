@@ -36,7 +36,7 @@ Select a record the same way before changing its fields.
 nave context examples/modules/main.nave --unit pricing.Item --edit
 ```
 
-The output contains the record, the types of its fields and three lists of lines. `created by` lists the lines that construct it, which must change when a field is added, removed or moved. `fields read by` lists the lines that read a field. `named by` lists the remaining lines that mention the type.
+The output contains the record, the types of its fields and three lists of lines. `created by` lists the lines that construct it, which must change when a field is added, removed or moved. Lines that copy a record with changes, such as `Item(item, price: 5)`, are listed too but only depend on the fields they name. `fields read by` lists the lines that read a field. `named by` lists the remaining lines that mention the type.
 
 ### Programs with errors
 
