@@ -1,0 +1,26 @@
+{
+  "platform": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+  "context_utf8_bytes": {
+    "full": 748,
+    "selected": 441
+  },
+  "join": {
+    "100": {
+      "native": {
+        "run_ms": 1.49
+      },
+      "c": {
+        "run_ms": 1.644
+      }
+    },
+    "1000": {
+      "native": {
+        "run_ms": 3.886
+      },
+      "c": {
+        "run_ms": 3.758
+      }
+    }
+  },
+  "tokens": "unavailable: install tiktoken"
+}

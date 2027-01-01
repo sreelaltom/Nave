@@ -1,0 +1,6 @@
+import "../../std/text.nave" as text
+
+unit Main
+    out Text
+    => text.Join(["Hello", "Nave"], ", ")
+end
