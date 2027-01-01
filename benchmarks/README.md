@@ -83,7 +83,7 @@ On 3,000 random programs, the direct backend printed the values that a Python mo
 
 One Claude Sonnet agent, which was told to use only [docs/ai-guide.md](../docs/ai-guide.md), wrote the eight programs in [guide_trial](guide_trial) without running a compiler. It saw the task descriptions but not the test cases. All eight compiled and passed on the first attempt. After `make`, run `python3 benchmarks/guide_trial.py` to grade them again, or pass a directory of new candidates. See the [recorded results](guide_trial/results.json).
 
-The guide is now 7,177 bytes, and its [library page](../docs/ai-libraries.md) 7,883 bytes, compared with 67,324 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
+The guide is now 7,330 bytes, and its [library page](../docs/ai-libraries.md) 7,937 bytes, compared with 67,324 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
 
@@ -183,6 +183,31 @@ Both models edited Nave correctly from the guide and edit contexts alone, althou
 The limits are important. There is one run per model and setup, and both models come from the same family. All 12 tasks shared one prompt, so a model could learn about the project from other tasks. The project is small, and the same author wrote the language, both projects, the tasks and the Python context format. Sizes are in bytes, not tokens. Larger projects, harder tasks, compiler feedback and mistakes that the type checker catches were not tested.
 
 After `make`, run `python3 benchmarks/ai_comparison/compare.py grade nave benchmarks/ai_comparison/runs/sonnet-nave-edit` to grade a run again. The `prompts` and `sizes` commands write the prompts and measure the contexts. See the [recorded results](ai_comparison/results.json).
+
+### Backend editing trial
+
+[backend_trial](backend_trial) asks for [eight connected changes](backend_trial/CHANGES.md) to the [example backend](../examples/backend) and to [the same API in Python](backend_trial/python): a database migration, pages, search, tags, a change to many tasks at once, an access token, versions and statistics. Claude Sonnet and Claude Haiku each did it twice per language, as fresh agents with [the same prompt](backend_trial/PROMPT.md). They first wrote everything without running or compiling anything, and that version was kept. Then they could run, test and correct it. The grader sends requests over HTTP and makes the same 334 checks for both languages. The agents did not see it.
+
+| Measure, two runs each | Nave, Sonnet | Python, Sonnet | Nave, Haiku | Python, Haiku |
+| --- | --- | --- | --- | --- |
+| First version compiles and passes | 0 of 2 | 2 of 2 | 0 of 2 | 2 of 2 |
+| Final version passes all checks | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| Agent tokens, mean | 99,148 | 65,481 | 136,438 | 89,146 |
+| Output tokens, mean | 22,212 | 14,311 | 67,117 | 39,041 |
+| Time, mean | 127 s | 86 s | 268 s | 161 s |
+| Final program, mean | 26.9 KB | 16.7 KB | 28.3 KB | 16.5 KB |
+
+Python did better on everything that differed. Nave took about 1.5 times the tokens and 1.5 to 1.7 times the time, and its programs were about 1.6 to 1.7 times as large.
+
+- All four first versions in Nave had the same error: `do` on the result of a rollback, which the compiler refuses because it could hide a failure. One also called `ContainsT`, a shorthand in the guide that is not a real name. The guide states the first rule, but without this case.
+- The compiler named every wrong line in one run, and correcting those lines was the only change to any Nave program. No first version in Nave had a wrong behavior that the checks found. The compiler's refusals did not prevent a known fault in these programs either.
+- The Nave agents read 18,000 to 61,000 characters of library source, besides the guide and the library page. The Python agents needed no library text, as the models know Python already.
+
+The guide now shows the rollback and explains the shorthand, the library page says that header values arrive without surrounding spaces, and status 412 has its proper reason text. These corrections have not been tried with a new agent.
+
+The limits are important. There are two runs per model and language, and both models come from one family. The same author wrote the language, both starting programs, the changes, the grader and the reference solutions. Every final program passed, so the changes do not separate the languages on final success. The first step did not allow the compiler, so the agents could not use `nave context` there, and none used it later. The trial therefore does not measure edit contexts, and it covers a small program whose files fit in one prompt. Agent tokens are the totals that the agent tool reported.
+
+After `make`, run `python3 benchmarks/backend_trial/grade.py nave benchmarks/backend_trial/runs/sonnet-nave-1/final` to grade a version again. Each run keeps its `first` and `final` version. See the [recorded results](backend_trial/results.json).
 
 ### Code placement
 

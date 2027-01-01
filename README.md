@@ -262,6 +262,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Add HTTP server and API support.
 - [x] Build and test a small [backend example](examples/backend).
 - [x] Benchmark native execution time, memory use and compilation time.
+- [x] Compare how AI models change the backend example in Nave and in Python, in a [small trial](benchmarks/README.md#backend-editing-trial).
 - [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications

@@ -51,7 +51,7 @@ end
 - Lists index from 0: `values[i]`. Text cannot be indexed: use `splitText(text, "")`.
 - Imports come first and are relative to the file. Use `alias.Name`. Only `export` declarations are visible. An alias cannot also be a variable name.
 - A unit that reaches outside the program says so with a `uses` line between its inputs and `out`. The capabilities are `console`, `files`, `network`, `clock` and `native`. Write `uses console, files` when it calls units that use them, and leave the line out when none do. At most one such call fits in a statement.
-- `do io.WriteLine("hi")` runs such a call and drops its result. When the result has an `ok` field, use `let` and check `ok`.
+- `do io.WriteLine("hi")` runs such a call and drops its result. `do` on a result with an `ok` field is an error, also for a rollback whose result does not matter. Write `let undone = sqlite.Script(db, "ROLLBACK")`.
 - Use `exact.nave` or Int cents for money, not Decimal.
 - The entry unit is `Main`. Its result is printed. Its inputs are command-line arguments of type Int, Decimal, Bool or Text.
 
@@ -68,7 +68,7 @@ end
 
 ## Standard library
 
-Each file is imported by relative path. `T` stands for `Int` or `Text`.
+Each file is imported by relative path. A final `T` stands for `Int` or `Text`, so `ContainsT` means `ContainsInt` and `ContainsText`.
 
 - `text.nave`: `IsEmpty(text)`, `Contains(text, part)`, `StartsWith(text, prefix)`, `EndsWith(text, suffix)`, `IndexOf(text, part)` (-1 if absent), `Count(text, part)`, `Slice(text, start, length)`, `Replace(text, old, new)`, `Trim(text)`, `TrimStart(text)`, `TrimEnd(text)`, `Split(text, separator)`, `Lines(text)`, `Characters(text)`, `Join(values, separator)`, `JoinLines(values)`, `Repeat(text, count)`, `PadLeft(text, width, fill)`, `PadRight(text, width, fill)`, `Surround(text, before, after)`, `Format("{} of {}", values)` (values are `List[Text]`), `FormatDecimal(value, places)`, `ParseInt(text)`, `ParseDecimal(text)` (both give a `ResultT`)
 - `math.nave`, Int: `MinInt(a, b)`, `MaxInt(a, b)`, `ClampInt(value, low, high)`, `AbsInt(value)`, `SignInt(value)`, `IsEven(value)`, `IsOdd(value)`, `ModInt(value, divisor)` (divisor's sign), `GcdInt(a, b)`, `LcmInt(a, b)`, `PowInt(base, exponent)`

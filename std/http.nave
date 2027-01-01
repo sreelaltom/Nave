@@ -329,12 +329,18 @@ unit Reason
         => "Method Not Allowed"
     else if status == 409
         => "Conflict"
+    else if status == 410
+        => "Gone"
+    else if status == 412
+        => "Precondition Failed"
     else if status == 413
         => "Content Too Large"
     else if status == 415
         => "Unsupported Media Type"
     else if status == 422
         => "Unprocessable Content"
+    else if status == 428
+        => "Precondition Required"
     else if status == 429
         => "Too Many Requests"
     else if status == 500

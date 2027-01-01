@@ -337,7 +337,7 @@ A server waits for requests with `Next` and answers each one with `Respond`. Uni
 | --- | --- |
 | `Request` | `method`, `path` and `query` (Text, as sent, without the `?`), `headers`, `body: Text`, and `id` for the library |
 | `Response` | `status: Int`, `headers`, `body: Text` |
-| `Header` | `name: Text`, `value: Text`. Received names have small letters |
+| `Header` | `name: Text`, `value: Text`. Received names have small letters, and received values have no surrounding spaces |
 | `Server` | `id`, `port: Int`, and `limit: Int`, the largest request body in bytes, first 1048576 |
 | `Call` | `method`, `url`, `headers`, `body`, `timeout: Int` in milliseconds, and `limit: Int`, the largest response body in bytes |
 
