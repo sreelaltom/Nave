@@ -1,0 +1,8 @@
+@@ report
+def summary(products: list[catalog.Product], placed: list[orders.Order]) -> str:
+    count = len(placed)
+    if not count:
+        return "No orders"
+    revenue = sum(orders.total(products, order) for order in placed)
+    average = (revenue * 2 + count) // (count * 2)
+    return f"Orders: {count}\nRevenue: {money.show(revenue)}\nAverage: {money.show(average)}"

@@ -1,0 +1,27 @@
+@@ orders
+export unit SpreadDiscount
+    products: List[catalog.Product]
+    order: Order
+    discount: Int
+    out List[Int]
+    let subtotal = Subtotal(products, order)
+    var parts = List[Int]()
+    var left = discount
+    for line in order.lines
+        var part = 0
+        if subtotal > 0
+            set part = discount * LineTotal(products, line) / subtotal
+        end
+        set parts = append(parts, part)
+        set left = left - part
+    end
+    var result = List[Int]()
+    for part in parts
+        if subtotal > 0 and size(result) < left
+            set result = append(result, part + 1)
+        else
+            set result = append(result, part)
+        end
+    end
+    => result
+end

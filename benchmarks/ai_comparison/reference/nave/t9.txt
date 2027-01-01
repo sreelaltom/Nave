@@ -1,0 +1,16 @@
+@@ report
+export unit Summary
+    products: List[catalog.Product]
+    placed: List[orders.Order]
+    out Text
+    let count = size(placed)
+    if count == 0
+        => "No orders"
+    end
+    var revenue = 0
+    for order in placed
+        set revenue = revenue + orders.Total(products, order)
+    end
+    let average = (revenue * 2 + count) / (count * 2)
+    => text.JoinLines(["Orders: " + toText(count), "Revenue: " + money.Show(revenue), "Average: " + money.Show(average)])
+end

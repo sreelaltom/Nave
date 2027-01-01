@@ -1,0 +1,8 @@
+@@ orders
+def parse_lines(source: str) -> list[Line]:
+    counts: dict[str, int] = {}
+    for entry in source.split(","):
+        parts = entry.split(":")
+        if len(parts) == 2 and parse_count(parts[1]) > 0:
+            counts[parts[0]] = counts.get(parts[0], 0) + parse_count(parts[1])
+    return [Line(sku, count) for sku, count in counts.items()]

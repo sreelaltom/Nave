@@ -1,0 +1,50 @@
+import "std/text.nave" as text
+
+export record Product
+    sku: Text
+    name: Text
+    price: Int
+    category: Text
+    stock: Int
+end
+
+# Every product on sale. Prices are in cents.
+export unit Products
+    out List[Product]
+    var products = List[Product]()
+    set products = append(products, Product("A1", "Green Tea", 450, "drink", 20))
+    set products = append(products, Product("B2", "Coffee Beans", 1299, "drink", 5))
+    set products = append(products, Product("C3", "Mug", 899, "kitchen", 0))
+    set products = append(products, Product("D4", "Tea Pot", 3499, "kitchen", 2))
+    set products = append(products, Product("E5", "Honey", 650, "food", 12))
+    => products
+end
+
+# Returns the position of a SKU, or -1 if it is unknown.
+export unit Find
+    products: List[Product]
+    sku: Text
+    out Int
+    var index = 0
+    for product in products
+        if product.sku == sku
+            => index
+        end
+        set index = index + 1
+    end
+    => -1
+end
+
+# Names of the products in a category, joined by commas.
+export unit InCategory
+    products: List[Product]
+    category: Text
+    out Text
+    var names = List[Text]()
+    for product in products
+        if product.category == category
+            set names = append(names, product.name)
+        end
+    end
+    => text.Join(names, ", ")
+end

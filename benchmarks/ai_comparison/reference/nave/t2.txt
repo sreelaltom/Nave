@@ -1,0 +1,15 @@
+@@ orders
+import "std/math.nave" as math
+export unit CouponDiscount
+    coupon: Text
+    subtotal: Int
+    out Int
+    if coupon == "SAVE10"
+        => money.Share(subtotal, 1000)
+    else if coupon == "FLAT5"
+        => math.MinInt(500, subtotal)
+    else if coupon == "HALF"
+        => math.MinInt(2000, money.Share(subtotal, 5000))
+    end
+    => 0
+end

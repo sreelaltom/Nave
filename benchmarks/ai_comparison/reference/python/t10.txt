@@ -1,0 +1,4 @@
+@@ catalog
+def low_stock(products: list[Product], limit: int) -> str:
+    low = sorted((p for p in products if p.stock <= limit), key=lambda p: p.stock)
+    return ", ".join(f"{p.name} ({p.stock})" for p in low)

@@ -1,0 +1,10 @@
+@@ orders
+def spread_discount(products: list[catalog.Product], order: Order, discount: int) -> list[int]:
+    totals = [line_total(products, line) for line in order.lines]
+    whole = sum(totals)
+    if not whole:
+        return [0] * len(totals)
+    parts = [discount * t // whole for t in totals]
+    for i in range(discount - sum(parts)):
+        parts[i] += 1
+    return parts

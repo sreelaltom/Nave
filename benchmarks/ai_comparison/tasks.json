@@ -1,0 +1,249 @@
+[
+ {
+  "id": "t1",
+  "context": [
+   "money.Show"
+  ],
+  "text": "{money.Show} should group the dollars in thousands with commas, so 123456789 gives 1,234,567.89. Negative amounts keep a single leading -.",
+  "tests": [
+   "money.Show(123456789)",
+   "money.Show(-100000)",
+   "money.Show(99999)",
+   "money.Show(-5)",
+   "money.Show(0)",
+   "money.Show(100000000)"
+  ],
+  "expected": [
+   "1,234,567.89",
+   "-1,000.00",
+   "999.99",
+   "-0.05",
+   "0.00",
+   "1,000,000.00"
+  ]
+ },
+ {
+  "id": "t2",
+  "context": [
+   "orders.CouponDiscount"
+  ],
+  "text": "Add the coupon HALF to {orders.CouponDiscount}. It takes off half of the subtotal, with half a cent rounding up, but never more than 20.00. Also, no coupon may take off more than the subtotal.",
+  "tests": [
+   "orders.CouponDiscount(\"HALF\", 3001)",
+   "orders.CouponDiscount(\"HALF\", 10000)",
+   "orders.CouponDiscount(\"FLAT5\", 300)",
+   "orders.CouponDiscount(\"FLAT5\", 900)",
+   "orders.CouponDiscount(\"SAVE10\", 1000)",
+   "orders.CouponDiscount(\"\", 1000)"
+  ],
+  "expected": [
+   "1501",
+   "2000",
+   "300",
+   "500",
+   "100",
+   "0"
+  ]
+ },
+ {
+  "id": "t3",
+  "context": [
+   "orders.Shipping",
+   "orders.Total",
+   "report.Receipt"
+  ],
+  "text": "Shipping now depends on the number of items. Give {orders.Shipping} a second input named items, a whole number. Shipping stays free from 50.00 up. Otherwise it costs 5.99 plus 1.00 for each item after the fifth. Update everything that calls it. The number of items is the sum of the quantities in the order.",
+  "tests": [
+   "orders.Shipping(5000, 90)",
+   "orders.Shipping(4999, 5)",
+   "orders.Shipping(100, 8)",
+   "orders.Total(P(), O(\"Ann\", \"A1:4,E5:3\", \"\"))",
+   "report.Receipt(P(), O(\"Ann\", \"A1:4,E5:3\", \"\"))",
+   "report.Receipt(P(), O(\"Bo\", \"A1:1\", \"\"))"
+  ],
+  "expected": [
+   "0",
+   "599",
+   "899",
+   "4549",
+   "Order 7 for Ann\n4 x Green Tea: 18.00\n3 x Honey: 19.50\nShipping: 7.99\nTotal: 45.49",
+   "Order 7 for Bo\n1 x Green Tea: 4.50\nShipping: 5.99\nTotal: 10.49"
+  ]
+ },
+ {
+  "id": "t4",
+  "context": [
+   "orders.ParseLines",
+   "report.LineRow"
+  ],
+  "text": "A line can carry a note. Add a text field named note as the last field of {orders.Line}. It is empty when there is no note. {orders.ParseLines} accepts an optional third part, such as A1:2:gift wrap, and still skips entries with any other number of parts. {report.LineRow} adds a note that is not empty in brackets at the end, such as 2 x Mug: 17.98 (gift wrap). Rows for unknown items do not change.",
+  "tests": [
+   "report.Receipt(P(), O(\"Ann\", \"A1:2:gift wrap,C3:1,A1:1:a:b,E5\", \"\"))",
+   "report.Receipt(P(), O(\"Ann\", \"ZZ:2:hi,C3:1:\", \"\"))"
+  ],
+  "expected": [
+   "Order 7 for Ann\n2 x Green Tea: 9.00 (gift wrap)\n1 x Mug: 8.99\nShipping: 5.99\nTotal: 23.98",
+   "Order 7 for Ann\nUnknown item ZZ\n1 x Mug: 8.99\nShipping: 5.99\nTotal: 14.98"
+  ]
+ },
+ {
+  "id": "t5",
+  "context": [
+   "orders.ParseLines"
+  ],
+  "text": "{orders.ParseLines} should skip entries whose quantity is not a whole number above zero. It should also combine entries with the same SKU into one line with the summed quantity, placed where that SKU first appeared.",
+  "tests": [
+   "report.Receipt(P(), O(\"Ann\", \"A1:2,C3:1,A1:3,C3:4,E5:1\", \"\"))",
+   "report.Receipt(P(), O(\"Ann\", \"A1:0,C3:x,A1:-2,B2:,E5:2\", \"\"))",
+   "report.Receipt(P(), O(\"Ann\", \"\", \"\"))"
+  ],
+  "expected": [
+   "Order 7 for Ann\n5 x Green Tea: 22.50\n5 x Mug: 44.95\n1 x Honey: 6.50\nShipping: 0.00\nTotal: 73.95",
+   "Order 7 for Ann\n2 x Honey: 13.00\nShipping: 5.99\nTotal: 18.99",
+   "Order 7 for Ann\nShipping: 5.99\nTotal: 5.99"
+  ]
+ },
+ {
+  "id": "t6",
+  "context": [
+   "orders.CanFill"
+  ],
+  "text": "A customer ordered A1:15,A1:15 and {orders.CanFill} accepted it, although only 20 are in stock. Fix it so that lines with the same SKU are counted together.",
+  "tests": [
+   "orders.CanFill(P(), O(\"Ann\", \"A1:15,A1:15\", \"\"))",
+   "orders.CanFill(P(), O(\"Ann\", \"A1:15,A1:5\", \"\"))",
+   "orders.CanFill(P(), O(\"Ann\", \"A1:15,B2:5,E5:12\", \"\"))",
+   "orders.CanFill(P(), O(\"Ann\", \"A1:1,ZZ:1\", \"\"))",
+   "orders.CanFill(P(), O(\"Ann\", \"E5:6,A1:1,E5:4,A1:2,E5:3\", \"\"))",
+   "orders.CanFill(P(), O(\"Ann\", \"\", \"\"))"
+  ],
+  "expected": [
+   "false",
+   "true",
+   "true",
+   "false",
+   "false",
+   "true"
+  ]
+ },
+ {
+  "id": "t7",
+  "context": [
+   "report.TopCustomer"
+  ],
+  "text": "{report.TopCustomer} compares single orders. It should instead compare what each customer pays across all of their orders. On a tie, return the customer whose first order came first.",
+  "tests": [
+   "report.TopCustomer(P(), [O(\"Ann\", \"A1:4\", \"\"), O(\"Bob\", \"A1:5\", \"\"), O(\"Ann\", \"A1:2\", \"\")])",
+   "report.TopCustomer(P(), [O(\"Ann\", \"A1:1\", \"\"), O(\"Bob\", \"A1:3\", \"\"), O(\"Bob\", \"A1:3\", \"\"), O(\"Ann\", \"A1:5\", \"\")])",
+   "report.TopCustomer(P(), [O(\"Zed\", \"A1:1\", \"\"), O(\"Ann\", \"A1:1\", \"\")])",
+   "report.TopCustomer(P(), N())"
+  ],
+  "expected": [
+   "Ann",
+   "Ann",
+   "Zed",
+   ""
+  ]
+ },
+ {
+  "id": "t8",
+  "context": [
+   "report.Receipt"
+  ],
+  "text": "In {report.Receipt}, when the coupon takes something off, add a row such as Discount: -4.50 between the item rows and the shipping row. When shipping costs nothing, the shipping row should read Shipping: free.",
+  "tests": [
+   "report.Receipt(P(), O(\"Ann\", \"A1:2\", \"FLAT5\"))",
+   "report.Receipt(P(), O(\"Ann\", \"D4:2\", \"SAVE10\"))",
+   "report.Receipt(P(), O(\"Ann\", \"D4:2\", \"\"))",
+   "report.Receipt(P(), O(\"Ann\", \"A1:1\", \"NOPE\"))"
+  ],
+  "expected": [
+   "Order 7 for Ann\n2 x Green Tea: 9.00\nDiscount: -5.00\nShipping: 5.99\nTotal: 9.99",
+   "Order 7 for Ann\n2 x Tea Pot: 69.98\nDiscount: -7.00\nShipping: free\nTotal: 62.98",
+   "Order 7 for Ann\n2 x Tea Pot: 69.98\nShipping: free\nTotal: 69.98",
+   "Order 7 for Ann\n1 x Green Tea: 4.50\nShipping: 5.99\nTotal: 10.49"
+  ]
+ },
+ {
+  "id": "t9",
+  "context": [
+   "report.Summary"
+  ],
+  "text": "{report.Summary} should add a third row such as Average: 12.34, the revenue divided by the number of orders, with half a cent rounding up. When there are no orders, the whole result should be just: No orders",
+  "tests": [
+   "report.Summary(P(), [O(\"Ann\", \"A1:1\", \"\"), O(\"Bob\", \"E5:1\", \"\")])",
+   "report.Summary(P(), [O(\"Ann\", \"B2:1\", \"\"), O(\"Bob\", \"A1:1\", \"\")])",
+   "report.Summary(P(), [O(\"Ann\", \"B2:1\", \"\"), O(\"Bob\", \"A1:1\", \"\"), O(\"Bob\", \"E5:1\", \"\")])",
+   "report.Summary(P(), N())"
+  ],
+  "expected": [
+   "Orders: 2\nRevenue: 22.98\nAverage: 11.49",
+   "Orders: 2\nRevenue: 29.47\nAverage: 14.74",
+   "Orders: 3\nRevenue: 41.96\nAverage: 13.99",
+   "No orders"
+  ]
+ },
+ {
+  "id": "t10",
+  "context": [
+   "catalog.InCategory"
+  ],
+  "text": "Add a new {catalog.LowStock} with inputs products and limit (a whole number). It returns text listing the products whose stock is at or below the limit, such as Mug (0), Tea Pot (2). The lowest stock comes first and products with equal stock keep their catalog order. It returns empty text if there are none. The other code must be able to call it from its own file.",
+  "tests": [
+   "catalog.LowStock(P(), 5)",
+   "catalog.LowStock(P(), 100)",
+   "catalog.LowStock(P(), -1)",
+   "catalog.LowStock([catalog.Product(\"a\", \"A\", 1, \"x\", 3), catalog.Product(\"b\", \"B\", 1, \"x\", 1), catalog.Product(\"c\", \"C\", 1, \"x\", 3), catalog.Product(\"d\", \"D\", 1, \"x\", 1)], 3)"
+  ],
+  "expected": [
+   "Mug (0), Tea Pot (2), Coffee Beans (5)",
+   "Mug (0), Tea Pot (2), Coffee Beans (5), Honey (12), Green Tea (20)",
+   "",
+   "B (1), D (1), A (3), C (3)"
+  ]
+ },
+ {
+  "id": "t11",
+  "context": [
+   "orders.Subtotal"
+  ],
+  "text": "Add a new {orders.SpreadDiscount} with inputs products, order and discount (a whole number of cents, never more than the subtotal). It returns a list with one whole number for each line of the order: that line's part of the discount, in proportion to its line total and rounded down. Cents left over from rounding go one each to the lines from the first onward, so the parts always add up to the discount. If the subtotal is 0, every part is 0. The other code must be able to call it from its own file.",
+  "tests": [
+   "L(orders.SpreadDiscount(P(), O(\"Ann\", \"A1:1,C3:1,E5:1\", \"\"), 500))",
+   "L(orders.SpreadDiscount(P(), O(\"Ann\", \"A1:1,A1:1,A1:1\", \"\"), 100))",
+   "L(orders.SpreadDiscount(P(), O(\"Ann\", \"A1:1,A1:1,A1:1\", \"\"), 101))",
+   "L(orders.SpreadDiscount(P(), O(\"Ann\", \"ZZ:1,ZZ:2\", \"\"), 0))",
+   "L(orders.SpreadDiscount(P(), O(\"Ann\", \"A1:12\", \"\"), 77))"
+  ],
+  "expected": [
+   "113,225,162",
+   "34,33,33",
+   "34,34,33",
+   "0,0",
+   "77"
+  ]
+ },
+ {
+  "id": "t12",
+  "context": [
+   "report.Receipt"
+  ],
+  "text": "Add a new {report.Wrap} with inputs source (text) and width (a whole number). It splits the source into words at spaces, ignoring extra spaces, and returns the words in rows joined by newlines. Each row holds as many words as fit in width characters, with single spaces between them. A word longer than width gets its own row. Empty input gives empty text. The other code must be able to call it from its own file.",
+  "tests": [
+   "report.Wrap(\"the quick brown fox jumps\", 10)",
+   "report.Wrap(\"  a  bb   ccc \", 4)",
+   "report.Wrap(\"extraordinary day\", 5)",
+   "report.Wrap(\"\", 5)",
+   "report.Wrap(\"aa bb cc\", 5)",
+   "report.Wrap(\"one\", 3)"
+  ],
+  "expected": [
+   "the quick\nbrown fox\njumps",
+   "a bb\nccc",
+   "extraordinary\nday",
+   "",
+   "aa bb\ncc",
+   "one"
+  ]
+ }
+]

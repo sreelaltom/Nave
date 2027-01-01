@@ -1,0 +1,7 @@
+@@ orders
+def can_fill(products: list[catalog.Product], order: Order) -> bool:
+    wanted: dict[str, int] = {}
+    for line in order.lines:
+        wanted[line.sku] = wanted.get(line.sku, 0) + line.quantity
+    stock = {product.sku: product.stock for product in products}
+    return all(sku in stock and stock[sku] >= count for sku, count in wanted.items())

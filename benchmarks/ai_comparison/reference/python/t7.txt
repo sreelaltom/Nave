@@ -1,0 +1,6 @@
+@@ report
+def top_customer(products: list[catalog.Product], placed: list[orders.Order]) -> str:
+    totals: dict[str, int] = {}
+    for order in placed:
+        totals[order.customer] = totals.get(order.customer, 0) + orders.total(products, order)
+    return max(totals, key=totals.get, default="")

@@ -1,0 +1,33 @@
+@@ orders
+unit AddLine
+    lines: List[Line]
+    sku: Text
+    quantity: Int
+    out List[Line]
+    var found = false
+    var result = List[Line]()
+    for line in lines
+        if line.sku == sku
+            set found = true
+            set result = append(result, Line(sku, line.quantity + quantity))
+        else
+            set result = append(result, line)
+        end
+    end
+    if found
+        => result
+    end
+    => append(result, Line(sku, quantity))
+end
+export unit ParseLines
+    source: Text
+    out List[Line]
+    var lines = List[Line]()
+    for entry in splitText(source, ",")
+        let parts = splitText(entry, ":")
+        if size(parts) == 2 and ParseCount(parts[1]) > 0
+            set lines = AddLine(lines, parts[0], ParseCount(parts[1]))
+        end
+    end
+    => lines
+end
