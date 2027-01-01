@@ -144,8 +144,8 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 - [x] `std.core` — optional values and results for `Int` and `Text`. Generic types remain planned.
 - [ ] `std.text` — joining, surrounding and empty checks are available. Searching, splitting, formatting and efficient bulk joining remain planned.
-- [ ] `std.math` — numeric utilities and mathematical functions.
-- [ ] `std.collections` — reusable collection operations and iteration helpers.
+- [ ] `std.math` — initial min, max, clamp and absolute-value helpers; more numeric functions remain planned.
+- [ ] `std.collections` — initial integer sum, membership, first and last helpers; more collection operations remain planned.
 - [ ] `std.time` — timestamps, durations and elapsed time.
 - [ ] `std.io` — streams and console input and output.
 - [ ] `std.fs` — paths, directories and file operations.

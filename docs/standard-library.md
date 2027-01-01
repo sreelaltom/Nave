@@ -41,3 +41,13 @@ Import `std/text.nave` using a relative path. See [the text example](../examples
 `Join` currently concatenates repeatedly. Large inputs can incur quadratic copying and allocation. Searching, splitting, formatting and a bulk join runtime operation remain planned.
 
 Run `python3 benchmarks/std_text.py` after `make` to measure a small context example and local join timings. Optional `tiktoken` provides token counts. The [recorded results](../benchmarks/std-text-results.json) include process startup time and do not establish general performance or AI comprehension.
+
+## Math
+
+Import `std/math.nave` by relative path. `MinInt`, `MaxInt`, `AbsInt` and `ClampInt` operate on integers. `ClampInt` expects `low <= high`. Integer negation wraps for the minimum signed integer, including in `AbsInt`. `MinDecimal` and `MaxDecimal` compare binary floating-point values and return the second argument when the comparison is false, including for NaN.
+
+## Collections
+
+Import `std/collections.nave` by relative path. `SumInt` adds a list using Nave's wrapping integer arithmetic. `ContainsInt` stops at the first match. `FirstInt` and `LastInt` return `std.core`'s `MaybeInt`, with `present` false for an empty list. The module imports `core.nave` automatically.
+
+These initial APIs use concrete types. Generic collection operations and additional math functions remain planned.

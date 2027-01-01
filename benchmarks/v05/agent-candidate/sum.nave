@@ -1,0 +1,17 @@
+unit Sum
+    values: List[Int]
+    out Int
+    var total = 0
+    for value in values
+        set total = total + value
+    end
+    => total
+end
+unit Main
+    out Int
+    => Sum([3, 4, 5])
+end
+unit Empty
+    out Int
+    => Sum(List[Int]())
+end

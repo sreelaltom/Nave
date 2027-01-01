@@ -1,0 +1,69 @@
+export unit MinInt
+    a: Int
+    b: Int
+    out Int
+    if a < b
+        => a
+    else
+        => b
+    end
+end
+
+export unit MaxInt
+    a: Int
+    b: Int
+    out Int
+    if a > b
+        => a
+    else
+        => b
+    end
+end
+
+export unit ClampInt
+    value: Int
+    low: Int
+    high: Int
+    out Int
+    if value < low
+        => low
+    else
+        if value > high
+            => high
+        else
+            => value
+        end
+    end
+end
+
+export unit AbsInt
+    value: Int
+    out Int
+    if value < 0
+        => -value
+    else
+        => value
+    end
+end
+
+export unit MinDecimal
+    a: Decimal
+    b: Decimal
+    out Decimal
+    if a < b
+        => a
+    else
+        => b
+    end
+end
+
+export unit MaxDecimal
+    a: Decimal
+    b: Decimal
+    out Decimal
+    if a > b
+        => a
+    else
+        => b
+    end
+end

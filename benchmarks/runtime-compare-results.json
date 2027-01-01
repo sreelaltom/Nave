@@ -1,0 +1,16 @@
+{
+  "platform": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+  "workload": "recursive fib(30)",
+  "repeats": 3,
+  "runtime_ms_median": {
+    "python": 168.819,
+    "nave": 11.989,
+    "c": 3.848,
+    "cpp": 3.78
+  },
+  "build_ms_single_run": {
+    "nave": 4.308,
+    "c": 140.874,
+    "cpp": 162.527
+  }
+}

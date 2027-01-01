@@ -1,0 +1,5 @@
+unit Greet
+    name: Text
+    out Text
+    => "Hello, " + name
+end
