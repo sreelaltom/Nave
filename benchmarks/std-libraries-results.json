@@ -3,33 +3,33 @@
   "repeats": 9,
   "runtime_ms_median": {
     "text with + (20k)": {
-      "python": 15.55,
-      "native": 110.05,
-      "c": 106.76
+      "python": 15.92,
+      "native": 115.98,
+      "c": 112.99
     },
     "text with append and joinText (20k)": {
-      "python": 11.74,
-      "native": 2.09,
-      "c": 1.26
+      "python": 12.0,
+      "native": 2.16,
+      "c": 1.28
     },
     "RangeInt and SumInt (1M)": {
-      "python": 47.34,
-      "native": 58.35,
-      "c": 13.34
+      "python": 49.92,
+      "native": 61.53,
+      "c": 14.41
     },
     "SortInt (200k)": {
-      "python": 41.3,
-      "native": 582.61,
-      "c": 163.02
+      "python": 44.29,
+      "native": 624.27,
+      "c": 176.43
     },
     "Repeat and Replace (100k matches)": {
-      "python": 12.58,
-      "native": 13.57,
-      "c": 8.23
+      "python": 13.72,
+      "native": 14.45,
+      "c": 8.92
     }
   },
   "context_utf8_bytes": {
-    "full": 17893,
+    "full": 16896,
     "selected": 612
   }
 }

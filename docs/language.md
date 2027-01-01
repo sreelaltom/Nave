@@ -80,11 +80,30 @@ A `for` loop visits each element in order. The loop variable is local and immuta
 
 `let` binds an immutable local value. `var` binds a mutable local value, and `set` assigns to it without changing its type. A binding cannot be redeclared in its scope. Bindings introduced inside a branch or loop do not escape it.
 
-`if` requires a Bool condition and an `else` block. Each path through a unit must return with `=>`. A loop may execute zero times, so a return inside a loop alone does not satisfy this requirement.
+`if` requires a Bool condition. Add `else if` branches and an `else` block as needed. One `end` closes the whole chain.
+
+```nave
+unit Grade
+    score: Int
+    out Text
+    if score < 0 or score > 100
+        => "invalid"
+    else if score >= 50
+        => "pass"
+    end
+    => "fail"
+end
+```
+
+Each path through a unit must return with `=>`. An `if` without `else` may run no branch, so a return must follow it. A loop may execute zero times, so a return inside a loop alone does not satisfy this requirement.
 
 ## Expressions and source layout
 
-Expressions support numeric and Boolean literals, Text and list literals, names, calls, field access, indexing, parentheses, unary `+`, `-` and `not`, arithmetic `+`, `-`, `*`, `/` and `%`, and comparisons `==`, `!=`, `<`, `<=`, `>` and `>=`. Use parentheses when negating a comparison, such as `not (a == b)`. Only numeric values support ordering.
+Expressions support numeric and Boolean literals, Text and list literals, names, calls, field access, indexing, parentheses, unary `+`, `-` and `not`, arithmetic `+`, `-`, `*`, `/` and `%`, and comparisons `==`, `!=`, `<`, `<=`, `>` and `>=`. Use parentheses when negating a comparison, such as `not (a == b)`.
+
+`and` and `or` combine Bool values. `and` binds more tightly than `or`, and both bind less tightly than comparisons. They evaluate the right side only when the left side does not decide the result, so `i < size(values) and values[i] == 0` is safe.
+
+Only numeric values support ordering.
 
 Each statement occupies one line. Indentation is for readability. A `#` outside a text literal starts a comment.
 

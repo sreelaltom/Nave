@@ -46,7 +46,7 @@ bool identifier(const string &s) {
     return std::all_of(s.begin(), s.end(), ident_char);
 }
 const std::set<string> reserved = {"unit","out","end","let","if","else","uses",
-                                  "true","false","not","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","splitText","append","toText","toInt","import","export","as"};
+                                  "true","false","not","and","or","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","splitText","append","toText","toInt","import","export","as"};
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
 }
@@ -154,19 +154,31 @@ struct Program {
         if (modules.files[owner].imports.count(name)) fail(line,"binding conflicts with import alias " + name);
     }
     bool at(const string &s) const { return pos < lines.size() && lines[pos].text == s; }
+    bool at_else() const { return at("else") || (pos < lines.size() && lines[pos].text.rfind("else ",0) == 0); }
+    // Parse after an if line. An else-if chain nests in no and shares one end.
+    Stmt conditional(const string &condition, int line) {
+        Stmt s{"if","",condition,line,{},{}};
+        s.yes = block();
+        if (at("else")) {
+            ++pos;
+            s.no = block();
+        } else if (at_else()) {
+            Line l = lines[pos++];
+            string rest = trim(l.text.substr(5));
+            if (rest.rfind("if ",0) != 0) fail(l.number,"expected else or else if condition");
+            s.no.push_back(conditional(trim(rest.substr(3)),l.number));
+            return s;
+        }
+        if (!at("end")) fail(line,"missing if end");
+        ++pos;
+        return s;
+    }
     vector<Stmt> block() {
         vector<Stmt> body;
-        while (pos < lines.size() && !at("end") && !at("else")) {
+        while (pos < lines.size() && !at("end") && !at_else()) {
             Line l = lines[pos++];
             if (l.text.rfind("if ",0) == 0) {
-                Stmt s{"if","",trim(l.text.substr(3)),l.number,{},{}};
-                s.yes = block();
-                if (!at("else")) fail(l.number,"if requires else");
-                ++pos;
-                s.no = block();
-                if (!at("end")) fail(l.number,"missing if end");
-                ++pos;
-                body.push_back(std::move(s));
+                body.push_back(conditional(trim(l.text.substr(3)),l.number));
             } else if (l.text.rfind("for ",0) == 0) {
                 auto sep = l.text.find(" in ",4);
                 if (sep == string::npos) fail(l.number,"expected for name in expression");
@@ -648,7 +660,29 @@ struct Expression {
         }
         return a;
     }
+    // Short-circuit operators. The right operand sits between the operator and
+    // "end-logic", which also stops constant folding across the join.
+    Value logical(const Value &a, const Value &b, const string &op) {
+        if (a.type != "Bool" || b.type != "Bool") fail(line,op + " requires Bool operands");
+        vector<Op> ir;
+        if (!a.ir.empty() && !b.ir.empty()) {
+            ir = post_ir(a,op,"");
+            ir.insert(ir.end(),b.ir.begin(),b.ir.end());
+            ir.push_back({"end-logic",""});
+        }
+        return {"Bool","(" + a.code + (op == "and" ? " && " : " || ") + b.code + ")",ir};
+    }
+    Value conjunction() {
+        Value a = comparison();
+        while (take("and")) { Value b = comparison(); a = logical(a,b,"and"); }
+        return a;
+    }
     Value compare() {
+        Value a = conjunction();
+        while (take("or")) { Value b = conjunction(); a = logical(a,b,"or"); }
+        return a;
+    }
+    Value comparison() {
         Value a = sum();
         static const std::set<string> ops = {"==","!=","<","<=",">",">="};
         if (ops.count(peek())) {

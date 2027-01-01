@@ -108,12 +108,8 @@ export unit Slice
     var index = 0
     var result = List[Text]()
     for character in splitText(text, "")
-        if index >= start
-            if index - start < length
-                set result = append(result, character)
-            else
-            end
-        else
+        if index >= start and index - start < length
+            set result = append(result, character)
         end
         set index = index + 1
     end
@@ -135,19 +131,7 @@ end
 unit IsSpace
     character: Text
     out Bool
-    if character == " "
-        => true
-    else
-        if character == "\t"
-            => true
-        else
-            if character == "\n"
-                => true
-            else
-                => character == "\r"
-            end
-        end
-    end
+    => character == " " or character == "\t" or character == "\n" or character == "\r"
 end
 
 # Count leading and trailing whitespace characters.
@@ -220,14 +204,10 @@ unit Padding
     fill: Text
     out Text
     let missing = width - size(text)
-    if missing <= 0
+    if missing <= 0 or fill == ""
         => ""
     else
-        if fill == ""
-            => ""
-        else
-            => Slice(Repeat(fill, missing / size(fill) + 1), 0, missing)
-        end
+        => Slice(Repeat(fill, missing / size(fill) + 1), 0, missing)
     end
 end
 
@@ -261,7 +241,6 @@ export unit Format
             else
                 set result = append(result, "{}")
             end
-        else
         end
         set result = append(result, piece)
         set index = index + 1
