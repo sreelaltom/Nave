@@ -489,6 +489,63 @@ export unit BoolAt
     => core.OkBool(found.value == "true")
 end
 
+export record ResultTexts
+    ok: Bool
+    value: List[Text]
+    error: Text
+end
+
+export record ResultInts
+    ok: Bool
+    value: List[Int]
+    error: Text
+end
+
+# The values of the array at a path, which must all have the kind.
+unit Items
+    document: Document
+    path: Text
+    kind: Text
+    out ResultTexts
+    let found = Find(document, path)
+    if not found.present
+        => ResultTexts(false, List[Text](), path + " is missing")
+    else if document.nodes[found.value].kind != "array"
+        => ResultTexts(false, List[Text](), path + " is " + document.nodes[found.value].kind + ", not array")
+    end
+    var values = List[Text]()
+    for child in Children(document, found.value)
+        let node = document.nodes[child]
+        if node.kind != kind
+            => ResultTexts(false, List[Text](), path + "." + toText(size(values)) + " is " + node.kind + ", not " + kind)
+        end
+        set values = append(values, node.value)
+    end
+    => ResultTexts(true, values, "")
+end
+
+# All texts of an array. Another kind in it is an error.
+export unit TextsAt
+    document: Document
+    path: Text
+    out ResultTexts
+    => Items(document, path, "text")
+end
+
+# All numbers of an array. One with a fraction or exponent is an error.
+export unit IntsAt
+    document: Document
+    path: Text
+    out ResultInts
+    var numbers = List[Int]()
+    let items = try Items(document, path, "number")
+    for item in items
+        let number = try text.ParseInt(item)
+        set numbers = append(numbers, number)
+    end
+    => ResultInts(true, numbers, "")
+end
+
 # JSON for a text, with quotes and escapes.
 export unit Quote
     value: Text

@@ -14,6 +14,7 @@ Programs followed by an output block are run by the test suite, which checks the
 - [Named arguments](#named-arguments)
 - [Local values](#local-values)
 - [Conditions](#conditions)
+- [Failures](#failures)
 - [Loops and recursion](#loops-and-recursion)
 - [Memory](#memory)
 - [Operators](#operators)
@@ -350,6 +351,51 @@ end
 
 `not` binds tightly, so use parentheses when negating a comparison, such as `not (a == b)`.
 
+## Failures
+
+A unit that can fail returns a record with `ok: Bool`, `value` and `error: Text`, such as `core.ResultInt`. `try` takes its `value`. When `ok` is false, the unit returns at once.
+
+```nave
+import "std/core.nave" as core
+import "std/text.nave" as text
+
+unit Sum
+    parts: List[Text]
+    out core.ResultInt
+    var total = 0
+    for part in parts
+        let number = try text.ParseInt(part)
+        set total = total + number
+    end
+    => core.OkInt(total)
+end
+
+unit Describe
+    parts: List[Text]
+    out Text
+    let total = try Sum(parts) else "no sum, " + error
+    => "sum " + toText(total)
+end
+
+unit Main
+    out List[Text]
+    => [Describe(["4", "5"]), Describe(["4", "x"])]
+end
+```
+
+```output
+[sum 9, no sum, not a whole number: x]
+```
+
+- Without `else`, the unit returns the failure. Its own output must be a record with `ok: Bool` and `error: Text`. It gets `ok` false and the same `error`, and its other fields are zero, false or empty.
+- With `else`, the unit returns the expression after it. In that expression, `error` is the message of the failure.
+- `try` also accepts a record with `present: Bool`, such as `core.MaybeText`. It has no message to pass on, so it always needs `else`.
+- A record without a `value` field is taken as a whole.
+- `do try` only checks for a failure, as in `do try fs.Write(path, content)`.
+- `try` comes first in a `let`, `var`, `set` or `do`. It cannot be part of a larger expression or follow `=>`. When the unit's output has the same type, return the result itself.
+
+To go on after a failure, use `let` without `try` and look at `ok`. Before a `try` returns, nothing is undone. See [SQLite](standard-library.md#sqlite) for changes that belong together.
+
 ## Loops and recursion
 
 `for` visits each element of a list in order. The loop variable cannot be changed. A return inside a loop leaves the unit.
@@ -525,7 +571,7 @@ A unit must name every capability of the units it calls, and only those, so the 
 
 At most one call in a statement can use a capability, so that the order of effects is the order of the lines. Put other results in a `let` first. `and` and `or` can still skip such a call on their right side.
 
-`do` runs a call for its effect and drops the result. It is an error when the call has no effect, or when the result is a record with an `ok: Bool` field, because a failure would go unnoticed. Use `let` and check `ok` instead.
+`do` runs a call for its effect and drops the result. It is an error when the call has no effect, or when the result is a record with an `ok: Bool` field, because a failure would go unnoticed. Use [`do try`](#failures) to return the failure, or `let` and check `ok`.
 
 `nave run --allow console,files` refuses to run a program whose entry unit uses anything else. See [Interoperability](interoperability.md#limits-of-capabilities) for what this does and does not protect against.
 
@@ -587,7 +633,13 @@ A unit that can finish without returning gives `Main does not return on every pa
 - `Load uses files, so Main needs the line uses files before out`
 - `Main declares clock but calls nothing that uses it`
 - `only one call in a statement may use a capability, so that their order is clear`
-- `do would ignore a possible failure, use let and check ok`
+- `do would ignore a possible failure, use do try to return it or let to check ok`
+
+A `try` that has nothing to return gives one of these.
+
+- `try needs else here, because Text has no ok and error to pass the failure on`
+- `try needs else here, because MaybeInt has no ok and error to pass on`
+- `try needs a record with an ok or present field, got Int`
 
 When an `end` is missing, the message names the block whose indentation does not match, so keep the indentation consistent.
 
@@ -604,4 +656,4 @@ Running out of stack prints `nave: stack overflow` on the direct Linux backend. 
 
 ## Reserved names
 
-`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `for`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
+`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `try`, `for`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.

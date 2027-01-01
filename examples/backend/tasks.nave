@@ -20,16 +20,10 @@ export unit Open
     path: Text
     uses files
     out sqlite.ResultDatabase
-    let opened = sqlite.Open(path)
-    if not opened.ok
-        => opened
-    end
+    let database = try sqlite.Open(path)
     let columns = "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0"
-    let made = sqlite.Script(opened.value, "CREATE TABLE IF NOT EXISTS tasks (" + columns + ")")
-    if not made.ok
-        => sqlite.ResultDatabase(false, opened.value, path + ": " + made.error)
-    end
-    => opened
+    do try sqlite.Script(database, "CREATE TABLE IF NOT EXISTS tasks (" + columns + ")") else sqlite.ResultDatabase(false, database, path + ": " + error)
+    => sqlite.ResultDatabase(true, database, "")
 end
 
 unit ToTask
@@ -81,10 +75,7 @@ export unit Add
     title: Text
     uses files
     out core.ResultInt
-    let added = sqlite.Run(database, "INSERT INTO tasks (title) VALUES (?)", [sqlite.OfText(title)])
-    if not added.ok
-        => added
-    end
+    do try sqlite.Run(database, "INSERT INTO tasks (title) VALUES (?)", [sqlite.OfText(title)])
     let id = sqlite.LastId(database)
     => core.OkInt(id)
 end
@@ -130,10 +121,8 @@ end
 export unit CheckTitle
     title: core.ResultText
     out core.ResultText
-    if not title.ok
-        => core.ErrText("title must be a text")
-    end
-    let trimmed = text.Trim(title.value)
+    let given = try title else core.ErrText("title must be a text")
+    let trimmed = text.Trim(given)
     if trimmed == "" or size(trimmed) > 200
         => core.ErrText("title must have 1 to 200 characters")
     end

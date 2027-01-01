@@ -261,19 +261,13 @@ unit Main
     uses console, files
     out Text
     do io.WriteLine("What is your name?")
-    let name = io.ReadLine()
-    if not name.ok
-        => "Nobody there"
-    end
-    let saved = fs.Append("visitors.txt", name.value + "\n")
-    if not saved.ok
-        => saved.error
-    end
-    => "Welcome, " + name.value
+    let name = try io.ReadLine() else "Nobody there"
+    do try fs.Append("visitors.txt", name + "\n") else error
+    => "Welcome, " + name
 end
 ```
 
-`do` runs a call for its effect. Operations that can fail return a record with `ok`, `value` and `error`, so check `ok` before using `value`. The compiler tells you when a unit needs a `uses` line or when one is no longer needed.
+`do` runs a call for its effect. Operations that can fail return a record with `ok`, `value` and `error`. `try` takes the `value`, or returns what follows `else` when the operation failed. In that part, `error` is the message. See [Failures](language.md#failures). The compiler tells you when a unit needs a `uses` line or when one is no longer needed.
 
 The [standard library](standard-library.md) also covers dates, JSON and exact amounts of money.
 

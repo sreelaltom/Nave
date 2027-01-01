@@ -41,7 +41,7 @@ end
 - Declarations can be in any order.
 - Arguments are in declaration order, or all named in any order: `Item(price: 4, name: "Jam")`. Name them when neighbours share a type. Swapped names such as `Size(height, width)` are an error.
 - Records and list elements cannot be modified. Copy a record with changes: `Item(item, price: 5)`.
-- Reserved names: the keywords and types shown here, plus `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
+- Reserved names: the keywords and types shown here, plus `try`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
 - Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.
 - There is no `while`, `break` or `continue`. Use `for x in list` (any list expression), count with `for i in items.RangeInt(0, n)` from `std/collections.nave`, return early, or recurse. A unit that directly returns a call to itself uses no extra stack.
 - Operators, tightest first: unary `-` `not`, then `*` `/` `%`, `+` `-`, comparisons (`==` `!=` `<` `<=` `>` `>=`), `and`, `or`. `and` and `or` skip the right side when the left decides. Write `not (a == b)`. Comparisons do not chain.
@@ -51,7 +51,17 @@ end
 - Lists index from 0: `values[i]`. Text cannot be indexed: use `splitText(text, "")`.
 - Imports come first and are relative to the file. Use `alias.Name`. Only `export` declarations are visible. An alias cannot also be a variable name.
 - A unit that reaches outside the program says so with a `uses` line between its inputs and `out`. The capabilities are `console`, `files`, `network`, `clock` and `native`. Write `uses console, files` when it calls units that use them, and leave the line out when none do. At most one such call fits in a statement.
-- `do io.WriteLine("hi")` runs such a call and drops its result. `do` on a result with an `ok` field is an error, also for a rollback whose result does not matter. Write `let undone = sqlite.Script(db, "ROLLBACK")`.
+- `do io.WriteLine("hi")` runs such a call and drops its result. It is an error when the result has an `ok` field.
+- A call that can fail gives a record with `ok`, `value` and `error`. `try` takes the `value`, or returns from the unit:
+
+```
+let number = try text.ParseInt(part)                          # returns the failure; out must have ok and error
+let number = try text.ParseInt(part) else "bad: " + error     # returns this instead
+do try fs.Write(path, content)                                # only checks
+let name = try http.QueryOf(request, "name") else Missing()   # Maybe records (present, value) always need else
+```
+
+- `try` starts the right side of `let`, `var`, `set` or `do`, never `=>` or part of an expression. To go on after a failure, use plain `let` and look at `ok`. A record without `value` is taken whole.
 - Use `exact.nave` or Int cents for money, not Decimal.
 - The entry unit is `Main`. Its result is printed. Its inputs are command-line arguments of type Int, Decimal, Bool or Text.
 
@@ -68,9 +78,9 @@ end
 
 ## Standard library
 
-Each file is imported by relative path. A final `T` stands for `Int` or `Text`, so `ContainsT` means `ContainsInt` and `ContainsText`.
+This page and the library page list every unit and record of the libraries, so their source does not need to be read. Each file is imported by relative path. A final `T` stands for `Int` or `Text`, so `ContainsT` means `ContainsInt` and `ContainsText`.
 
-- `text.nave`: `IsEmpty(text)`, `Contains(text, part)`, `StartsWith(text, prefix)`, `EndsWith(text, suffix)`, `IndexOf(text, part)` (-1 if absent), `Count(text, part)`, `Slice(text, start, length)`, `Replace(text, old, new)`, `Trim(text)`, `TrimStart(text)`, `TrimEnd(text)`, `Split(text, separator)`, `Lines(text)`, `Characters(text)`, `Join(values, separator)`, `JoinLines(values)`, `Repeat(text, count)`, `PadLeft(text, width, fill)`, `PadRight(text, width, fill)`, `Surround(text, before, after)`, `Format("{} of {}", values)` (values are `List[Text]`), `FormatDecimal(value, places)`, `ParseInt(text)`, `ParseDecimal(text)` (both give a `ResultT`)
+- `text.nave`: `IsEmpty(text)`, `Contains(text, part)`, `StartsWith(text, prefix)`, `EndsWith(text, suffix)`, `IndexOf(text, part)` (-1 if absent), `Count(text, part)`, `Slice(text, start, length)`, `Replace(text, old, new)`, `Trim(text)`, `TrimStart(text)`, `TrimEnd(text)`, `Split(text, separator)`, `Lines(text)`, `Characters(text)`, `Join(values, separator)`, `JoinLines(values)`, `Repeat(text, count)`, `PadLeft(text, width, fill)`, `PadRight(text, width, fill)`, `Surround(text, before, after)`, `Format("{} of {}", values)` (values are `List[Text]`), `FormatDecimal(value, places)`, `ParseInt(text)`, `ParseDecimal(text)` (`ResultT`, no spaces allowed)
 - `math.nave`, Int: `MinInt(a, b)`, `MaxInt(a, b)`, `ClampInt(value, low, high)`, `AbsInt(value)`, `SignInt(value)`, `IsEven(value)`, `IsOdd(value)`, `ModInt(value, divisor)` (divisor's sign), `GcdInt(a, b)`, `LcmInt(a, b)`, `PowInt(base, exponent)`
 - `math.nave`, Decimal: `MinDecimal(a, b)`, `MaxDecimal(a, b)`, `ClampDecimal(value, low, high)`, `AbsDecimal(value)`, `Floor(value)`, `Ceil(value)`, `Round(value)`, `Truncate(value)` (all return Decimal), `PowDecimal(base, exponent)` (Int exponent), `PowReal(base, exponent)`, `Sqrt(value)`, `Exp(value)`, `Log(value)`, `Log10(value)`, `Sin(angle)`, `Cos(angle)`, `Tan(angle)`, `Atan(value)`, `Atan2(y, x)`
 - `collections.nave`: `ContainsT(values, item)`, `IndexOfT(values, item)` (-1 if absent), `CountT(values, item)`, `FirstT(values)`, `LastT(values)`, `ConcatT(first, second)`, `ReverseT(values)`, `SliceT(values, start, length)`, `DistinctT(values)`, `SumInt(values)`, `SortInt(values)`, `MinimumInt(values)`, `MaximumInt(values)`, `RangeInt(start, stop)` (excludes stop)

@@ -501,6 +501,8 @@ In the examples, `document` is the parsed value of `{"a": {"b": [1, 2.5, true, "
 | `IntAt(document, path)` | A number without a fraction or exponent | `json.IntAt(document, "a.b.0")` | `{ok: true, value: 1, error: }` |
 | `DecimalAt(document, path)` | A number as a binary Decimal | `json.DecimalAt(document, "a.b.1")` | `{ok: true, value: 2.5, error: }` |
 | `BoolAt(document, path)` | true or false | `json.BoolAt(document, "a.c")` | `{ok: false, value: false, error: a.c is missing}` |
+| `TextsAt(document, path)` | All texts of an array, as a `ResultTexts` with a `List[Text]` value | `json.TextsAt(document, "a.b")` | `{ok: false, value: [], error: a.b.0 is number, not text}` |
+| `IntsAt(document, path)` | All numbers of an array without fractions or exponents, as a `ResultInts` | `json.IntsAt(document, "a")` | `{ok: false, value: [], error: a is object, not array}` |
 | `Find(document, path)` | Position of the value at a path | `json.Find(document, "a.b")` | `{present: true, value: 2}` |
 | `Member(document, position, name)` | Position of a named value in an object. The last one counts when a name repeats | `json.Member(document, 0, "z")` | `{present: false, value: 0}` |
 | `Children(document, position)` | Positions of the values directly in an object or array | `json.Children(document, 2)` | `[3, 4, 5, 6]` |
@@ -551,7 +553,9 @@ Write a `?` in the SQL for each value, and give the values in a list. Never join
 | --- | --- | --- | --- |
 | `Open(path)` | Opens or creates a database. `":memory:"` gives an empty one that is not stored | `sqlite.Open("logs")` | `{ok: false, value: {id: 0}, error: logs: unable to open database file}` |
 | `Close(database)` | Closes it. Gives false when it was closed before | `sqlite.Close(opened.value)` | `true` |
-| `Script(database, sql)` | Runs one or more statements without values, such as `CREATE TABLE` or `BEGIN` | `sqlite.Script(opened.value, "BEGIN")` | `{ok: true, value: true, error: }` |
+| `Script(database, sql)` | Runs one or more statements without values, such as `CREATE TABLE` | `sqlite.Script(opened.value, "CREATE TABLE notes (name TEXT)")` | `{ok: true, value: true, error: }` |
+| `Begin(database)` | Starts a transaction, whose changes are stored together | `sqlite.Begin(opened.value)` | `{ok: true, value: true, error: }` |
+| `Finish(database, keep)` | Stores the changes since `Begin` when `keep` is true. Undoes them when it is false or storing fails. Without a `Begin` it gives an error | `sqlite.Finish(opened.value, true)` | `{ok: false, value: false, error: cannot commit - no transaction is active}` |
 | `Run(database, sql, values)` | Runs one statement and gives the number of rows it changed | `sqlite.Run(opened.value, "UPDATE items SET price = ?", [sqlite.OfInt(3)])` | `{ok: true, value: 1, error: }` |
 | `Query(database, sql, values)` | Runs one statement and gives all its rows, as a `ResultRows` with a `List[Row]` value | `sqlite.Query(opened.value, "SELECT price FROM items WHERE name = ?", [sqlite.OfText("Jam")])` | `{ok: true, value: [], error: }` |
 | `LastId(database)` | The id of the row that was inserted last, or 0 | `sqlite.LastId(opened.value)` | `1` |
@@ -570,7 +574,20 @@ Write a `?` in the SQL for each value, and give the values in a list. Never join
 | `Null()` | Null | `sqlite.Null()` | `{kind: null, number: 0, decimal: 0, text: }` |
 
 ```nave
+import "std/core.nave" as core
 import "std/sqlite.nave" as sqlite
+
+# The changes that belong together. A failure leaves this unit at once.
+unit Change
+    database: sqlite.Database
+    source: Text
+    target: Text
+    amount: Int
+    uses files
+    out core.ResultInt
+    do try sqlite.Run(database, "UPDATE stock SET count = count + ? WHERE name = ?", [sqlite.OfInt(amount), sqlite.OfText(target)])
+    => sqlite.Run(database, "UPDATE stock SET count = count - ? WHERE name = ?", [sqlite.OfInt(amount), sqlite.OfText(source)])
+end
 
 # Both changes are stored, or none.
 unit Move
@@ -580,26 +597,18 @@ unit Move
     amount: Int
     uses files
     out Text
-    let begun = sqlite.Script(database, "BEGIN IMMEDIATE")
-    let taken = sqlite.Run(database, "UPDATE stock SET count = count - ? WHERE name = ?", [sqlite.OfInt(amount), sqlite.OfText(source)])
-    let given = sqlite.Run(database, "UPDATE stock SET count = count + ? WHERE name = ?", [sqlite.OfInt(amount), sqlite.OfText(target)])
-    if not begun.ok or taken.value != 1 or given.value != 1
-        let undone = sqlite.Script(database, "ROLLBACK")
-        => "nothing moved. " + taken.error
-    end
-    let stored = sqlite.Script(database, "COMMIT")
-    => "moved " + toText(amount) + stored.error
+    do try sqlite.Begin(database) else error
+    let changed = Change(database, source, target, amount)
+    do try sqlite.Finish(database, changed.ok) else error
+    do try changed else "nothing moved. " + error
+    => "moved " + toText(amount)
 end
 
 unit Main
     uses files
     out Text
-    let opened = sqlite.Open(":memory:")
-    if not opened.ok
-        => opened.error
-    end
-    let database = opened.value
-    let made = sqlite.Script(database, "CREATE TABLE stock (name TEXT, count INTEGER CHECK (count >= 0)); INSERT INTO stock VALUES ('shop', 5), ('store', 9)")
+    let database = try sqlite.Open(":memory:") else error
+    do try sqlite.Script(database, "CREATE TABLE stock (name TEXT, count INTEGER CHECK (count >= 0)); INSERT INTO stock VALUES ('shop', 5), ('store', 9)") else error
     var lines = List[Text]()
     let first = Move(database, "store", "shop", 4)
     let second = Move(database, "store", "shop", 40)
@@ -619,7 +628,7 @@ shop 9
 store 5
 ```
 
-- Each statement outside a transaction is stored by itself, which is slow for many changes. Put those between `BEGIN` and `COMMIT`.
+- Each statement outside a transaction is stored by itself, which is slow for many changes. Put those between `Begin` and `Finish`. Keep the changes in a unit of their own, as above, so that a `try` in it cannot leave the transaction open.
 - `Query` keeps all rows in memory. Use `LIMIT` for large tables.
 - Foreign keys are checked. A statement waits up to 5 seconds while another program holds a lock, and then gives `database is locked`. A server answers no one else during that time.
 - Name the columns in a `SELECT`, and use `AS` for calculated ones. When two columns have the same name, the first counts.

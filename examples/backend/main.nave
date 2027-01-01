@@ -10,12 +10,9 @@ unit Serve
     database: sqlite.Database
     uses files, network
     out Text
-    let request = http.Next(server)
-    if not request.ok
-        => request.error
-    end
-    let response = routes.Route(request.value, database)
-    do http.Respond(request.value, response)
+    let request = try http.Next(server) else error
+    let response = routes.Route(request, database)
+    do http.Respond(request, response)
     => Serve(server, database)
 end
 
@@ -24,14 +21,8 @@ unit Main
     path: Text
     uses console, files, network
     out Text
-    let database = store.Open(path)
-    if not database.ok
-        => database.error
-    end
-    let server = http.Listen("127.0.0.1", port)
-    if not server.ok
-        => server.error
-    end
-    do io.WriteLine("Listening on http://127.0.0.1:" + toText(server.value.port))
-    => Serve(server.value, database.value)
+    let database = try store.Open(path) else error
+    let server = try http.Listen("127.0.0.1", port) else error
+    do io.WriteLine("Listening on http://127.0.0.1:" + toText(server.port))
+    => Serve(server, database)
 end
