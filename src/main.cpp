@@ -944,6 +944,141 @@ void context(const Program &p, string name, bool deps, bool source, bool json, b
     if (json) std::cout << "]\n";
 }
 
+// Comment lines directly above a declaration, which describe its behavior.
+vector<string> leading_comments(const Program &p, int line) {
+    vector<string> comments;
+    size_t owner = p.modules.owners.at(line-1);
+    for (int n = line-1; n > 0 && p.modules.owners.at(n-1) == owner; --n) {
+        string text = trim(p.source.at(n-1));
+        if (text.empty() || text[0] != '#') break;
+        comments.insert(comments.begin(),text);
+    }
+    return comments;
+}
+bool calls_unit(const string &text, const string &name) {
+    for (size_t i=0; i<text.size();) {
+        if (text[i] == '"') {
+            for (++i; i < text.size() && text[i] != '"'; ++i) if (text[i] == '\\') ++i;
+            ++i;
+        } else if (ident_start(text[i])) {
+            size_t start = i++;
+            while (i < text.size() && ident_char(text[i])) ++i;
+            if (text.substr(start,i-start) != name || (start && text[start-1] == '.')) continue;
+            while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+            if (i < text.size() && text[i] == '(') return true;
+        } else ++i;
+    }
+    return false;
+}
+// Everything needed to change one unit: its source, the contracts it uses, the
+// record types they mention and the lines that call it.
+void edit_context(const Program &p, const string &name, bool json) {
+    const Unit &target = p.units.at(name);
+    size_t owner = p.modules.owners.at(target.line-1);
+    const Module &module = p.modules.files[owner];
+    auto place = [&](int line) {
+        return p.modules.files[p.modules.owners.at(line-1)].display + ":" + std::to_string(locations.at(line-1).line);
+    };
+    auto joined = [&](int line) {
+        string text;
+        for (const auto &comment : leading_comments(p,line)) text += comment + "\n";
+        return text;
+    };
+    vector<string> uses, records;
+    std::set<string> seen;
+    auto add_type = [&](string type) {
+        while (list_type(type)) type = element_type(type);
+        if (p.records.count(type) && seen.insert(type).second) records.push_back(type);
+    };
+    for (const auto &type : target.type_deps) add_type(type);
+    for (const auto &dep : target.deps) {
+        if (dep == name) continue;
+        uses.push_back(dep);
+        for (const auto &input : p.units.at(dep).inputs) add_type(input.second);
+        add_type(p.units.at(dep).output);
+    }
+    for (size_t i=0; i<records.size(); ++i)
+        for (const auto &field : p.records.at(records[i]).fields) add_type(field.second);
+    struct Call { string unit; int line; };
+    vector<Call> calls;
+    for (const auto &caller : p.order) {
+        const Unit &u = p.units.at(caller);
+        if (caller == name || !u.deps.count(name)) continue;
+        for (const auto &line : p.lines)
+            if (line.number > u.line && line.number < u.end && calls_unit(line.text,name))
+                calls.push_back({caller,line.number});
+    }
+    auto source_line = [&](int line) { return trim(strip_comment(p.source.at(line-1))); };
+    if (json) {
+        auto fields = [&](const vector<std::pair<string,string>> &items) {
+            string text = "{";
+            for (size_t i=0; i<items.size(); ++i)
+                text += (i ? "," : "") + json_string(items[i].first) + ":" + json_string(p.modules.local_type(owner,items[i].second));
+            return text + "}";
+        };
+        auto comment = [&](int line) {
+            string text = joined(line);
+            return text.empty() ? "" : ",\"comment\":" + json_string(text.substr(0,text.size()-1));
+        };
+        std::cout << "{\"unit\":" << json_string(p.modules.local_name(owner,name))
+                  << ",\"location\":" << json_string(place(target.line)) << ",\"imports\":{";
+        size_t i = 0;
+        for (const auto &item : module.imports)
+            std::cout << (i++ ? "," : "") << json_string(item.first) << ":" << json_string(p.modules.files[item.second].display);
+        std::cout << "}" << comment(target.line) << ",\"source\":" << json_string(source_for(p,target)) << ",\"uses\":[";
+        i = 0;
+        for (const auto &dep : uses) {
+            const Unit &u = p.units.at(dep);
+            std::cout << (i++ ? "," : "") << "{\"unit\":" << json_string(p.modules.local_name(owner,dep))
+                      << ",\"inputs\":" << fields(u.inputs)
+                      << ",\"output\":" << json_string(p.modules.local_type(owner,u.output)) << comment(u.line) << "}";
+        }
+        std::cout << "],\"types\":[";
+        i = 0;
+        for (const auto &type : records) {
+            const Record &r = p.records.at(type);
+            std::cout << (i++ ? "," : "") << "{\"record\":" << json_string(p.modules.local_name(owner,type))
+                      << ",\"fields\":" << fields(r.fields) << comment(r.line) << "}";
+        }
+        std::cout << "],\"callers\":[";
+        i = 0;
+        for (const auto &call : calls)
+            std::cout << (i++ ? "," : "") << "{\"unit\":" << json_string(p.modules.display_name(call.unit))
+                      << ",\"location\":" << json_string(place(call.line))
+                      << ",\"source\":" << json_string(source_line(call.line)) << "}";
+        std::cout << "]}\n";
+        return;
+    }
+    std::cout << "# edit " << place(target.line) << "\n";
+    if (!module.imports.empty()) {
+        std::cout << "# imports";
+        for (const auto &item : module.imports)
+            std::cout << " " << item.first << "=" << p.modules.files[item.second].display;
+        std::cout << "\n";
+    }
+    std::cout << joined(target.line) << source_for(p,target) << "\n";
+    if (!uses.empty()) std::cout << "\n# uses\n";
+    for (const auto &dep : uses) {
+        const Unit &u = p.units.at(dep);
+        std::cout << joined(u.line) << p.modules.local_name(owner,dep) << "(";
+        for (size_t i=0; i<u.inputs.size(); ++i)
+            std::cout << (i ? ", " : "") << u.inputs[i].first << ": " << p.modules.local_type(owner,u.inputs[i].second);
+        std::cout << ") out " << p.modules.local_type(owner,u.output) << "\n";
+    }
+    if (!records.empty()) std::cout << "\n# types\n";
+    for (const auto &type : records) {
+        const Record &r = p.records.at(type);
+        std::cout << joined(r.line) << "record " << p.modules.local_name(owner,type) << "\n";
+        for (const auto &field : r.fields)
+            std::cout << "    " << field.first << ": " << p.modules.local_type(owner,field.second) << "\n";
+        std::cout << "end\n";
+    }
+    if (!calls.empty()) std::cout << "\n# callers\n";
+    for (const auto &call : calls)
+        std::cout << place(call.line) << " " << p.modules.local_name(p.modules.owners.at(call.line-1),call.unit)
+                  << ": " << source_line(call.line) << "\n";
+}
+
 #include "native_x64.hpp"
 
 #ifndef _WIN32
@@ -1106,6 +1241,7 @@ void usage() {
     std::cout << "Nave standalone compiler\n"
               << "  nave check FILE [--incremental]\n"
               << "  nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]\n"
+              << "  nave context FILE --unit NAME --edit [--json]\n"
               << "  nave run FILE [--entry NAME] [--backend auto|native|c] [VALUES...]\n"
               << "  nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--incremental]\n";
 }
@@ -1119,7 +1255,7 @@ int main(int argc, char **argv) {
             throw Error("unknown command " + command);
         if (argc < 3) throw Error("missing file");
         string path = argv[2], selected, entry = "Main", output, backend = "auto";
-        bool deps = false, source = false, json = false, compact = false, incremental = false;
+        bool deps = false, source = false, json = false, compact = false, incremental = false, edit = false;
         vector<string> values;
         for (int i = 3; i < argc; ++i) {
             string a = argv[i];
@@ -1133,6 +1269,7 @@ int main(int argc, char **argv) {
             else if (command == "context" && a == "--source") source = true;
             else if (command == "context" && a == "--json") json = true;
             else if (command == "context" && a == "--compact") compact = true;
+            else if (command == "context" && a == "--edit") edit = true;
             else if ((command == "run" || command == "build") && a == "--entry") entry = next();
             else if ((command == "run" || command == "build") && a == "--backend") backend = next();
             else if (command == "build" && (a == "-o" || a == "--output")) output = next();
@@ -1159,6 +1296,17 @@ int main(int argc, char **argv) {
                 std::cout << "OK\n"; return 0;
             }
             if (command == "context") {
+                if (edit) {
+                    if (selected.empty() || deps || source || compact)
+                        throw Error("--edit requires --unit and can only be combined with --json");
+                    // Accept private units by the path::Name form used in context output.
+                    auto shown = std::find_if(program.modules.display_names.begin(),program.modules.display_names.end(),
+                        [&](const auto &item) { return item.second == selected; });
+                    selected = shown != program.modules.display_names.end() ? shown->first
+                                                                            : program.modules.resolve_root(selected);
+                    if (!program.units.count(selected)) throw Error("unknown unit " + selected);
+                    edit_context(program,selected,json); return 0;
+                }
                 if (compact && (!source || json)) throw Error("--compact requires --source and cannot be combined with --json");
                 if (!selected.empty()) selected = program.modules.resolve_root(selected);
                 if (!selected.empty() && !program.units.count(selected)) throw Error("unknown unit " + selected);

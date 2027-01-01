@@ -71,7 +71,13 @@ See the [module reference](docs/language.md#modules) for syntax and the [compile
 nave context examples/modules/main.nave --unit Main --deps --source --compact
 ```
 
-The command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
+To change one unit, ask for its edit context. It contains the unit's source, the contracts it uses and the lines that call it.
+
+```sh
+nave context examples/std/report.nave --unit Row --edit
+```
+
+Without `--edit`, the command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
 
 ## Tests and benchmarks
 
@@ -150,6 +156,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] `std.collections` — searching, slicing, reversing, concatenating and removing duplicates for `Int` and `Text` lists, plus integer ranges, sums, extremes and sorting. Generic operations remain planned.
 - [x] Add the operations these libraries need: division, remainder, list append, text splitting and number conversion.
 - [x] Add `and` and `or`, `else if` chains and optional `else`.
+- [x] Add edit context: one unit's source with the contracts it uses and its callers.
 - [ ] `std.time` — timestamps, durations and elapsed time.
 - [ ] `std.io` — streams and console input and output.
 - [ ] `std.fs` — paths, directories and file operations.

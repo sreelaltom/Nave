@@ -189,6 +189,21 @@ struct Modules {
         if (list_type(type)) return "List[" + display_type(element_type(type)) + "]";
         return display_name(type);
     }
+    // Name a declaration the way code in module id would write it. Declarations
+    // that the module cannot reference keep their full display name.
+    string local_name(size_t id, const string &internal) const {
+        for (const auto &symbol : files[id].symbols)
+            if (symbol.second == internal) return symbol.first;
+        for (const auto &import : files[id].imports)
+            for (const auto &symbol : files[import.second].symbols)
+                if (symbol.second == internal && files[import.second].exports.count(symbol.first))
+                    return import.first + "." + symbol.first;
+        return display_name(internal);
+    }
+    string local_type(size_t id, const string &type) const {
+        if (list_type(type)) return "List[" + local_type(id,element_type(type)) + "]";
+        return local_name(id,type);
+    }
     string resolve_root(const string &name) const {
         if (name.find("::") != string::npos) {
             for (size_t i=1; i<files.size(); ++i)
