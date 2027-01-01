@@ -1,0 +1,35 @@
+{
+  "platform": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+  "repeats": 9,
+  "runtime_ms_median": {
+    "text with + (20k)": {
+      "python": 15.55,
+      "native": 110.05,
+      "c": 106.76
+    },
+    "text with append and joinText (20k)": {
+      "python": 11.74,
+      "native": 2.09,
+      "c": 1.26
+    },
+    "RangeInt and SumInt (1M)": {
+      "python": 47.34,
+      "native": 58.35,
+      "c": 13.34
+    },
+    "SortInt (200k)": {
+      "python": 41.3,
+      "native": 582.61,
+      "c": 163.02
+    },
+    "Repeat and Replace (100k matches)": {
+      "python": 12.58,
+      "native": 13.57,
+      "c": 8.23
+    }
+  },
+  "context_utf8_bytes": {
+    "full": 17893,
+    "selected": 612
+  }
+}

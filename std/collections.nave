@@ -43,3 +43,303 @@ export unit LastInt
         => core.SomeInt(values[size(values) - 1])
     end
 end
+
+export unit IndexOfInt
+    values: List[Int]
+    item: Int
+    out Int
+    var index = 0
+    for value in values
+        if value == item
+            => index
+        else
+        end
+        set index = index + 1
+    end
+    => -1
+end
+
+export unit CountInt
+    values: List[Int]
+    item: Int
+    out Int
+    var count = 0
+    for value in values
+        if value == item
+            set count = count + 1
+        else
+        end
+    end
+    => count
+end
+
+export unit ConcatInt
+    first: List[Int]
+    second: List[Int]
+    out List[Int]
+    var result = first
+    for value in second
+        set result = append(result, value)
+    end
+    => result
+end
+
+export unit ReverseInt
+    values: List[Int]
+    out List[Int]
+    var index = size(values)
+    var result = List[Int]()
+    for ignored in values
+        set index = index - 1
+        set result = append(result, values[index])
+    end
+    => result
+end
+
+# Positions outside the list are ignored.
+export unit SliceInt
+    values: List[Int]
+    start: Int
+    length: Int
+    out List[Int]
+    var index = 0
+    var result = List[Int]()
+    for value in values
+        if index >= start
+            if index - start < length
+                set result = append(result, value)
+            else
+                => result
+            end
+        else
+        end
+        set index = index + 1
+    end
+    => result
+end
+
+export unit DistinctInt
+    values: List[Int]
+    out List[Int]
+    var result = List[Int]()
+    for value in values
+        if ContainsInt(result, value)
+        else
+            set result = append(result, value)
+        end
+    end
+    => result
+end
+
+export unit ContainsText
+    values: List[Text]
+    item: Text
+    out Bool
+    => IndexOfText(values, item) >= 0
+end
+
+export unit FirstText
+    values: List[Text]
+    out core.MaybeText
+    if size(values) == 0
+        => core.NoneText()
+    else
+        => core.SomeText(values[0])
+    end
+end
+
+export unit LastText
+    values: List[Text]
+    out core.MaybeText
+    if size(values) == 0
+        => core.NoneText()
+    else
+        => core.SomeText(values[size(values) - 1])
+    end
+end
+
+export unit IndexOfText
+    values: List[Text]
+    item: Text
+    out Int
+    var index = 0
+    for value in values
+        if value == item
+            => index
+        else
+        end
+        set index = index + 1
+    end
+    => -1
+end
+
+export unit CountText
+    values: List[Text]
+    item: Text
+    out Int
+    var count = 0
+    for value in values
+        if value == item
+            set count = count + 1
+        else
+        end
+    end
+    => count
+end
+
+export unit ConcatText
+    first: List[Text]
+    second: List[Text]
+    out List[Text]
+    var result = first
+    for value in second
+        set result = append(result, value)
+    end
+    => result
+end
+
+export unit ReverseText
+    values: List[Text]
+    out List[Text]
+    var index = size(values)
+    var result = List[Text]()
+    for ignored in values
+        set index = index - 1
+        set result = append(result, values[index])
+    end
+    => result
+end
+
+# Positions outside the list are ignored.
+export unit SliceText
+    values: List[Text]
+    start: Int
+    length: Int
+    out List[Text]
+    var index = 0
+    var result = List[Text]()
+    for value in values
+        if index >= start
+            if index - start < length
+                set result = append(result, value)
+            else
+                => result
+            end
+        else
+        end
+        set index = index + 1
+    end
+    => result
+end
+
+export unit DistinctText
+    values: List[Text]
+    out List[Text]
+    var result = List[Text]()
+    for value in values
+        if ContainsText(result, value)
+        else
+            set result = append(result, value)
+        end
+    end
+    => result
+end
+
+export unit MinimumInt
+    values: List[Int]
+    out core.MaybeInt
+    if size(values) == 0
+        => core.NoneInt()
+    else
+        var best = values[0]
+        for value in values
+            if value < best
+                set best = value
+            else
+            end
+        end
+        => core.SomeInt(best)
+    end
+end
+
+export unit MaximumInt
+    values: List[Int]
+    out core.MaybeInt
+    if size(values) == 0
+        => core.NoneInt()
+    else
+        var best = values[0]
+        for value in values
+            if value > best
+                set best = value
+            else
+            end
+        end
+        => core.SomeInt(best)
+    end
+end
+
+# Split the range in half so recursion depth stays logarithmic.
+unit AppendRange
+    start: Int
+    stop: Int
+    result: List[Int]
+    out List[Int]
+    if start >= stop
+        => result
+    else
+        if stop - start == 1
+            => append(result, start)
+        else
+            let middle = start + (stop - start) / 2
+            => AppendRange(middle, stop, AppendRange(start, middle, result))
+        end
+    end
+end
+
+# Integers from start up to, but not including, stop.
+export unit RangeInt
+    start: Int
+    stop: Int
+    out List[Int]
+    => AppendRange(start, stop, List[Int]())
+end
+
+unit MergeInt
+    first: List[Int]
+    second: List[Int]
+    out List[Int]
+    var i = 0
+    var j = 0
+    var result = List[Int]()
+    for ignored in ConcatInt(first, second)
+        var useFirst = j == size(second)
+        if i < size(first)
+            if j < size(second)
+                set useFirst = first[i] <= second[j]
+            else
+            end
+        else
+        end
+        if useFirst
+            set result = append(result, first[i])
+            set i = i + 1
+        else
+            set result = append(result, second[j])
+            set j = j + 1
+        end
+    end
+    => result
+end
+
+# Ascending merge sort.
+export unit SortInt
+    values: List[Int]
+    out List[Int]
+    let half = size(values) / 2
+    if half == 0
+        => values
+    else
+        => MergeInt(SortInt(SliceInt(values, 0, half)), SortInt(SliceInt(values, half, size(values) - half)))
+    end
+end

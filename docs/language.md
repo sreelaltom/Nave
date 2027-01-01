@@ -38,9 +38,15 @@ Calls and record constructors use positional arguments in declaration order. Dec
 
 Integer addition, subtraction, multiplication and negation wrap modulo 2^64. An `Int` is promoted to `Decimal` when a Decimal is expected or mixed with an Int. There is no implicit conversion from Decimal to Int. Decimal uses binary floating-point rounding, so values such as 0.1 are generally approximate. It is unsuitable for exact base-10 financial calculations. Decimal arithmetic may produce infinities or NaNs. NaN compares unequal to itself. Exact base-10 arithmetic remains a future feature.
 
+Dividing two Ints with `/` truncates toward zero, and `%` gives the remainder with the sign of the left operand. Dividing by zero stops the program with a diagnostic. Dividing the minimum Int by -1 wraps. If either operand is a Decimal, `/` performs binary64 division, where dividing by zero gives an infinity or NaN. `%` accepts Int operands only.
+
+`toInt(decimal)` truncates toward zero and stops the program when the result does not fit an Int. `toText(value)` converts an Int, Decimal, Bool or Text to the same text the program would print. `toText(number, places)` writes a fixed number of decimal places, from 0 to 100.
+
 ## Text
 
 Text literals use double quotes. Supported escapes are `\"`, `\\`, `\n`, `\r` and `\t`. Text supports concatenation with `+` and equality or inequality with `==` and `!=`. Text equality compares UTF-8 bytes. `size(text)` counts Unicode code points in valid UTF-8, not grapheme clusters. Text cannot contain a null byte.
+
+`splitText(text, separator)` returns a `List[Text]` with the pieces between separators, including empty pieces. An empty separator splits the text into code points.
 
 ## Lists and iteration
 
@@ -66,6 +72,8 @@ List literals infer their element type. Use `List[Int]()` for an empty list or `
 
 A `for` loop visits each element in order. The loop variable is local and immutable. Lists and record fields cannot be modified in place.
 
+`append(list, value)` returns a list with one more element and leaves the original unchanged. Repeatedly appending to the newest list is efficient because lists share storage. Appending to an older list copies it.
+
 `joinText(values, separator)` takes a `List[Text]` and a `Text` separator. It returns the joined text, with an empty result for an empty list. The runtime allocates the result once. The standard library exposes this operation as `std.text.Join` through a relative module import.
 
 ## Local values and decisions
@@ -76,7 +84,7 @@ A `for` loop visits each element in order. The loop variable is local and immuta
 
 ## Expressions and source layout
 
-Expressions support numeric and Boolean literals, Text and list literals, names, calls, field access, indexing, parentheses, unary `+`, `-` and `not`, arithmetic `+`, `-` and `*`, and comparisons `==`, `!=`, `<`, `<=`, `>` and `>=`. Use parentheses when negating a comparison, such as `not (a == b)`. Only numeric values support ordering.
+Expressions support numeric and Boolean literals, Text and list literals, names, calls, field access, indexing, parentheses, unary `+`, `-` and `not`, arithmetic `+`, `-`, `*`, `/` and `%`, and comparisons `==`, `!=`, `<`, `<=`, `>` and `>=`. Use parentheses when negating a comparison, such as `not (a == b)`. Only numeric values support ordering.
 
 Each statement occupies one line. Indentation is for readability. A `#` outside a text literal starts a comment.
 

@@ -25,3 +25,253 @@ export unit JoinLines
     out Text
     => Join(values, "\n")
 end
+
+export unit Split
+    text: Text
+    separator: Text
+    out List[Text]
+    => splitText(text, separator)
+end
+
+export unit Lines
+    text: Text
+    out List[Text]
+    => splitText(text, "\n")
+end
+
+export unit Characters
+    text: Text
+    out List[Text]
+    => splitText(text, "")
+end
+
+export unit Count
+    text: Text
+    part: Text
+    out Int
+    if part == ""
+        => 0
+    else
+        => size(splitText(text, part)) - 1
+    end
+end
+
+# Positions count code points. Returns -1 when part is absent.
+export unit IndexOf
+    text: Text
+    part: Text
+    out Int
+    if part == ""
+        => 0
+    else
+        let pieces = splitText(text, part)
+        if size(pieces) == 1
+            => -1
+        else
+            => size(pieces[0])
+        end
+    end
+end
+
+export unit Contains
+    text: Text
+    part: Text
+    out Bool
+    => IndexOf(text, part) >= 0
+end
+
+export unit StartsWith
+    text: Text
+    prefix: Text
+    out Bool
+    => IndexOf(text, prefix) == 0
+end
+
+export unit EndsWith
+    text: Text
+    suffix: Text
+    out Bool
+    let start = size(text) - size(suffix)
+    if start < 0
+        => false
+    else
+        => Slice(text, start, size(suffix)) == suffix
+    end
+end
+
+# Positions outside the text are ignored.
+export unit Slice
+    text: Text
+    start: Int
+    length: Int
+    out Text
+    var index = 0
+    var result = List[Text]()
+    for character in splitText(text, "")
+        if index >= start
+            if index - start < length
+                set result = append(result, character)
+            else
+            end
+        else
+        end
+        set index = index + 1
+    end
+    => joinText(result, "")
+end
+
+export unit Replace
+    text: Text
+    old: Text
+    new: Text
+    out Text
+    if old == ""
+        => text
+    else
+        => joinText(splitText(text, old), new)
+    end
+end
+
+unit IsSpace
+    character: Text
+    out Bool
+    if character == " "
+        => true
+    else
+        if character == "\t"
+            => true
+        else
+            if character == "\n"
+                => true
+            else
+                => character == "\r"
+            end
+        end
+    end
+end
+
+# Count leading and trailing whitespace characters.
+unit SpaceBefore
+    characters: List[Text]
+    out Int
+    var count = 0
+    for character in characters
+        if IsSpace(character)
+            set count = count + 1
+        else
+            => count
+        end
+    end
+    => count
+end
+
+unit SpaceAfter
+    characters: List[Text]
+    out Int
+    var count = 0
+    for character in characters
+        if IsSpace(character)
+            set count = count + 1
+        else
+            set count = 0
+        end
+    end
+    => count
+end
+
+export unit TrimStart
+    text: Text
+    out Text
+    let before = SpaceBefore(splitText(text, ""))
+    => Slice(text, before, size(text) - before)
+end
+
+export unit TrimEnd
+    text: Text
+    out Text
+    => Slice(text, 0, size(text) - SpaceAfter(splitText(text, "")))
+end
+
+export unit Trim
+    text: Text
+    out Text
+    => TrimStart(TrimEnd(text))
+end
+
+export unit Repeat
+    text: Text
+    count: Int
+    out Text
+    if count <= 0
+        => ""
+    else
+        let half = Repeat(text, count / 2)
+        if count % 2 == 0
+            => half + half
+        else
+            => half + half + text
+        end
+    end
+end
+
+unit Padding
+    text: Text
+    width: Int
+    fill: Text
+    out Text
+    let missing = width - size(text)
+    if missing <= 0
+        => ""
+    else
+        if fill == ""
+            => ""
+        else
+            => Slice(Repeat(fill, missing / size(fill) + 1), 0, missing)
+        end
+    end
+end
+
+export unit PadLeft
+    text: Text
+    width: Int
+    fill: Text
+    out Text
+    => Padding(text, width, fill) + text
+end
+
+export unit PadRight
+    text: Text
+    width: Int
+    fill: Text
+    out Text
+    => text + Padding(text, width, fill)
+end
+
+# Replace each {} with the next value. Extra values are ignored.
+export unit Format
+    template: Text
+    values: List[Text]
+    out Text
+    var index = 0
+    var result = List[Text]()
+    for piece in splitText(template, "{}")
+        if index > 0
+            if index <= size(values)
+                set result = append(result, values[index - 1])
+            else
+                set result = append(result, "{}")
+            end
+        else
+        end
+        set result = append(result, piece)
+        set index = index + 1
+    end
+    => joinText(result, "")
+end
+
+export unit FormatDecimal
+    value: Decimal
+    places: Int
+    out Text
+    => toText(value, places)
+end

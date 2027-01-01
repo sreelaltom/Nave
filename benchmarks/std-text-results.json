@@ -1,24 +1,24 @@
 {
   "platform": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
   "context_utf8_bytes": {
-    "full": 497,
+    "full": 5031,
     "selected": 234
   },
   "join": {
     "100": {
       "native": {
-        "run_ms": 1.21
+        "run_ms": 0.58
       },
       "c": {
-        "run_ms": 1.419
+        "run_ms": 0.665
       }
     },
     "1000": {
       "native": {
-        "run_ms": 1.5
+        "run_ms": 0.615
       },
       "c": {
-        "run_ms": 1.545
+        "run_ms": 0.674
       }
     }
   },

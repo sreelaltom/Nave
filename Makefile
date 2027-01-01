@@ -15,6 +15,7 @@ test: build/nave
 	sh tests/native_optimizations.sh
 	sh tests/stack_overflow.sh
 	sh tests/arguments.sh
+	sh tests/operations.sh
 	sh tests/v03.sh
 	sh tests/direct_runtime.sh
 	sh tests/modules.sh

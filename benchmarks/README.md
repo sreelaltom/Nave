@@ -57,6 +57,10 @@ After `make`, run `python3 benchmarks/runtime_compare.py`. It requires Python, `
 
 This is a single small CPU workload. Process startup is included, and the Python interpreter starts for each run. Results do not establish general performance. Add representative application workloads and memory measurements before making broader comparisons.
 
+### Standard library workloads
+
+After `make`, run `python3 benchmarks/std_libraries.py`. It needs Python, a C compiler and Linux x86-64, and compares text building, ranges, sorting and replacement with equivalent Python programs. See the [recorded results](std-libraries-results.json). Times include process startup and come from one machine. Python's sort, sum and replace are implemented in C, while the Nave libraries are written in Nave. Context is reported in bytes, since token counts need tiktoken.
+
 ### Code placement
 
 On one AMD Ryzen 7 5800H, shifting otherwise identical native code by nine different offsets changed the median time of recursive `fib(31)` and a self-tail-call loop by about 2 ms, or 15 to 20 percent. With each unit aligned to 64 bytes, the spread fell to 0.44 ms and 0.28 ms. Alignment to 16 or 32 bytes was less consistent. These are medians of 58 interleaved runs of two small workloads on one machine, including process startup. Treat small timing differences between compiler versions with caution.
