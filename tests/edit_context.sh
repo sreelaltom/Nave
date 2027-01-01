@@ -101,5 +101,65 @@ rejected() {
 }
 rejected '--edit requires --unit' --edit
 rejected '--edit requires --unit' --unit Main --edit --deps
-rejected 'unknown unit Missing' --unit Missing --edit
+rejected 'unknown unit or record Missing' --unit Missing --edit
+rejected 'unknown unit or record Base, use shop.nave::Base' --unit Base --edit
+rejected '--also requires --edit' --unit Main --also "$tmp/tax.nave"
+
+# A record shows its field types and every line that uses it.
+cat > "$tmp/expected" <<'EXPECTED'
+# edit shop.nave:4
+# imports tax=tax.nave
+# A product for sale.
+export record Item
+    price: Decimal
+    tags: List[Tag]
+end
+
+# types
+export record Tag
+    name: Text
+end
+
+# created by
+main.nave:5 Main: let item = shop.Item(2, [shop.Tag("a")])
+
+# fields read by
+shop.nave:27 Base: => item.price
+
+# named by
+shop.nave:18 Total: item: Item
+shop.nave:25 Base: item: Item
+EXPECTED
+"$nave" context "$tmp/main.nave" --unit shop.Item --edit > "$tmp/actual"
+diff "$tmp/expected" "$tmp/actual"
+"$nave" context "$tmp/main.nave" --unit shop.Item --edit --json > "$tmp/json"
+grep -q '^{"record":"Item","location":"shop.nave:4",' "$tmp/json"
+grep -q '"read":\[{"unit":"shop.nave::Base","location":"shop.nave:27","source":"=> item.price"}\]' "$tmp/json"
+
+# Another program that imports the file is mentioned, and searched on request.
+mkdir "$tmp/other"
+printf 'import "../shop.nave" as s\nunit Main\n    out Decimal\n    => s.Total(s.Item(1, [s.Tag("b")]), 1)\nend\n' > "$tmp/other/app.nave"
+"$nave" context "$tmp/main.nave" --unit shop.Item --edit | tail -1 | grep -q 'other/app.nave$'
+"$nave" context "$tmp/main.nave" --unit shop.Item --edit --also "$tmp/other/app.nave" > "$tmp/actual"
+grep -q '^other/app.nave:4 Main: => s.Total' "$tmp/actual"
+if grep -q 'also imported' "$tmp/actual"; then exit 1; fi
+if "$nave" context "$tmp/main.nave" --unit shop.nave::Base --edit | grep -q 'also imported'; then exit 1; fi
+rm -r "$tmp/other"
+
+# Context stays available while a change is half done.
+sed 's/^    price: Decimal/    name: Text\n    price: Decimal/' "$tmp/shop.nave" > "$tmp/changed"
+mv "$tmp/changed" "$tmp/shop.nave"
+"$nave" context "$tmp/main.nave" --unit shop.Item --edit > "$tmp/actual"
+grep -q '^main.nave:5: shop.Item expects 3 fields, got 2: shop.Item(name: Text, price: Decimal, tags: List\[shop.Tag\])$' "$tmp/actual"
+grep -q '^main.nave:5 Main: let item' "$tmp/actual"
+"$nave" context "$tmp/main.nave" --unit shop.Total --edit > "$tmp/actual"
+grep -q '^main.nave:6 Main: ' "$tmp/actual"
+grep -q '^1 error in other code, listed by nave check$' "$tmp/actual"
+# A unit that cannot be parsed still shows its source, error and dependencies.
+sed 's/^    => Base(item) \* count.*/    while true\n    => Base(item)/' "$tmp/shop.nave" > "$tmp/changed"
+mv "$tmp/changed" "$tmp/shop.nave"
+"$nave" context "$tmp/main.nave" --unit shop.Total --edit > "$tmp/actual"
+grep -q '^shop.nave:22: there is no while' "$tmp/actual"
+grep -q '^    while true$' "$tmp/actual"
+grep -q '^Base(item: Item) out Decimal$' "$tmp/actual"
 echo "Edit context tests passed"

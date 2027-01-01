@@ -101,7 +101,7 @@ rejected 'does not return on every path'
 printf 'unit Main\n    out Int\n    if true\n        => 1\n    else maybe\n        => 2\n    end\nend\n' > "$tmp/main.nave"
 rejected 'main.nave:5: expected else or else if condition'
 printf 'unit Main\n    out Int\n    if true\n        => 1\n    else\n        => 2\n    else\n        => 3\n    end\nend\n' > "$tmp/main.nave"
-rejected 'missing if end'
+rejected 'main.nave:7: the if already has an else'
 printf 'unit Main\n    out Int\n    let and = 1\n    => 1\nend\n' > "$tmp/main.nave"
 rejected 'reserved name and'
 echo "Condition tests passed"

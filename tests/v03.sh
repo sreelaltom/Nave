@@ -104,7 +104,7 @@ end
 unit Main
     out Int
     => 1
-end' 'recursive value types'
+end' 'cannot contain itself'
 expect_error 'unit Main
     out Int
     for x in 2

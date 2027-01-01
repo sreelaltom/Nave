@@ -4,7 +4,7 @@ struct Module {
     string display;
     std::map<string,size_t> imports;
     std::map<string,string> symbols;
-    std::set<string> exports;
+    std::set<string> exports, failed_imports;
     bool loading = true;
 };
 struct Modules {
@@ -15,10 +15,21 @@ struct Modules {
     std::map<string,string> display_names;
     fs::path root_dir;
 
-    explicit Modules(const string &root) {
+    fs::path given_dir;
+
+    // Other programs in also are loaded to find more callers.
+    explicit Modules(const string &root, const vector<string> &also = {}) {
         fs::path path = fs::weakly_canonical(fs::absolute(root));
         root_dir = path.parent_path();
+        given_dir = fs::path(root).parent_path();
         load(path);
+        for (const auto &other : also) load(other);
+    }
+    // The path shown in messages, relative to the directory the user is in.
+    string message_path(const fs::path &path) const {
+        std::error_code error;
+        fs::path shown = (given_dir / display_path(path)).lexically_normal();
+        return fs::weakly_canonical(fs::absolute(shown),error) == path ? shown.generic_string() : path.string();
     }
     string display_path(const fs::path &path) const {
         return path.lexically_relative(root_dir).generic_string();
@@ -32,36 +43,40 @@ struct Modules {
             return found->second;
         }
         std::ifstream input(path);
-        if (!input) throw Error("cannot read module " + path.string());
+        if (!input) throw Error("cannot read module " + message_path(path));
         size_t id = files.size();
         by_path[key] = id;
-        files.push_back({path,display_path(path),{},{},{},true});
-        vector<std::pair<string,string>> imports;
+        files.push_back({path,display_path(path),{},{},{},{},true});
+        struct Import { string alias, target; int line; };
+        vector<Import> imports;
         string raw;
-        int line = 0;
+        int local = 0;
+        const string shown_path = message_path(path);
         bool declared = false;
         while (std::getline(input,raw)) {
             if (!raw.empty() && raw.back() == '\r') raw.pop_back();
-            ++line;
             source.push_back(raw);
             owners.push_back(id);
+            locations.push_back({shown_path,++local});
+            int line = static_cast<int>(source.size());
             string clean = trim(strip_comment(raw));
             if (clean.rfind("import ",0) == 0) {
-                if (declared) throw Error(path.string() + ":" + std::to_string(line) + ": imports must precede declarations");
+                if (declared) report(line,"imports must precede declarations");
                 string rest = trim(clean.substr(7));
-                if (rest.empty() || rest[0] != '"') throw Error(path.string() + ":" + std::to_string(line) + ": expected import \"file\" as name");
+                if (rest.empty() || rest[0] != '"') { report(line,"expected import \"file\" as name"); continue; }
                 auto end = rest.find('"',1);
-                if (end == string::npos) throw Error(path.string() + ":" + std::to_string(line) + ": invalid import path");
+                if (end == string::npos) { report(line,"invalid import path"); continue; }
                 string target = rest.substr(1,end-1), tail = trim(rest.substr(end+1));
-                if (target.empty() || fs::path(target).is_absolute() || tail.rfind("as ",0) != 0)
-                    throw Error(path.string() + ":" + std::to_string(line) + ": expected relative import and alias");
+                if (target.empty() || fs::path(target).is_absolute() || tail.rfind("as ",0) != 0) {
+                    report(line,"expected relative import and alias");
+                    continue;
+                }
                 string alias = trim(tail.substr(3));
                 if (!identifier(alias) || reserved.count(alias) || alias.rfind("__nave_m",0) == 0)
-                    throw Error(path.string() + ":" + std::to_string(line) + ": invalid import alias " + alias);
-                if (files[id].imports.count(alias) || std::any_of(imports.begin(),imports.end(),
-                    [&](const auto &item){ return item.first == alias; }))
-                    throw Error(path.string() + ":" + std::to_string(line) + ": duplicate import " + alias);
-                imports.emplace_back(alias,target);
+                    report(line,"invalid import alias " + alias);
+                else if (std::any_of(imports.begin(),imports.end(),[&](const auto &item){ return item.alias == alias; }))
+                    report(line,"duplicate import " + alias);
+                else imports.push_back({alias,target,line});
                 continue;
             }
             bool exported = clean.rfind("export ",0) == 0;
@@ -70,19 +85,26 @@ struct Modules {
                 declared = true;
                 auto space = clean.find(' ');
                 string name = trim(clean.substr(space+1));
-                if (!identifier(name) || reserved.count(name) || name.rfind("__nave_m",0) == 0)
-                    throw Error(path.string() + ":" + std::to_string(line) + ": invalid declaration name " + name);
-                if (files[id].symbols.count(name)) throw Error(path.string() + ":" + std::to_string(line) + ": duplicate name " + name);
+                if (!identifier(name) || reserved.count(name) || name.rfind("__nave_m",0) == 0) {
+                    report(line,"invalid declaration name " + name);
+                    continue;
+                }
+                if (files[id].symbols.count(name)) { report(line,"duplicate name " + name); continue; }
                 string internal = id == 0 ? name : "__nave_m" + std::to_string(id) + "_" + name;
                 files[id].symbols[name] = internal;
                 if (id) display_names[internal] = files[id].display + "::" + name;
                 if (exported) files[id].exports.insert(name);
-            } else if (exported) throw Error(path.string() + ":" + std::to_string(line) + ": export requires a unit or record");
+            } else if (exported) report(line,"export requires a unit or record");
         }
         for (const auto &item : imports) {
-            if (files[id].symbols.count(item.first)) throw Error("import alias conflicts with declaration " + item.first);
-            size_t child = load(path.parent_path() / item.second);
-            files[id].imports[item.first] = child;
+            if (files[id].symbols.count(item.alias)) report(item.line,"import alias conflicts with declaration " + item.alias);
+            try {
+                size_t child = load(path.parent_path() / item.target);
+                files[id].imports[item.alias] = child;
+            } catch (const Error &e) {
+                report(item.line,e.what());
+                files[id].failed_imports.insert(item.alias);
+            }
         }
         files[id].loading = false;
         return id;
@@ -93,6 +115,7 @@ struct Modules {
         if (dot != string::npos) {
             string alias = name.substr(0,dot), member = name.substr(dot+1);
             auto it = files[id].imports.find(alias);
+            if (files[id].failed_imports.count(alias)) give_up(line);
             if (it == files[id].imports.end()) fail(line,"unknown import " + alias);
             const Module &target = files[it->second];
             if (!target.exports.count(member)) fail(line,"module " + alias + " does not export " + member);
@@ -101,9 +124,15 @@ struct Modules {
         auto it = files[id].symbols.find(name);
         return it == files[id].symbols.end() ? name : it->second;
     }
+    // Keep a name that cannot be resolved as written, so the rest of the line
+    // still shows what it uses.
+    string resolve_or_keep(size_t id, const string &name, int line) const {
+        try { return resolve(id,name,line); }
+        catch (const SourceError &e) { report(e); return name; }
+    }
     string type_name(size_t id, const string &type, int line) const {
         if (list_type(type)) return "List[" + type_name(id,element_type(type),line) + "]";
-        return resolve(id,type,line);
+        return resolve_or_keep(id,type,line);
     }
     // Rewrite type and call names only. Field names and quoted strings remain unchanged.
     string expression(size_t id, const string &text, int line) const {
@@ -126,7 +155,7 @@ struct Modules {
                     size_t member = ++i;
                     while (i < text.size() && ident_char(text[i])) ++i;
                     if (member == i) fail(line,"expected imported name");
-                    out += resolve(id,name + "." + text.substr(member,i-member),line);
+                    out += resolve_or_keep(id,name + "." + text.substr(member,i-member),line);
                 } else if (!after_dot && name == "List" && i < text.size() && text[i] == '[') {
                     size_t start_type = i+1, depth = 1; ++i;
                     while (i < text.size() && depth) {
@@ -140,7 +169,7 @@ struct Modules {
                 } else {
                     size_t next = i;
                     while (next < text.size() && std::isspace(static_cast<unsigned char>(text[next]))) ++next;
-                    if (!after_dot && next < text.size() && text[next] == '(') out += resolve(id,name,line);
+                    if (!after_dot && next < text.size() && text[next] == '(') out += resolve_or_keep(id,name,line);
                     else out += name;
                 }
             } else out += text[i++];
@@ -151,8 +180,8 @@ struct Modules {
         string clean = trim(strip_comment(raw));
         if (clean.empty() || clean.rfind("import ",0) == 0) return "";
         if (clean.rfind("export ",0) == 0) clean = trim(clean.substr(7));
-        if (clean.rfind("unit ",0) == 0) return "unit " + resolve(id,trim(clean.substr(5)),line);
-        if (clean.rfind("record ",0) == 0) return "record " + resolve(id,trim(clean.substr(7)),line);
+        if (clean.rfind("unit ",0) == 0) return "unit " + resolve_or_keep(id,trim(clean.substr(5)),line);
+        if (clean.rfind("record ",0) == 0) return "record " + resolve_or_keep(id,trim(clean.substr(7)),line);
         auto colon = clean.find(':');
         if (colon != string::npos && clean.find('"') == string::npos)
             return trim(clean.substr(0,colon)) + ": " + type_name(id,trim(clean.substr(colon+1)),line);
@@ -185,6 +214,18 @@ struct Modules {
         }
         return result;
     }
+    // Replace internal names in a message with the names the module would use.
+    string readable(size_t id, const string &text) const {
+        string out;
+        for (size_t i=0; i<text.size();) {
+            if (!ident_start(text[i])) { out += text[i++]; continue; }
+            size_t start = i++;
+            while (i < text.size() && ident_char(text[i])) ++i;
+            string name = text.substr(start,i-start);
+            out += display_names.count(name) ? local_name(id,name) : name;
+        }
+        return out;
+    }
     string display_type(const string &type) const {
         if (list_type(type)) return "List[" + display_type(element_type(type)) + "]";
         return display_name(type);
@@ -203,6 +244,29 @@ struct Modules {
     string local_type(size_t id, const string &type) const {
         if (list_type(type)) return "List[" + local_type(id,element_type(type)) + "]";
         return local_name(id,type);
+    }
+    // Find a declaration for editing. Private ones can be selected too, because
+    // the result is not a reference from the entry file.
+    string select(const string &name) const {
+        for (const auto &item : display_names) if (item.second == name) return item.first;
+        auto dot = name.find('.');
+        size_t id = 0;
+        string member = name;
+        if (dot != string::npos) {
+            auto import = files[0].imports.find(name.substr(0,dot));
+            if (import == files[0].imports.end()) return "";
+            id = import->second;
+            member = name.substr(dot+1);
+        }
+        auto symbol = files[id].symbols.find(member);
+        return symbol == files[id].symbols.end() ? "" : symbol->second;
+    }
+    // Displayed names of declarations called name in imported files.
+    string elsewhere(const string &name) const {
+        string found;
+        for (size_t i=1; i<files.size(); ++i)
+            if (files[i].symbols.count(name)) found += (found.empty() ? "" : " or ") + files[i].display + "::" + name;
+        return found;
     }
     string resolve_root(const string &name) const {
         if (name.find("::") != string::npos) {

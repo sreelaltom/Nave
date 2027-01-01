@@ -18,6 +18,7 @@ test: build/nave
 	sh tests/operations.sh
 	sh tests/conditions.sh
 	sh tests/edit_context.sh
+	sh tests/diagnostics.sh
 	sh tests/v03.sh
 	sh tests/direct_runtime.sh
 	sh tests/modules.sh

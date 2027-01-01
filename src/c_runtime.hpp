@@ -92,7 +92,11 @@ struct TypeEmitter {
 
     void emit(const string &t) {
         if (primitive(t) || done.count(t)) return;
-        if (!active.insert(t).second) throw Error("recursive value types are not supported: " + t);
+        if (!active.insert(t).second) {
+            string record = t;
+            while (list_type(record)) record = element_type(record);
+            fail(p.records.at(record).line,"record " + record + " cannot contain itself");
+        }
         if (list_type(t)) {
             string elem = element_type(t);
             emit(elem);

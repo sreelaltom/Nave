@@ -2,10 +2,10 @@
   "units_checked": 101,
   "sufficient_to_type_check": 101,
   "utf8_bytes": {
-    "edit_context_median": 304,
+    "edit_context_median": 326,
     "edit_context_largest": {
       "unit": "Slice",
-      "bytes": 785
+      "bytes": 884
     },
     "containing_file_median": 4638,
     "report_Row": {
