@@ -156,8 +156,9 @@ struct Stmt {
     vector<Stmt> yes, no;
 };
 #include "operations.hpp"
+#include "network.hpp"
 // Effects a unit can have on or learn from the world outside the program.
-const vector<string> capabilities = {"console","files","clock","native"};
+const vector<string> capabilities = {"console","files","network","clock","native"};
 // A unit whose body is a from line runs C code. An empty kind selects one of
 // Nave's own runtime operations.
 struct External { string library, kind, symbol; };
@@ -166,6 +167,7 @@ struct Unit {
     vector<string> uses; // Declared capabilities, in the order of capabilities.
     std::set<string> used;
     bool external = false;
+    bool repeats = false; // Returns a call of itself.
     External code;
     int uses_line = 0;
     int line = 0, end = 0;
@@ -390,7 +392,7 @@ struct Program {
             size_t comma = std::min(rest.find(',',start),rest.size());
             string name = trim(rest.substr(start,comma-start));
             if (name != "nothing" && std::find(capabilities.begin(),capabilities.end(),name) == capabilities.end())
-                fail(l.number,"unknown capability " + name + ", expected console, files, clock or native");
+                fail(l.number,"unknown capability " + name + ", expected console, files, network, clock or native");
             if (!names.insert(name).second) fail(l.number,"capability " + name + " is given twice");
             start = comma + 1;
         }
@@ -508,7 +510,12 @@ void track_type(Unit &u, const string &t, const Program &p) {
     else if (p.records.count(t)) u.type_deps.insert(t);
 }
 struct Op { string kind, arg; size_t count = 0; };
-struct Value { string type, code; vector<Op> ir = {}; };
+struct Value {
+    string type, code;
+    vector<Op> ir = {};
+    bool again = false;          // A call of the unit itself, with these inputs.
+    vector<string> inputs = {};
+};
 vector<Op> unary_ir(const Value &v, const string &op) {
     if (v.ir.empty()) return {};
     auto ir = v.ir;
@@ -901,8 +908,10 @@ struct Expression {
                 }
                 string code = "u_" + t + "(";
                 vector<Op> ir;
+                vector<string> inputs;
                 bool native = true;
                 for (size_t i = 0; i < args.size(); ++i) {
+                    inputs.push_back(args[i].code);
                     if (i) code += ", ";
                     code += args[i].code;
                     if (args[i].ir.empty()) native = false;
@@ -912,7 +921,7 @@ struct Expression {
                 if (native) ir.push_back({"call",t});
                 else ir.clear();
                 unit.deps.insert(t);
-                return {target.output,code + ")",ir};
+                return {target.output,code + ")",ir,t == unit.name,inputs};
             }
             auto it = env.find(t);
             if (it == env.end())
@@ -1102,7 +1111,17 @@ string compile_block(const vector<Stmt> &body, Env env, Unit &u, Program &p,
             code += pad + "(void)(" + v.code + ");\n";
         } else if (s.kind == "return") {
             if (!compatible(v.type,u.output)) fail(s.line,"expected " + u.output + ", got " + v.type);
-            code += pad + "return " + v.code + ";\n";
+            if (v.again) {
+                // Start over instead of calling, so that the stack does not grow.
+                string values, copies;
+                for (size_t i = 0; i < u.inputs.size(); ++i) {
+                    string id = std::to_string(p.temp_id++);
+                    values += ctype(u.inputs[i].second) + " g_next_" + id + " = " + v.inputs[i] + "; ";
+                    copies += "n_" + u.inputs[i].first + " = g_next_" + id + "; ";
+                }
+                code += pad + "{ " + values + copies + "goto g_again; }\n";
+                u.repeats = true;
+            } else code += pad + "return " + v.code + ";\n";
             returned = true;
         } else if (s.kind == "for") {
             if (!list_type(v.type)) fail(s.line,"for requires a List");
@@ -1182,7 +1201,7 @@ string external_code(const Unit &u, const string &signature) {
 }
 string compile(Program &p) {
     string declarations, bodies;
-    bool external = false;
+    bool external = false, network = false;
     for (const auto &name : p.order) {
         Unit &u = p.units.at(name);
         u.deps.clear();
@@ -1209,6 +1228,7 @@ string compile(Program &p) {
             declarations += signature + ";\n";
             bodies += external_code(u,signature);
             external = true;
+            network = network || (u.code.kind.empty() && u.uses == vector<string>{"network"});
             continue;
         }
         bool returned;
@@ -1225,14 +1245,14 @@ string compile(Program &p) {
             continue;
         }
         declarations += signature + ";\n";
-        bodies += signature + " {\n" + body + "}\n\n";
+        bodies += signature + " {\n" + (u.repeats ? "g_again:;\n" : "") + body + "}\n\n";
     }
     if (!problems.empty()) return "";
     for (const auto &item : p.units)
         if (item.second.failed) throw Error("internal error: a mistake in " + item.first + " was not reported");
     TypeEmitter types{p, {}, {}, {}};
     try {
-        return types.emit_all() + "\n" + (external ? operations_source() : "") + declarations + "\n" + bodies;
+        return types.emit_all() + "\n" + (external ? operations_source() : "") + (network ? network_source() : "") + declarations + "\n" + bodies;
     } catch (const SourceError &e) {
         report(e);
         return "";
@@ -1767,7 +1787,7 @@ void save_cache(const fs::path &cache, const string &key, const fs::path &output
     if (!out) throw Error("cannot write cache " + cache.string());
 }
 string executable_source(const string &code, const Unit &entry) {
-    string s = "#define _DEFAULT_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <string.h>\n";
+    string s = "#define _GNU_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <string.h>\n";
     s += code + "\nint main(int argc, char **argv) {\nn_start(&n_runtime, __builtin_frame_address(0));\n";
     s += "if (argc != " + std::to_string(entry.inputs.size()+1) +
          ") { fprintf(stderr, \"wrong number of arguments\\n\"); return 2; }\n";

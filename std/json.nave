@@ -389,7 +389,9 @@ export unit Member
     name: Text
     out core.MaybeInt
     var found = core.NoneInt()
-    if document.nodes[position].kind == "object"
+    if position >= size(document.nodes)
+        => found
+    else if document.nodes[position].kind == "object"
         for child in Children(document, position)
             if document.nodes[child].key == name
                 set found = core.SomeInt(child)
@@ -400,12 +402,14 @@ export unit Member
 end
 
 # Follows names and array indexes separated by dots, such as "items.0.price".
-# An empty path gives the root.
+# An empty path gives the root. The document of a failed Parse holds nothing.
 export unit Find
     document: Document
     path: Text
     out core.MaybeInt
-    if path == ""
+    if size(document.nodes) == 0
+        => core.NoneInt()
+    else if path == ""
         => core.SomeInt(0)
     end
     var current = core.SomeInt(0)

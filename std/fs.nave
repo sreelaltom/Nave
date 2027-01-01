@@ -33,6 +33,14 @@ unit StoreHex
     from "nave" call write_file_hex
 end
 
+unit Swap
+    path: Text
+    content: Text
+    uses files
+    out Bool
+    from "nave" call replace_file
+end
+
 unit Kind
     path: Text
     uses files
@@ -151,6 +159,17 @@ export unit Write
     out core.ResultInt
     let written = StoreText(path, content, false)
     => CheckedInt(path, written)
+end
+
+# Replaces the file in one step, so that a crash leaves the old content or the new. Gives the path.
+# Writes to path + ".part" first.
+export unit Replace
+    path: Text
+    content: Text
+    uses files
+    out core.ResultText
+    let ok = Swap(path, content)
+    => CheckedPath(path, ok)
 end
 
 # Adds to the end of the file, or creates it.

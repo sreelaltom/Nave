@@ -9,7 +9,7 @@ New to Nave? Read the getting started guide first, then keep the two references 
 - [Grammar](grammar.md) describes the current line-oriented syntax and operator precedence.
 - [Compiler guide](compiler.md) covers building, checking, running and selecting a backend.
 - [AI guide](ai-guide.md) teaches Nave to an AI model in one short page.
-- [AI library page](ai-libraries.md) adds files, console, time, JSON and exact numbers for tasks that need them.
+- [AI library page](ai-libraries.md) adds files, console, HTTP, time, JSON and exact numbers for tasks that need them.
 - [AI context guide](ai-context.md) explains how to retrieve contracts, dependencies and source.
 - [Project roadmap](../README.md#development-roadmap) tracks completed and planned work.
 

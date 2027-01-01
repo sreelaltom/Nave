@@ -14,6 +14,7 @@ const vector<Operation> operations = {
     {"read_file_hex",{"Text"},"Text","files"},
     {"write_file",{"Text","Text","Bool"},"Int","files"},
     {"write_file_hex",{"Text","Text"},"Int","files"},
+    {"replace_file",{"Text","Text"},"Bool","files"},
     {"file_kind",{"Text"},"Int","files"},
     {"file_size",{"Text"},"Int","files"},
     {"list_directory",{"Text"},"Text","files"},
@@ -28,6 +29,23 @@ const vector<Operation> operations = {
     {"unix_milliseconds",{},"Int","clock"},
     {"steady_nanoseconds",{},"Int","clock"},
     {"sleep_milliseconds",{"Int"},"Bool","clock"},
+    {"net_listen",{"Text","Int"},"Int","network"},
+    {"net_port",{"Int"},"Int","network"},
+    {"net_accept",{"Int","Int"},"Int","network"},
+    {"net_connect",{"Text","Int","Int"},"Int","network"},
+    {"net_peer",{"Int"},"Text","network"},
+    {"net_receive",{"Int","Int","Int"},"Text","network"},
+    {"net_receive_hex",{"Int","Int","Int"},"Text","network"},
+    {"net_receive_line",{"Int","Int","Int"},"Text","network"},
+    {"net_send",{"Int","Text","Int"},"Bool","network"},
+    {"net_send_hex",{"Int","Text","Int"},"Bool","network"},
+    {"net_close",{"Int"},"Bool","network"},
+    {"http_next",{"Int","Int"},"Int","network"},
+    {"http_respond",{"Int","Text","Text"},"Bool","network"},
+    {"http_receive",{"Int","Bool","Int","Int"},"Bool","network"},
+    {"http_head",{"Int"},"Text","network"},
+    {"http_body",{"Int"},"Text","network"},
+    {"byte_size",{"Text"},"Int","nothing"},
     {"code_point",{"Text"},"Int","nothing"},
     {"from_code_point",{"Int"},"Text","nothing"},
     {"is_decimal",{"Text"},"Bool","nothing"},
@@ -41,20 +59,23 @@ const vector<Operation> operations = {
 const vector<string> operation_symbols = {
     "mmap","munmap","madvise","getenv","malloc","free","memcpy","strlen","strstr","strerror","__errno_location","exit",
     "snprintf","stdin","stdout","stderr","fopen","fclose","fread","fwrite","fflush","ferror","getline","stat",
-    "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort"};
+    "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort","memmove","fsync",
+    "fileno","socket","bind","listen","accept4","connect","getaddrinfo","freeaddrinfo","gai_strerror","getnameinfo",
+    "getsockname","getpeername","setsockopt","getsockopt","poll","recv","send","shutdown","close"};
 // Space for the members after the symbols, checked by the C source.
 const size_t operation_state_size = 1024;
 
 string operations_source() {
     return R"NAVE(
 #include <dirent.h>
+#include <unistd.h>
 #include <errno.h>
 #include <sys/stat.h>
 #include <time.h>
 typedef struct { char *data; size_t size, capacity; } n_bytes;
 
 static int n_failed(n_ops *r) { r->error = N_C(strerror)(N_ERRNO); return 0; }
-static void n_add(n_ops *r, n_bytes *b, const char *data, size_t size) {
+static void n_room(n_ops *r, n_bytes *b, size_t size) {
     if (size > b->capacity - b->size) {
         size_t capacity = (b->size + size) * 2 + 64;
         char *grown = (char *)N_C(malloc)(capacity);
@@ -64,6 +85,9 @@ static void n_add(n_ops *r, n_bytes *b, const char *data, size_t size) {
         b->data = grown;
         b->capacity = capacity;
     }
+}
+static void n_add(n_ops *r, n_bytes *b, const char *data, size_t size) {
+    n_room(r, b, size);
     if (size) N_C(memcpy)(b->data + b->size, data, size);
     b->size += size;
 }
@@ -179,7 +203,7 @@ N_OP(const char *) n_op_read_file_hex(n_ops *r, const char *path) {
 N_OP(long long) n_op_write_file(n_ops *r, const char *path, const char *text, int append) {
     return n_store(r, path, append ? "ab" : "wb", text, N_C(strlen)(text));
 }
-N_OP(long long) n_op_write_file_hex(n_ops *r, const char *path, const char *hex) {
+static const char *n_unhex(n_ops *r, const char *hex, size_t *count) {
     size_t size = N_C(strlen)(hex) / 2;
     char *data = n_keep(r, size + 1);
     for (size_t i = 0; i < size; ++i) {
@@ -187,7 +211,27 @@ N_OP(long long) n_op_write_file_hex(n_ops *r, const char *path, const char *hex)
         for (int j = 0; j < 2; ++j) { char c = hex[2*i+(size_t)j]; value = value * 16 + (c <= '9' ? c - '0' : c - 'a' + 10); }
         data[i] = (char)value;
     }
+    *count = size;
+    return data;
+}
+N_OP(long long) n_op_write_file_hex(n_ops *r, const char *path, const char *hex) {
+    size_t size;
+    const char *data = n_unhex(r, hex, &size);
     return n_store(r, path, "wb", data, size);
+}
+// Write a file beside the old one and then put it in its place, so that a reader
+// or a crash finds either the old content or the new.
+N_OP(int) n_op_replace_file(n_ops *r, const char *path, const char *text) {
+    const char *part = n_concat(r, path, ".part");
+    size_t size = N_C(strlen)(text);
+    r->error = NULL;
+    FILE *file = N_C(fopen)(part, "wb");
+    if (!file) return n_failed(r);
+    int ok = (N_C(fwrite)(text, 1, size, file) == size && !N_C(fflush)(file) && !N_C(fsync)(N_C(fileno)(file))) || n_failed(r);
+    if (N_C(fclose)(file) && ok) ok = n_failed(r);
+    if (ok && N_C(rename)(part, path)) ok = n_failed(r);
+    if (!ok) N_C(remove)(part);
+    return ok;
 }
 // 0 missing, 1 file, 2 directory, 3 something else, -1 unknown.
 N_OP(long long) n_op_file_kind(n_ops *r, const char *path) {
@@ -317,6 +361,7 @@ N_OP(int) n_op_sleep_milliseconds(n_ops *r, long long duration) {
     while (N_C(nanosleep)(&wait, &wait)) if (N_ERRNO != EINTR) return 0;
     return 1;
 }
+N_OP(long long) n_op_byte_size(n_ops *r, const char *text) { (void)r; return (long long)N_C(strlen)(text); }
 // The first code point of a text, or -1 for empty text.
 N_OP(long long) n_op_code_point(n_ops *r, const char *text) {
     const unsigned char *s = (const unsigned char *)text;

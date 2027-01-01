@@ -1,0 +1,135 @@
+import "../../std/core.nave" as core
+import "../../std/http.nave" as http
+import "../../std/json.nave" as json
+import "../../std/text.nave" as text
+import "../../std/url.nave" as url
+import "tasks.nave" as store
+
+# The answer to a request and the tasks after it. The units here have no effects, so they can be tested
+# without a server.
+export record Outcome
+    response: http.Response
+    tasks: store.Tasks
+    changed: Bool
+end
+
+export unit Problem
+    status: Int
+    message: Text
+    out http.Response
+    => http.ReplyJson(status, json.Object([json.Field("error", json.Quote(message))]))
+end
+
+unit Same
+    tasks: store.Tasks
+    response: http.Response
+    out Outcome
+    => Outcome(response, tasks, false)
+end
+
+unit NotAllowed
+    tasks: store.Tasks
+    methods: Text
+    out Outcome
+    => Same(tasks, http.WithHeader(Problem(405, "use " + methods), "Allow", methods))
+end
+
+# GET /tasks, with ?done=true or ?done=false to select.
+unit ListTasks
+    request: http.Request
+    tasks: store.Tasks
+    out Outcome
+    let wanted = http.QueryOf(request, "done")
+    var items = List[store.Task]()
+    if wanted.present and not (wanted.value == "true" or wanted.value == "false")
+        => Same(tasks, Problem(400, "done must be true or false"))
+    end
+    for task in tasks.items
+        if not wanted.present or toText(task.done) == wanted.value
+            set items = append(items, task)
+        end
+    end
+    => Same(tasks, http.ReplyJson(200, store.ShowItems(items)))
+end
+
+# POST /tasks with {"title": "..."}.
+unit CreateTask
+    request: http.Request
+    tasks: store.Tasks
+    out Outcome
+    let body = json.Parse(request.body)
+    let title = store.CheckTitle(json.TextAt(body.value, "title"))
+    if not body.ok
+        => Same(tasks, Problem(400, body.error))
+    else if not title.ok
+        => Same(tasks, Problem(422, title.error))
+    end
+    let after = store.Add(tasks, title.value)
+    let response = http.ReplyJson(201, store.ShowTask(store.Find(after, tasks.next).value))
+    => Outcome(http.WithHeader(response, "Location", "/tasks/" + toText(tasks.next)), after, true)
+end
+
+# PUT /tasks/ID with a title, done or both. What is missing stays as it is.
+unit ChangeTask
+    request: http.Request
+    tasks: store.Tasks
+    task: store.Task
+    out Outcome
+    let body = json.Parse(request.body)
+    if not body.ok
+        => Same(tasks, Problem(400, body.error))
+    end
+    var changed = task
+    if json.Find(body.value, "title").present
+        let title = store.CheckTitle(json.TextAt(body.value, "title"))
+        if not title.ok
+            => Same(tasks, Problem(422, title.error))
+        end
+        set changed = store.Task(changed, title: title.value)
+    end
+    if json.Find(body.value, "done").present
+        let done = json.BoolAt(body.value, "done")
+        if not done.ok
+            => Same(tasks, Problem(422, "done must be true or false"))
+        end
+        set changed = store.Task(changed, done: done.value)
+    end
+    => Outcome(http.ReplyJson(200, store.ShowTask(changed)), store.Update(tasks, changed), true)
+end
+
+unit OneTask
+    request: http.Request
+    tasks: store.Tasks
+    id: core.ResultInt
+    out Outcome
+    let found = store.Find(tasks, id.value)
+    if not id.ok or not found.ok
+        => Same(tasks, Problem(404, "no such task"))
+    else if request.method == "GET" or request.method == "HEAD"
+        => Same(tasks, http.ReplyJson(200, store.ShowTask(found.value)))
+    else if request.method == "PUT"
+        => ChangeTask(request, tasks, found.value)
+    else if request.method == "DELETE"
+        => Outcome(http.Response(204, List[http.Header](), ""), store.Remove(tasks, id.value), true)
+    end
+    => NotAllowed(tasks, "GET, PUT, DELETE")
+end
+
+export unit Route
+    request: http.Request
+    tasks: store.Tasks
+    out Outcome
+    let path = url.Segments(request.path)
+    if size(path) == 0 or size(path) > 2
+        => Same(tasks, Problem(404, "not found"))
+    else if path[0] != "tasks"
+        => Same(tasks, Problem(404, "not found"))
+    else if size(path) == 2
+        => OneTask(request, tasks, text.ParseInt(path[1]))
+    else if request.method == "GET" or request.method == "HEAD"
+        => ListTasks(request, tasks)
+    else if request.method == "POST"
+        => CreateTask(request, tasks)
+    end
+    => NotAllowed(tasks, "GET, POST")
+end

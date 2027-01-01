@@ -1,0 +1,677 @@
+"""Sockets, the HTTP library and the example backend with real, slow and hostile clients, on both backends."""
+import http.client
+import json
+import os
+from pathlib import Path
+import random
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+
+root = Path(__file__).resolve().parents[1]
+nave = root / "build/nave"
+
+ECHO = """
+import "std/core.nave" as core
+import "std/http.nave" as http
+import "std/io.nave" as io
+import "std/url.nave" as url
+
+unit Route
+    request: http.Request
+    served: Int
+    out http.Response
+    if request.path == "/count"
+        => http.Reply(200, toText(served))
+    else if request.path == "/query"
+        => http.Reply(200, core.OrText(http.QueryOf(request, "q"), "none") + "|" + request.query)
+    else if request.path == "/inject"
+        => http.WithHeader(http.Reply(200, "x"), "X-A", "1\\r\\nX-B: 2")
+    else if request.path == "/inject-name"
+        => http.WithHeader(http.Reply(200, "x"), "X-A: 1\\r\\nX-B", "2")
+    else if request.path == "/status"
+        => http.Response(99, List[http.Header](), "")
+    else if request.path == "/managed"
+        => http.WithHeader(http.WithHeader(http.Reply(200, "xy"), "content-length", "9"), "X-Ok", "a \\"b\\"\\tc")
+    else if request.path == "/empty"
+        => http.Response(204, List[http.Header](), "ignored")
+    end
+    var lines = [request.method, joinText(url.Segments(request.path), "|"), "?" + request.query]
+    for header in request.headers
+        set lines = append(lines, header.name + "=" + header.value)
+    end
+    => http.Reply(200, joinText(lines, "\\n") + "\\n\\n" + request.body)
+end
+
+unit Serve
+    server: http.Server
+    served: Int
+    uses network
+    out Text
+    let request = http.Next(server)
+    if not request.ok
+        => request.error
+    else if request.value.path == "/stop"
+        do http.Respond(request.value, http.Reply(200, "bye"))
+        => "served " + toText(served) + " " + toText(http.Close(server))
+    end
+    do http.Respond(request.value, Route(request.value, served))
+    => Serve(server, served + 1)
+end
+
+unit Main
+    limit: Int
+    uses console, network
+    out Text
+    let server = http.Listen("127.0.0.1", 0)
+    do io.WriteLine(toText(server.value.port))
+    => Serve(http.Server(server.value, limit: limit), 0)
+end
+"""
+
+FETCH = """
+import "std/http.nave" as http
+
+unit Main
+    method: Text
+    url: Text
+    body: Text
+    timeout: Int
+    uses network
+    out Text
+    let made = http.Call(http.NewCall(method, url), body: body, timeout: timeout, limit: 1000)
+    let answer = http.Send(made)
+    if not answer.ok
+        => "error: " + answer.error
+    end
+    var lines = [toText(answer.value.status)]
+    for header in answer.value.headers
+        set lines = append(lines, header.name + "=" + header.value)
+    end
+    => joinText(lines, ";") + "|" + answer.value.body
+end
+"""
+
+# Answers each line with the line and an exclamation mark, and the line "bytes" with the bytes after it.
+LINES = """
+import "std/io.nave" as io
+import "std/net.nave" as net
+
+unit Talk
+    connection: net.Connection
+    uses network
+    out Text
+    let line = net.ReceiveLine(connection)
+    if not line.ok
+        => line.error
+    else if line.value == "bytes"
+        let bytes = net.ReceiveBytes(connection)
+        let echoed = net.SendBytes(connection, bytes.value)
+        => Talk(connection)
+    else if line.value == "text"
+        let text = net.Receive(connection)
+        if not text.ok
+            => "text: " + text.error
+        end
+        let again = net.Send(connection, toText(size(text.value)) + text.value)
+        => Talk(connection)
+    end
+    let sent = net.Send(connection, line.value + "!\\n")
+    if not sent.ok
+        => sent.error
+    end
+    => Talk(connection)
+end
+
+unit Main
+    rounds: Int
+    timeout: Int
+    uses console, network
+    out Text
+    let listener = net.Listen("127.0.0.1", 0)
+    do io.WriteLine(toText(listener.value.port))
+    let refused = net.Listen("127.0.0.1", listener.value.port)
+    do io.WriteLine(refused.error)
+    let early = net.Accept(listener.value, 20)
+    do io.WriteLine(early.error)
+    => Rounds(listener.value, rounds, timeout)
+end
+
+unit Rounds
+    listener: net.Listener
+    rounds: Int
+    timeout: Int
+    uses console, network
+    out Text
+    if rounds == 0
+        let stopped = net.StopListening(listener)
+        let again = net.StopListening(listener)
+        => "done " + toText(stopped) + " " + toText(again)
+    end
+    let client = net.Accept(listener, 10000)
+    let peer = net.Peer(client.value)
+    do io.WriteLine(peer)
+    let talked = Talk(net.Connection(client.value, timeout: timeout))
+    do io.WriteLine(talked)
+    let closed = net.Close(client.value)
+    let again = net.Close(client.value)
+    do io.WriteLine(toText(closed) + " " + toText(again))
+    let late = net.Send(client.value, "x")
+    do io.WriteLine(late.error)
+    => Rounds(listener, rounds - 1, timeout)
+end
+"""
+
+BUILD = Path()
+
+
+def setUpModule():
+    """Build every program once with each backend."""
+    global BUILD
+    directory = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(directory.cleanup)
+    BUILD = Path(directory.name)
+    (BUILD / "std").symlink_to(root / "std")
+    sources = {"echo": ECHO, "fetch": FETCH, "lines": LINES}
+    jobs = []
+    for name, source in sources.items():
+        (BUILD / f"{name}.nave").write_text(source)
+    sources["backend"] = None
+    for name in sources:
+        path = root / "examples/backend/main.nave" if name == "backend" else BUILD / f"{name}.nave"
+        for backend in ("native", "c"):
+            jobs.append(subprocess.Popen([nave, "build", path, "--backend", backend, "-o", BUILD / f"{name}.{backend}"]))
+    for job in jobs:
+        if job.wait():
+            raise AssertionError(job.args)
+
+
+class Running:
+    """A Nave server process. The first line it prints ends with its port."""
+    def __init__(self, name, backend, *arguments, **environment):
+        self.process = subprocess.Popen([BUILD / f"{name}.{backend}", *map(str, arguments)], stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True, env={**os.environ, **environment})
+        self.port = int(self.process.stdout.readline().strip().split(":")[-1])
+
+    def connect(self, timeout=10):
+        return socket.create_connection(("127.0.0.1", self.port), timeout)
+
+    def ask(self, data):
+        """Send bytes, and read until the server closes."""
+        with self.connect() as client:
+            client.sendall(data)
+            return read_all(client)
+
+    def finish(self):
+        """What the process prints to the end."""
+        out, error = self.process.communicate(timeout=20)
+        return self.process.returncode, out, error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.communicate()
+
+
+def read_all(client):
+    data = b""
+    while part := client.recv(65536):
+        data += part
+    return data
+
+
+def read_response(stream, bodiless=False):
+    status = stream.readline()
+    headers = {}
+    while (line := stream.readline()) not in (b"\r\n", b""):
+        name, value = line.decode().split(":", 1)
+        headers[name.lower()] = value.strip()
+    return status.decode().strip(), headers, b"" if bodiless else stream.read(int(headers.get("content-length", 0)))
+
+
+def both(test):
+    def run(self):
+        for backend in ("native", "c"):
+            with self.subTest(backend=backend):
+                test(self, backend)
+    return run
+
+
+LAST = b"Host: x\r\nConnection: close\r\n\r\n"
+
+
+@unittest.skipUnless(nave.exists(), "build the compiler with make first")
+class ServerTests(unittest.TestCase):
+    @both
+    def test_connection_reuse_and_answers(self, backend):
+        with Running("echo", backend, 100000) as server:
+            client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+            for i in range(50):
+                client.request("PUT", f"/a%20b/{i}//?x=1?2&y", "caf\u00e9 \U0001f600".encode() * i, {"X-Long": "v:" * i})
+                answer = client.getresponse()
+                head, body = answer.read().decode().split("\n\n", 1)
+                lines = head.split("\n")
+                self.assertEqual(lines[:3], ["PUT", f"a b|{i}||", "?x=1?2&y"])
+                self.assertIn("x-long=" + "v:" * i, lines)
+                self.assertEqual(body, "caf\u00e9 \U0001f600" * i)
+                self.assertEqual(answer.status, 200)
+            self.assertEqual(client.sock.getpeername()[1], server.port)
+            for path, status, body in (("/query?q=a+b%C3%A9&q=2", 200, "a b\u00e9|q=a+b%C3%A9&q=2"), ("/query", 200, "none|"),
+                                       ("/inject", 500, ""), ("/inject-name", 500, ""), ("/status", 500, ""), ("/count", 200, "55")):
+                client.request("GET", path)
+                answer = client.getresponse()
+                self.assertEqual((answer.status, answer.read().decode(), answer.headers.get("X-B")), (status, body, None), path)
+            client.request("GET", "/managed")
+            answer = client.getresponse()
+            self.assertEqual((answer.read(), answer.headers["X-Ok"]), (b"xy", 'a "b"\tc'))
+            client.request("HEAD", "/count")
+            answer = client.getresponse()
+            self.assertEqual((answer.read(), answer.headers["Content-Length"]), (b"", "2"))
+            client.request("GET", "/empty")
+            answer = client.getresponse()
+            self.assertEqual((answer.status, answer.read(), answer.headers["Content-Length"]), (204, b"", None))
+            client.request("GET", "/stop")
+            self.assertEqual(client.getresponse().read(), b"bye")
+            self.assertEqual(server.finish(), (0, "served 59 true\n", ""))
+
+    @both
+    def test_old_and_closing_clients(self, backend):
+        with Running("echo", backend, 1000) as server:
+            self.assertIn(b"Connection: close\r\n", server.ask(b"GET /count HTTP/1.0\r\n\r\n"))
+            self.assertIn(b"Connection: close\r\n", server.ask(b"GET /count HTTP/1.1\r\nHOST:x\r\nconnection: foo , CLOSE\r\n\r\n"))
+            with server.connect() as client:
+                stream = client.makefile("rb")
+                for _ in range(3):
+                    client.sendall(b"GET /count HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n")
+                    self.assertEqual(read_response(stream)[1]["connection"], "keep-alive")
+            # The whole address of a request for a proxy is accepted.
+            self.assertTrue(server.ask(b"GET http://a.example/x/y?z HTTP/1.1\r\n" + LAST).split(b"\r\n\r\n")[1].startswith(b"GET\nx|y\n?z\n"))
+
+    @both
+    def test_split_and_pipelined(self, backend):
+        """Requests that arrive in random pieces and several at once are answered in order."""
+        draw = random.Random(3)
+        with Running("echo", backend, 100000) as server:
+            for _ in range(60):
+                expected, data = [], b""
+                for i in range(draw.randint(1, 6)):
+                    body = bytes(draw.choice(b"abc\r\n0;:") for _ in range(draw.choice((0, 1, 7, 300))))
+                    data += b"\r\n" * draw.randint(0, 1) + b"POST /%d HTTP/1.1\r\nHost: x\r\n" % i
+                    if draw.random() < 0.5:
+                        data += b"Transfer-Encoding: Chunked\r\n\r\n"
+                        at = 0
+                        while at < len(body):
+                            count = draw.randint(1, len(body) - at)
+                            data += b"%s%x%s\r\n%s\r\n" % (draw.choice((b"", b"00")), count, draw.choice((b"", b";a=b")), body[at:at+count])
+                            at += count
+                        data += b"0\r\n" + draw.choice((b"", b"X-Sum: 1\r\n")) + b"\r\n"
+                    else:
+                        data += b"Content-Length: %d\r\n\r\n%s" % (len(body), body)
+                    expected.append((b"/%d" % i, body))
+                with server.connect() as client:
+                    client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    at = 0
+                    while at < len(data):
+                        count = draw.choice((1, 2, 5, 50, 1000))
+                        client.sendall(data[at:at+count])
+                        at += count
+                    stream = client.makefile("rb")
+                    for path, body in expected:
+                        status, _, answer = read_response(stream)
+                        head, seen = answer.split(b"\n\n", 1)
+                        self.assertEqual((status, head.split(b"\n")[1], seen), ("HTTP/1.1 200 OK", path[1:], body))
+
+    @both
+    def test_invalid_requests(self, backend):
+        """Messages that two programs could read differently are refused and the connection is closed."""
+        get = b"GET / HTTP/1.1\r\nHost: x\r\n"
+        post = b"POST / HTTP/1.1\r\nHost: x\r\n"
+        chunked = post + b"Transfer-Encoding: chunked\r\n\r\n"
+        cases = [
+            (400, b"GET / HTTP/1.1\r\n\r\n"), (400, get + b"Host: y\r\n\r\n"), (400, b"GET /\r\n\r\n"), (400, b"\x16\x03\x01\x02\x00\x01\n\n"),
+            (400, b"GET  / HTTP/1.1\r\nHost: x\r\n\r\n"), (400, b"GET / HTTP/1.1 \r\nHost: x\r\n\r\n"), (400, b"GET / http/1.1\r\nHost: x\r\n\r\n"),
+            (400, b"G\x01T / HTTP/1.1\r\nHost: x\r\n\r\n"), (400, b"GET /a\tb HTTP/1.1\r\nHost: x\r\n\r\n"), (505, b"GET / HTTP/2.0\r\nHost: x\r\n\r\n"),
+            (400, b"GET / HTTP/1.1\nHost: x\n\n"), (400, get + b"A: b\nC: d\r\n\r\n"), (400, get + b"A: b\rC: d\r\n\r\n"),
+            (400, get + b"A : b\r\n\r\n"), (400, get + b" folded\r\n\r\n"), (400, get + b"A: b\r\n c\r\n\r\n"), (400, get + b"no colon\r\n\r\n"),
+            (400, get + b": b\r\n\r\n"), (400, get + b"A: \x00\r\n\r\n"), (400, get + b"A: \xff\r\n\r\n"), (400, get + b"A: \x7f\r\n\r\n"),
+            (400, post + b"Content-Length: 1\r\nContent-Length: 1\r\n\r\na"), (400, post + b"Content-Length: +1\r\n\r\na"),
+            (400, post + b"Content-Length: -1\r\n\r\na"), (400, post + b"Content-Length: 1, 1\r\n\r\na"), (400, post + b"Content-Length: 0x1\r\n\r\na"),
+            (400, post + b"Content-Length:\r\n\r\n"), (400, post + b"Content-Length: 99999999999999999999\r\n\r\n"),
+            (400, post + b"Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+            (400, post + b"Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+            (400, b"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+            (501, post + b"Transfer-Encoding: gzip, chunked\r\n\r\n"), (501, post + b"Transfer-Encoding: xchunked\r\n\r\n"),
+            (417, post + b"Expect: miracles\r\n\r\n"), (413, post + b"Content-Length: 1001\r\n\r\n"),
+            (413, chunked + b"3e9\r\n"), (413, chunked + b"1f4\r\n" + b"a" * 500 + b"\r\n1f5\r\n"), (413, chunked + b"fffffffffffffff\r\n"),
+            (400, chunked + b"ffffffffffffffffffff\r\n"), (400, chunked + b"x\r\n"), (400, chunked + b"\r\n"), (400, chunked + b"1\na\r\n"),
+            (400, chunked + b"1\r\nab\r\n"), (400, chunked + b"1 \r\na\r\n"), (400, chunked + b"-1\r\na\r\n"), (400, chunked + b"0\r\nA: b\n\r\n"),
+            (400, chunked + b"1;" + b"e" * 2000), (431, chunked + b"0\r\n" + b"A: b\r\n" * 2000), (400, chunked + b"1\r\n\xc3\r\n0\r\n\r\n"),
+            (400, post + b"Content-Length: 2\r\n\r\n\xc3\x28"), (400, post + b"Content-Length: 1\r\n\r\n\x00"),
+            (431, get + b"A: " + b"b" * 40000 + b"\r\n\r\n"), (431, b"GET /" + b"a" * 100000),
+        ]
+        with Running("echo", backend, 1000) as server:
+            for status, data in cases:
+                answer = server.ask(data)
+                self.assertEqual(answer[:12], b"HTTP/1.1 %d" % status, data[:200])
+                self.assertEqual(answer.count(b"HTTP/1.1 "), 1, data[:200])
+                self.assertIn(b"Connection: close\r\n", answer)
+            # A valid request before an invalid one is answered.
+            answer = server.ask(get + b"\r\n" + b"GET\r\n\r\n" + get + b"\r\n")
+            self.assertEqual([part[:3] for part in answer.split(b"HTTP/1.1 ")[1:]], [b"200", b"400"])
+            self.assertIn(b"\r\n\r\n1", server.ask(b"GET /count HTTP/1.1\r\n" + LAST))
+
+    @both
+    def test_random_damage(self, backend):
+        """Changed bytes give an answer or a closed connection, and the server goes on."""
+        draw = random.Random(5)
+        base = b"POST /a?b HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nA: b\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+        with Running("echo", backend, 1000) as server:
+            for _ in range(500):
+                data = bytearray(base)
+                for _ in range(draw.randint(1, 3)):
+                    at = draw.randrange(len(data))
+                    data[at:at+draw.randint(0, 2)] = bytes(draw.choice(b"\x00\r\n: 0aZ;\xff\xc3\x80") for _ in range(draw.randint(0, 2)))
+                with server.connect() as client:
+                    client.sendall(data)
+                    client.shutdown(socket.SHUT_WR)
+                    answer = read_all(client)
+                self.assertTrue(answer == b"" or answer.startswith(b"HTTP/1.1 "), data)
+            self.assertIn(b" 200 ", server.ask(b"GET /count HTTP/1.1\r\n" + LAST))
+            self.assertIsNone(server.process.poll())
+
+    @both
+    def test_expect_continue(self, backend):
+        with Running("echo", backend, 1000) as server, server.connect() as client:
+            stream = client.makefile("rb")
+            client.sendall(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nExpect: 100-Continue\r\n\r\n")
+            self.assertEqual(stream.readline() + stream.readline(), b"HTTP/1.1 100 Continue\r\n\r\n")
+            client.sendall(b"abc")
+            self.assertTrue(read_response(stream)[2].endswith(b"\n\nabc"))
+            client.sendall(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3000\r\nExpect: 100-continue\r\n\r\n")
+            self.assertEqual(stream.readline()[:12], b"HTTP/1.1 413")
+
+    @both
+    def test_slow_clients_do_not_block(self, backend):
+        """Silent, unfinished and unread connections leave the others served."""
+        body = b"z" * 8_000_000
+        with Running("echo", backend, 10_000_000) as server:
+            held = [server.connect() for _ in range(200)]
+            for i, client in enumerate(held):
+                if i % 2:
+                    client.sendall(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
+            reader = server.connect(30)
+            reader.sendall(b"POST / HTTP/1.1\r\nConnection: close\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            start = time.monotonic()
+            for _ in range(100):
+                self.assertIn(b" 200 ", server.ask(b"GET /count HTTP/1.1\r\n" + LAST))
+            self.assertLess(time.monotonic() - start, 5)
+            self.assertTrue(read_all(reader).endswith(b"\n\n" + body))
+            held[1].sendall(b"defghij")
+            self.assertTrue(read_response(held[1].makefile("rb"))[2].endswith(b"\n\nabcdefghij"))
+            for client in held + [reader]:
+                client.close()
+
+    @both
+    def test_more_clients_than_places(self, backend):
+        """Idle connections make room for new ones."""
+        with Running("echo", backend, 1000) as server:
+            held = []
+            try:
+                for _ in range(900):
+                    held.append(server.connect())
+            except OSError:
+                self.skipTest("the system allows too few open files")
+            for _ in range(3):
+                for client in held[:300]:
+                    client.close()
+                held = held[300:] + [server.connect() for _ in range(300)]
+            extra = [server.connect() for _ in range(100)]
+            others = subprocess.Popen(["python3", "-c", f"""
+import socket
+held = [socket.create_connection(("127.0.0.1", {server.port})) for _ in range(200)]
+held[-1].sendall(b"GET /count HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+print(held[-1].recv(100)[:12].decode())
+"""], stdout=subprocess.PIPE, text=True)
+            self.assertEqual(others.communicate(timeout=20)[0], "HTTP/1.1 200\n")
+            for client in held + extra:
+                client.close()
+            self.assertIn(b" 200 ", server.ask(b"GET /count HTTP/1.1\r\n" + LAST))
+
+    @both
+    def test_clients_that_leave(self, backend):
+        with Running("echo", backend, 10_000_000) as server:
+            for i in range(200):
+                client = server.connect()
+                client.sendall(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 300000\r\n\r\n" + b"a" * (300000 if i % 2 else 5))
+                if i % 4 == 1:
+                    client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\1\0\0\0\0\0\0\0")
+                client.close()
+            self.assertIn(b" 200 ", server.ask(b"GET /count HTTP/1.1\r\n" + LAST))
+
+    @both
+    def test_collection_under_stress(self, backend):
+        """Values stay whole when freed memory is overwritten at once."""
+        with Running("echo", backend, 100000, NAVE_GC_STRESS="3") as server:
+            client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=20)
+            for i in range(20):
+                client.request("POST", f"/p{i}/caf%C3%A9?q={i}", f"body {i} " * 20)
+                answer = client.getresponse().read().decode()
+                self.assertTrue(answer.startswith(f"POST\np{i}|caf\u00e9\n?q={i}\n"), answer)
+                self.assertTrue(answer.endswith("\n\n" + f"body {i} " * 20))
+
+
+@unittest.skipUnless(nave.exists(), "build the compiler with make first")
+class ClientTests(unittest.TestCase):
+    def fetch(self, backend, url, method="GET", body="", timeout=5000):
+        done = subprocess.run([BUILD / f"fetch.{backend}", method, url, body, str(timeout)], capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout.rstrip("\n")
+
+    def serve(self, answer, pieces=1, wait=0.0, listen=None):
+        """Answer one client, and give the port and a list for the request."""
+        listener = listen or socket.create_server(("127.0.0.1", 0))
+        seen = []
+
+        def run():
+            with listener, listener.accept()[0] as client:
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    data += client.recv(65536)
+                head = data.split(b"\r\n\r\n")[0]
+                length = [int(line[15:]) for line in head.split(b"\r\n") if line.startswith(b"Content-Length:")]
+                while length and len(data) < len(head) + 4 + length[0]:
+                    data += client.recv(65536)
+                seen.append(data)
+                step = max(1, len(answer) // pieces)
+                try:
+                    for at in range(0, len(answer), step):
+                        client.sendall(answer[at:at+step])
+                        time.sleep(0.001)
+                    time.sleep(wait)
+                except OSError:
+                    pass
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 10)
+        return listener.getsockname()[1], seen
+
+    @both
+    def test_responses(self, backend):
+        ok = b"HTTP/1.1 200 OK\r\n"
+        cases = [
+            (ok + b"Content-Length: 5\r\nX-A:  b c \r\n\r\ncaf\xc3\xa9", "200;content-length=5;x-a=b c|caf\u00e9"),
+            (ok + b"Transfer-Encoding: chunked\r\n\r\n2\r\nab\r\n1;x\r\nc\r\n0\r\nT: 1\r\n\r\n", "200;transfer-encoding=chunked|abc"),
+            (ok + b"\r\nuntil the end", "200|until the end"),
+            (b"HTTP/1.0 404 Not Found\r\n\r\n", "404|"),
+            (b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early\r\nA: b\r\n\r\n" + ok + b"Content-Length: 1\r\n\r\nx", "200;content-length=1|x"),
+            (b"HTTP/1.1 204 No Content\r\n\r\n", "204|"), (b"HTTP/1.1 304 \r\nContent-Length: 9\r\n\r\n", "304;content-length=9|"),
+            (b"HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n", "302;location=/b;content-length=0|"),
+            (ok + b"Content-Length: 5\r\n\r\nab", "error: connection ended before the response was complete"),
+            (b"", "error: connection ended before the response was complete"),
+            (ok + b"Transfer-Encoding: chunked\r\n\r\n2\r\nab\r\n", "error: connection ended before the response was complete"),
+            (ok + b"Content-Length: 1001\r\n\r\n", "error: response is too large"), (ok + b"\r\n" + b"a" * 2000, "error: response is too large"),
+            (ok + b"Content-Length: 1\r\n\r\n\xff", "error: not valid UTF-8 text"), (b"SSH-2.0-x\r\n\r\n", "error: response is not valid HTTP"),
+            (b"HTTP/1.1 2 OK\r\n\r\n", "error: response is not valid HTTP"), (ok + b"A : b\r\n\r\n", "error: response is not valid HTTP"),
+        ]
+        for answer, expected in cases:
+            for pieces in (1, len(answer)):
+                port, _ = self.serve(answer, pieces)
+                self.assertEqual(self.fetch(backend, f"http://127.0.0.1:{port}/"), expected, answer)
+
+    @both
+    def test_requests(self, backend):
+        answer = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n"
+        port, seen = self.serve(answer)
+        self.assertEqual(self.fetch(backend, f"http://localhost:{port}?a=b#c", "HEAD"), "200;content-length=3|")
+        self.assertEqual(seen[0], b"HEAD /?a=b HTTP/1.1\r\nHost: localhost:%d\r\nConnection: close\r\n\r\n" % port)
+        port, seen = self.serve(answer + b"abc")
+        self.assertEqual(self.fetch(backend, f"http://127.0.0.1:{port}/x", "POST", "caf\u00e9"), "200;content-length=3|abc")
+        self.assertTrue(seen[0].endswith(b"Content-Length: 5\r\n\r\ncaf\xc3\xa9"))
+
+    @both
+    def test_failures(self, backend):
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            port = listener.getsockname()[1]
+            start = time.monotonic()
+            self.assertEqual(self.fetch(backend, f"http://127.0.0.1:{port}/", timeout=200), "error: timed out")
+            self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(self.fetch(backend, f"http://127.0.0.1:{port}/"), f"error: 127.0.0.1:{port}: Connection refused")
+        port, _ = self.serve(b"HTTP/1.1 200 OK\r\n", wait=1)
+        self.assertEqual(self.fetch(backend, f"http://127.0.0.1:{port}/", timeout=200), "error: timed out")
+        for url, error in (("https://x/", "https is not supported"), ("x", "URL must start with http:// or https://"),
+                           ("http://a b/", "URL contains a space or control character"), ("http://x/\r\nA: b", "URL contains a space or control character"),
+                           ("http://u:p@x/", "URL contains a name or password"), ("http://x:0/", "URL has an invalid port"), ("http:///a", "URL has no host")):
+            self.assertEqual(self.fetch(backend, url), "error: " + error)
+        self.assertEqual(self.fetch(backend, "http://127.0.0.1:1/", "GET /\r\n"), "error: invalid method")
+
+    @both
+    def test_both_sides(self, backend):
+        with Running("echo", backend, 1000) as server:
+            self.assertTrue(self.fetch(backend, f"http://127.0.0.1:{server.port}/a", "PUT", "x" * 500).endswith("\n\n" + "x" * 500))
+            # The refusal arrives although the server does not read all of the body.
+            self.assertIn("413;", self.fetch(backend, f"http://127.0.0.1:{server.port}/a", "PUT", "x" * 100000))
+
+
+@unittest.skipUnless(nave.exists(), "build the compiler with make first")
+class SocketTests(unittest.TestCase):
+    @both
+    def test_lines_text_and_bytes(self, backend):
+        with Running("lines", backend, 3, 300) as server:
+            self.assertEqual(server.process.stdout.readline(), f"127.0.0.1:{server.port}: Address already in use\n")
+            self.assertEqual(server.process.stdout.readline(), "timed out\n")
+            with server.connect() as client:
+                stream = client.makefile("rb")
+                client.sendall("one\r\ntwo\n\ncaf\u00e9\n".encode())
+                self.assertEqual([stream.readline() for _ in range(4)], [b"one!\n", b"two!\n", b"!\n", "caf\u00e9!\n".encode()])
+                client.sendall(b"bytes\n\x00\xff\x80A")
+                self.assertEqual(stream.read(4), b"\x00\xff\x80A")
+                client.sendall(b"text\n\xc3")
+                time.sleep(0.05)
+                client.sendall(b"\xa9")
+                self.assertEqual(stream.read(3), "1\u00e9".encode())
+                client.sendall(b"last")
+                client.shutdown(socket.SHUT_WR)
+                self.assertEqual(stream.read(), b"last!\n")
+            with server.connect() as client:
+                client.sendall(b"text\na\xffb")
+                client.recv(100)
+            with server.connect() as client:
+                client.recv(100)
+                status, out, error = server.finish()
+            closed = "true false\nconnection is not open\n"
+            self.assertEqual((status, error), (0, ""))
+            self.assertEqual(out, f"127.0.0.1\nend of input\n{closed}127.0.0.1\nnot valid UTF-8 text\n{closed}"
+                                  f"127.0.0.1\ntimed out\n{closed}done true false\n")
+
+
+@unittest.skipUnless(nave.exists(), "build the compiler with make first")
+class BackendTests(unittest.TestCase):
+    """The program in examples/backend."""
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.file = Path(directory.name) / "tasks.json"
+
+    def call(self, server, method, path, body=None):
+        client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        client.request(method, path, body if body is None or isinstance(body, str) else json.dumps(body))
+        answer = client.getresponse()
+        data = answer.read()
+        client.close()
+        return answer.status, json.loads(data) if data else None, answer.headers
+
+    @both
+    def test_tasks(self, backend):
+        self.file.unlink(missing_ok=True)
+        with Running("backend", backend, 0, self.file) as server:
+            call = lambda *arguments: self.call(server, *arguments)[:2]
+            self.assertEqual(call("GET", "/tasks"), (200, []))
+            tea = {"id": 1, "title": 'Buy "tea" \u00e9\n\U0001f600', "done": False}
+            status, body, headers = self.call(server, "POST", "/tasks", {"title": " " + tea["title"] + " "})
+            self.assertEqual((status, body, headers["Location"]), (201, tea, "/tasks/1"))
+            self.assertEqual(call("POST", "/tasks", {"title": "Jam"})[0], 201)
+            self.assertEqual(call("PUT", "/tasks/2", {"done": True}), (200, {"id": 2, "title": "Jam", "done": True}))
+            self.assertEqual(call("PUT", "/tasks/2", {"title": "Jams"}), (200, {"id": 2, "title": "Jams", "done": True}))
+            self.assertEqual(call("GET", "/tasks?done=true"), (200, [{"id": 2, "title": "Jams", "done": True}]))
+            self.assertEqual(call("GET", "/tasks?done=false"), (200, [tea]))
+            self.assertEqual(call("GET", "/tasks/1"), (200, tea))
+            for method, path, body, status in (
+                    ("GET", "/", None, 404), ("GET", "/tasks/9", None, 404), ("GET", "/tasks/x", None, 404), ("GET", "/tasks/1/2", None, 404),
+                    ("GET", "/tasks?done=maybe", None, 400), ("POST", "/tasks", "{", 400), ("POST", "/tasks", "", 400), ("POST", "/tasks", "[]", 422),
+                    ("POST", "/tasks", {"title": 5}, 422), ("POST", "/tasks", {"title": " "}, 422), ("POST", "/tasks", {"title": "x" * 201}, 422),
+                    ("PUT", "/tasks/1", {"done": "yes"}, 422), ("PUT", "/tasks/9", {"done": True}, 404), ("PATCH", "/tasks/1", {}, 405), ("DELETE", "/tasks", None, 405)):
+                answer = call(method, path, body)
+                self.assertEqual(answer[0], status, (method, path, body, answer))
+                self.assertIn("error", answer[1])
+            self.assertEqual(call("DELETE", "/tasks/1"), (204, None))
+            self.assertEqual(call("DELETE", "/tasks/1")[0], 404)
+        # The stored tasks and the next id survive the end of the process.
+        with Running("backend", backend, 0, self.file) as server:
+            self.assertEqual(self.call(server, "GET", "/tasks")[1], [{"id": 2, "title": "Jams", "done": True}])
+            self.assertEqual(self.call(server, "POST", "/tasks", {"title": "c"})[1]["id"], 3)
+            # A change that cannot be stored is not made.
+            (self.file.parent / "tasks.json.part").mkdir()
+            self.assertEqual(self.call(server, "POST", "/tasks", {"title": "d"})[0], 500)
+            (self.file.parent / "tasks.json.part").rmdir()
+            self.assertEqual(len(self.call(server, "GET", "/tasks")[1]), 2)
+        for damaged, error in (("{", "unexpected end of JSON"), ("{}", "next or tasks is missing"), ('{"next": 2, "tasks": [{"id": 1}]}', "task 0: id, title or done is missing")):
+            self.file.write_text(damaged)
+            done = subprocess.run([BUILD / f"backend.{backend}", "0", self.file], capture_output=True, text=True, timeout=10)
+            self.assertIn(error, done.stdout)
+
+    @both
+    def test_concurrent_clients(self, backend):
+        self.file.unlink(missing_ok=True)
+        with Running("backend", backend, 0, self.file) as server:
+            failures = []
+
+            def work(name):
+                try:
+                    for i in range(15):
+                        status, task, _ = self.call(server, "POST", "/tasks", {"title": f"{name}-{i}"})
+                        assert (status, task["title"]) == (201, f"{name}-{i}")
+                        assert self.call(server, "PUT", f"/tasks/{task['id']}", {"done": True})[0] == 200
+                        if i % 3 == 0:
+                            assert self.call(server, "DELETE", f"/tasks/{task['id']}")[0] == 204
+                except BaseException as error:
+                    failures.append(repr(error))
+            threads = [threading.Thread(target=work, args=(n,)) for n in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(failures, [])
+            tasks = self.call(server, "GET", "/tasks")[1]
+            self.assertEqual(len({task["id"] for task in tasks}), 80)
+            self.assertTrue(all(task["done"] for task in tasks))
+            self.assertEqual(json.loads(self.file.read_text()), {"next": 121, "tasks": tasks})
+
+
+if __name__ == "__main__":
+    unittest.main()

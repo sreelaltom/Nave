@@ -399,7 +399,7 @@ end
 9
 ```
 
-On the direct Linux backend, a unit that directly returns a call to itself uses no extra stack. Other deep recursion can exhaust the stack, which stops the program with a message.
+A unit that directly returns a call to itself uses no extra stack, so it can repeat without limit. Other deep recursion can exhaust the stack, which stops the program with a message.
 
 ## Memory
 
@@ -517,8 +517,9 @@ missing.txt: No such file or directory
 | --- | --- |
 | `console` | Standard input, output and error |
 | `files` | Files and directories |
+| `network` | Connections to other programs and computers, including waiting for them |
 | `clock` | Reading the time and waiting |
-| `native` | Effects of other libraries that the three above do not describe |
+| `native` | Effects of other libraries that the four above do not describe |
 
 A unit must name every capability of the units it calls, and only those, so the line always shows what a unit can do without reading the units below it. The line is part of the contract in [AI context](ai-context.md). Without it, a unit gives the same result for the same inputs and changes nothing outside.
 

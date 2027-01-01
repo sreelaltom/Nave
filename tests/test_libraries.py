@@ -9,11 +9,12 @@ import random
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
 
 root = Path(__file__).resolve().parents[1]
 nave = root / "build/nave"
 IMPORTS = "".join(f'import "{root}/std/{m}.nave" as {m}\n' for m in
-                  ("core", "encoding", "exact", "fs", "io", "json", "math", "text", "time"))
+                  ("core", "encoding", "exact", "fs", "io", "json", "math", "text", "time", "url"))
 
 
 @unittest.skipUnless(nave.exists(), "build the compiler with make first")
@@ -63,6 +64,20 @@ end
     def words(self):
         alphabet = "ab \"\\/{}[]:,é€😀\u0001\u007f\u07ff\u0800\uffff"
         return "".join(self.random.choice(alphabet) for _ in range(self.random.randrange(8)))
+
+    def test_json_lookups_after_a_failed_parse(self):
+        """A program that looks before it checks ok gets errors and does not stop."""
+        unit = """
+unit Row
+    line: Text
+    out Text
+    let document = json.Parse(line).value
+    let found = json.TextAt(document, "a").error + "|" + json.IntAt(document, "").error
+    let places = toText(size(json.Children(document, 0))) + toText(json.Find(document, "").present)
+    => found + "|" + places + toText(json.Member(document, 0, "a").present)
+end
+"""
+        self.assertEqual(self.each(unit, ["{", "x", "[1"]), ["a is missing| is missing|0falsefalse"] * 3)
 
     def test_base64_and_hex(self):
         unit = """
@@ -320,6 +335,54 @@ end
             x = float(text)
             expected = [math.sin(x), math.cos(x), math.tan(x), math.atan(x), math.exp(x), math.log(x), math.log10(x), math.atan2(x, 2), x ** 1.5]
             self.assertEqual([float(v) for v in line.split()], expected, text)
+
+    def test_urls(self):
+        draw = lambda letters, most: "".join(self.random.choice(letters) for _ in range(self.random.randint(0, most)))
+        self.compare("""
+unit Row
+    line: Text
+    out Text
+    => url.Encode(line) + " " + url.Decode(url.Encode(line)).value
+end
+""", [(text, urllib.parse.quote(text, safe="") + " " + text) for text in (draw("az09 -._~%+/?&=#\u00e9\u20ac\U0001f600\"\\", 12) for _ in range(300))])
+        cases = []
+        for _ in range(500):
+            query = draw(["a", "b", "=", "&", "+", "%20", "%C3%A9", "%2b", "\u00e9", "%3D", "%26"], 12)
+            cases.append((query, repr(urllib.parse.parse_qsl(query, keep_blank_values=True))))
+        self.compare("""
+unit Row
+    line: Text
+    out Text
+    var pairs = List[Text]()
+    for p in url.ParseQuery(line)
+        set pairs = append(pairs, "('" + p.name + "', '" + p.value + "')")
+    end
+    => "[" + joinText(pairs, ", ") + "]"
+end
+""", cases)
+        cases = [(line, "invalid") for line in ("%", "%2", "%zz", "a%2", "%ff", "%C3", "%00", "%%20", "%+1")]
+        for host in ("a.example", "127.0.0.1", "[::1]", "x"):
+            for port in ("", ":", ":1", ":65535", ":0", ":65536", ":x", ":+1"):
+                for rest in ("", "/", "?q", "/a/b?c=/d?e", "/a:b@c", "#f", "/a#b?c"):
+                    url = f"http://{host}{port}{rest}"
+                    target = (rest.split("#")[0] if rest.startswith("/") else "/" + rest.split("#")[0])
+                    number = port[1:] or "80"
+                    good = number.isdigit() and 0 < int(number) < 65536
+                    cases.append((url, f"{host.strip('[]')} {number} {target}" if good else "invalid"))
+        cases += [(line, "invalid") for line in ("", "http:/x", "ftp://x/", "http://", "http://:80/", "http://[::1", "http://[::1]x/", "http://a@b/")]
+        self.compare("""
+unit Row
+    line: Text
+    out Text
+    let parsed = url.Parse(line)
+    if parsed.ok
+        => parsed.value.host + " " + toText(parsed.value.port) + " " + parsed.value.target
+    else if url.Decode(line).ok and not text.StartsWith(line, "http") and not text.Contains(line, "/") and line != ""
+        => "decoded"
+    end
+    => "invalid"
+end
+""", cases)
 
 
 if __name__ == "__main__":

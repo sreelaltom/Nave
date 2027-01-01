@@ -4,10 +4,10 @@ CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra -pedantic
 .PHONY: all test clean
 all: build/nave
 
-build/nave: src/main.cpp src/native_x64.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp build/operations.inc
+build/nave: src/main.cpp src/native_x64.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp src/network.hpp build/operations.inc
 	$(CXX) $(CXXFLAGS) $< -o $@
 
-build/operations.inc: src/heap.hpp src/operations.hpp src/build_operations.sh
+build/operations.inc: src/heap.hpp src/operations.hpp src/network.hpp src/build_operations.sh
 	mkdir -p build
 	sh src/build_operations.sh "$(CXX)" $@
 
@@ -29,7 +29,7 @@ test: build/nave
 	sh tests/std_core.sh
 	sh tests/std_text.sh
 	sh tests/std_math_collections.sh
-	python3 -m unittest tests.test_capabilities tests.test_libraries tests.test_memory
+	python3 -m unittest tests.test_capabilities tests.test_libraries tests.test_memory tests.test_network
 	sh tests/docs.sh
 	sh tests/doc_examples.sh
 

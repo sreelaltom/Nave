@@ -59,7 +59,7 @@ class CapabilityTests(unittest.TestCase):
         self.refuse(make("console, clock", 'do Say("a")\n    => 1'), "Main declares clock but calls nothing that uses it")
         self.refuse(make("console", '=> Say("a") + Say("b")'), "only one call in a statement may use a capability")
         self.refuse(make("console", "do 1 + 2\n    => 1"), "do needs a call that uses a capability")
-        self.refuse(make("network", "=> 1"), "unknown capability network, expected console, files, clock or native")
+        self.refuse(make("internet", "=> 1"), "unknown capability internet, expected console, files, network, clock or native")
         self.refuse(make("console, console", "=> 1"), "capability console is given twice")
         self.refuse(make("nothing", "=> 1"), "uses nothing is only for external units")
         self.refuse('import "std/fs.nave" as fs\nunit Main\n    uses files\n    out Int\n    do fs.Remove("x")\n    => 1\nend\n',

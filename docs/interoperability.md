@@ -7,7 +7,7 @@ Nave programs reach the system and other libraries through external units. This 
 There are three layers.
 
 1. **Ordinary units** are written in Nave and checked completely.
-2. **Runtime operations** are about thirty small functions that come with the compiler. They cover files, the console, clocks and a few text and number operations. The standard library is built on them, and the compiler checks the types and the capability of each one.
+2. **Runtime operations** are about fifty small functions that come with the compiler. They cover files, the console, sockets, HTTP message framing, clocks and a few text and number operations. The standard library is built on them, and the compiler checks the types and the capability of each one.
 3. **Other libraries** are shared C libraries such as `libm.so.6`. The author of the external unit describes the function, and the compiler trusts the description.
 
 Each external unit states a capability, and every unit that calls it must state it too. `nave context` shows the capabilities of a unit in its contract. See [Capabilities](language.md#capabilities).
@@ -74,7 +74,7 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 
 | Operation | Inputs | Result | Capability | Used by |
 | --- | --- | --- | --- | --- |
-| `last_error` | none | Text | nothing | fs, io |
+| `last_error` | none | Text | nothing | fs, io, net, http |
 | `write_console` | Int, Text | Bool | console | io |
 | `read_line` | none | Text | console | io |
 | `read_input` | none | Text | console | io |
@@ -82,6 +82,7 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `read_file_hex` | Text | Text | files | fs |
 | `write_file` | Text, Text, Bool | Int | files | fs |
 | `write_file_hex` | Text, Text | Int | files | fs |
+| `replace_file` | Text, Text | Bool | files | fs |
 | `file_kind` | Text | Int | files | fs |
 | `file_size` | Text | Int | files | fs |
 | `list_directory` | Text | Text | files | fs |
@@ -96,9 +97,27 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `unix_milliseconds` | none | Int | clock | time |
 | `steady_nanoseconds` | none | Int | clock | time |
 | `sleep_milliseconds` | Int | Bool | clock | time |
+| `net_listen` | Text, Int | Int | network | net, http |
+| `net_port` | Int | Int | network | net, http |
+| `net_accept` | Int, Int | Int | network | net |
+| `net_connect` | Text, Int, Int | Int | network | net, http |
+| `net_peer` | Int | Text | network | net |
+| `net_receive` | Int, Int, Int | Text | network | net |
+| `net_receive_hex` | Int, Int, Int | Text | network | net |
+| `net_receive_line` | Int, Int, Int | Text | network | net |
+| `net_send` | Int, Text, Int | Bool | network | net, http |
+| `net_send_hex` | Int, Text, Int | Bool | network | net |
+| `net_close` | Int | Bool | network | net, http |
+| `http_next` | Int, Int | Int | network | http |
+| `http_respond` | Int, Text, Text | Bool | network | http |
+| `http_receive` | Int, Bool, Int, Int | Bool | network | http |
+| `http_head` | Int | Text | network | http |
+| `http_body` | Int | Text | network | http |
+| `byte_size` | Text | Int | nothing | http |
 | `code_point` | Text | Int | nothing | encoding, json |
 | `from_code_point` | Int | Text | nothing | encoding, json |
 | `is_decimal` | Text | Bool | nothing | json, text |
+| `is_json_plain` | Text | Bool | nothing | json, http |
 | `parse_decimal` | Text | Decimal | nothing | text |
 | `exact_add` | Int, Int | Int | nothing | exact |
 | `exact_multiply` | Int, Int | Int | nothing | exact |
@@ -106,13 +125,15 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 
 Operations that fail give `""`, `false`, `0` or `-1`. The reason is available from `last_error` until the next operation, so read it in the following statement. The `exact_` operations stop the program instead when the result does not fit an Int. `write_file` takes the path, the text and whether to add to the end. `exact_divide(a, b, places)` gives `a * 10^places / b` with halves rounded to even. `open_stream` takes 0 to read, 1 to replace and 2 to add.
 
+Connections and listeners are numbers that are never used twice, with 0 for a failure. The last input of the receiving, sending, accepting and connecting operations is a time limit in milliseconds, and the one before it in the receiving operations is a size limit in bytes. `http_next(listener, limit)` waits for a complete request on any connection of a listener. `http_receive(connection, headless, limit, timeout)` waits for a response, where `headless` says that the request was `HEAD`. Afterwards `http_head` gives the first line and then a line `name:value` for each header, and `http_body` the decoded body. `http_respond` takes the status line and headers, each ending with a line break, and adds the length and connection headers.
+
 ### What is written in Nave
 
-Everything else in `std` is Nave. That includes JSON parsing and writing, Base64, hexadecimal and UTF-8 bytes, dates and their text forms, paths, exact arithmetic apart from the three operations above, and all of `std.text`, `std.math` and `std.collections` except number parsing and the functions from `libm.so.6`. File and stream units in Nave add error messages and result records.
+Everything else in `std` is Nave. For HTTP, the operations find where a message begins and ends, and the library does the rest: requests, responses, headers, status codes, queries, URLs and checks of outgoing headers. Nave code also includes JSON parsing and writing, Base64, hexadecimal and UTF-8 bytes, dates and their text forms, paths, exact arithmetic apart from the three operations above, and all of `std.text`, `std.math` and `std.collections` except number parsing and the functions from `libm.so.6`. File and stream units in Nave add error messages and result records.
 
 ### Where the operations live
 
-`src/operations.hpp` holds one C source for both backends, so they behave the same. The C backend includes it in the program it generates. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. Together with the memory management in `src/heap.hpp`, it takes about 19 KB in each program that uses texts, records or lists.
+`src/operations.hpp` and `src/network.hpp` hold one C source for both backends, so they behave the same. The C backend includes it in the program it generates, with the network part only when it is used. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. Together with the memory management in `src/heap.hpp`, it takes about 37 KB in each program that uses texts, records or lists.
 
 ## Platform support
 
@@ -120,4 +141,4 @@ External units need Linux. On the direct backend they need x86-64 and glibc, ver
 
 ## Verification
 
-`tests/test_capabilities.py` checks the rules, files, streams, the console and the clock. `tests/test_libraries.py` compares the encoding, JSON, time, exact, number and mathematics units with Python's implementations on random inputs. Both run every program on both backends. The [benchmark guide](../benchmarks/README.md#libraries-with-effects) records the results and their limits.
+`tests/test_capabilities.py` checks the rules, files, streams, the console and the clock. `tests/test_network.py` checks sockets, the HTTP library and the example backend with split, pipelined, malformed and randomly damaged messages, slow clients and clients that leave. `tests/test_libraries.py` compares the encoding, URL, JSON, time, exact, number and mathematics units with Python's implementations on random inputs. All three run every program on both backends. The [benchmark guide](../benchmarks/README.md#libraries-with-effects) records the results and their limits.

@@ -1,0 +1,118 @@
+{
+  "machine": "x86_64",
+  "python": {
+    "start_ms": 54.0,
+    "memory_idle_kb": 21388,
+    "memory_peak_kb": 24852,
+    "get_one": {
+      "requests_per_second": 4024,
+      "median_us": 5362,
+      "p99_us": 32892
+    },
+    "get_one_single_client": {
+      "requests_per_second": 3726,
+      "median_us": 257,
+      "p99_us": 373
+    },
+    "list_20": {
+      "requests_per_second": 2972,
+      "median_us": 8454,
+      "p99_us": 38638
+    },
+    "change_and_store": {
+      "requests_per_second": 1574,
+      "median_us": 19788,
+      "p99_us": 23878
+    }
+  },
+  "seconds_per_run": 2,
+  "rounds": 3,
+  "storage": "tmpfs",
+  "load_generator": "one thread on the same computer, closed loop, keep-alive",
+  "native": {
+    "compile_ms": 30.5,
+    "file_bytes": 103624,
+    "start_ms": 1.8,
+    "memory_idle_kb": 2204,
+    "memory_peak_kb": 6724,
+    "get_one": {
+      "requests_per_second": 67646,
+      "median_us": 466,
+      "p99_us": 726
+    },
+    "get_one_single_client": {
+      "requests_per_second": 25392,
+      "median_us": 38,
+      "p99_us": 55
+    },
+    "list_20": {
+      "requests_per_second": 34432,
+      "median_us": 923,
+      "p99_us": 1052
+    },
+    "change_and_store": {
+      "requests_per_second": 10346,
+      "median_us": 3076,
+      "p99_us": 3533
+    },
+    "soak": {
+      "seconds": 120.0,
+      "requests": 4943147,
+      "memory_kb": [
+        6728,
+        6816,
+        6936,
+        7032,
+        7080,
+        7092,
+        7092,
+        7160,
+        7208,
+        7216
+      ]
+    }
+  },
+  "c": {
+    "compile_ms": 2787.9,
+    "file_bytes": 151624,
+    "start_ms": 1.7,
+    "memory_idle_kb": 2188,
+    "memory_peak_kb": 6572,
+    "get_one": {
+      "requests_per_second": 75812,
+      "median_us": 427,
+      "p99_us": 821
+    },
+    "get_one_single_client": {
+      "requests_per_second": 41089,
+      "median_us": 24,
+      "p99_us": 34
+    },
+    "list_20": {
+      "requests_per_second": 67629,
+      "median_us": 478,
+      "p99_us": 562
+    },
+    "change_and_store": {
+      "requests_per_second": 24746,
+      "median_us": 1273,
+      "p99_us": 1933
+    },
+    "soak": {
+      "seconds": 120.0,
+      "requests": 5750636,
+      "memory_kb": [
+        6624,
+        6656,
+        6768,
+        6792,
+        6844,
+        6868,
+        6880,
+        6952,
+        7000,
+        7044
+      ]
+    }
+  }
+}

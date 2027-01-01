@@ -1,0 +1,566 @@
+import "core.nave" as core
+import "encoding.nave" as encoding
+import "text.nave" as text
+import "url.nave" as urls
+
+unit StartListen
+    host: Text
+    port: Int
+    uses network
+    out Int
+    from "nave" call net_listen
+end
+
+unit ListenPort
+    id: Int
+    uses network
+    out Int
+    from "nave" call net_port
+end
+
+unit StartConnect
+    host: Text
+    port: Int
+    timeout: Int
+    uses network
+    out Int
+    from "nave" call net_connect
+end
+
+unit PutText
+    id: Int
+    value: Text
+    timeout: Int
+    uses network
+    out Bool
+    from "nave" call net_send
+end
+
+unit End
+    id: Int
+    uses network
+    out Bool
+    from "nave" call net_close
+end
+
+unit NextId
+    listener: Int
+    limit: Int
+    uses network
+    out Int
+    from "nave" call http_next
+end
+
+unit Answer
+    id: Int
+    head: Text
+    body: Text
+    uses network
+    out Bool
+    from "nave" call http_respond
+end
+
+unit TakeResponse
+    id: Int
+    headless: Bool
+    limit: Int
+    timeout: Int
+    uses network
+    out Bool
+    from "nave" call http_receive
+end
+
+unit Head
+    id: Int
+    uses network
+    out Text
+    from "nave" call http_head
+end
+
+unit Body
+    id: Int
+    uses network
+    out Text
+    from "nave" call http_body
+end
+
+unit ByteSize
+    value: Text
+    uses nothing
+    out Int
+    from "nave" call byte_size
+end
+
+# True when a text has no control characters, quotes or backslashes.
+unit IsPlain
+    value: Text
+    uses nothing
+    out Bool
+    from "nave" call is_json_plain
+end
+
+# The message of the last failed operation, or empty text.
+unit Problem
+    uses nothing
+    out Text
+    from "nave" call last_error
+end
+
+export record Header
+    name: Text
+    value: Text
+end
+
+# path and query are as the client sent them, without the question mark. Header names have small letters.
+# id belongs to the library.
+export record Request
+    id: Int
+    method: Text
+    path: Text
+    query: Text
+    headers: List[Header]
+    body: Text
+end
+
+export record Response
+    status: Int
+    headers: List[Header]
+    body: Text
+end
+
+# limit is the largest request body in bytes. Change it with Server(server, limit: 100000).
+export record Server
+    id: Int
+    port: Int
+    limit: Int
+end
+
+# A request to another server. timeout in milliseconds holds for connecting, sending and receiving each.
+# limit is the largest response body in bytes.
+export record Call
+    method: Text
+    url: Text
+    headers: List[Header]
+    body: Text
+    timeout: Int
+    limit: Int
+end
+
+export record ResultServer
+    ok: Bool
+    value: Server
+    error: Text
+end
+
+export record ResultRequest
+    ok: Bool
+    value: Request
+    error: Text
+end
+
+export record ResultResponse
+    ok: Bool
+    value: Response
+    error: Text
+end
+
+unit Lower
+    value: Text
+    out Text
+    var codes = List[Int]()
+    for code in encoding.CodePoints(value)
+        if code >= 65 and code <= 90
+            set codes = append(codes, code + 32)
+        else
+            set codes = append(codes, code)
+        end
+    end
+    => encoding.FromCodePoints(codes).value
+end
+
+# The first header with this name in any case.
+export unit HeaderOf
+    headers: List[Header]
+    name: Text
+    out core.MaybeText
+    let wanted = Lower(name)
+    for header in headers
+        if header.name == wanted or Lower(header.name) == wanted
+            => core.SomeText(header.value)
+        end
+    end
+    => core.NoneText()
+end
+
+# The first decoded value of a name in the query, so "a b" for q in "/find?q=a+b".
+export unit QueryOf
+    request: Request
+    name: Text
+    out core.MaybeText
+    for parameter in urls.ParseQuery(request.query)
+        if parameter.name == name
+            => core.SomeText(parameter.value)
+        end
+    end
+    => core.NoneText()
+end
+
+# The lines after the first hold name:value.
+unit Headers
+    lines: List[Text]
+    out List[Header]
+    var headers = List[Header]()
+    var first = true
+    for line in lines
+        if not first
+            let parts = splitText(line, ":")
+            if size(parts) == 2
+                set headers = append(headers, Header(parts[0], parts[1]))
+            else
+                set headers = append(headers, Header(parts[0], text.Slice(line, size(parts[0]) + 1, size(line))))
+            end
+        end
+        set first = false
+    end
+    => headers
+end
+
+# Port 0 lets the system choose, and the server holds the port it chose.
+# Host "127.0.0.1" accepts only clients on this computer and "0.0.0.0" accepts all.
+export unit Listen
+    host: Text
+    port: Int
+    uses network
+    out ResultServer
+    let id = StartListen(host, port)
+    if id == 0
+        => ResultServer(false, Server(0, 0, 0), host + ":" + toText(port) + ": " + Problem())
+    end
+    let chosen = ListenPort(id)
+    => ResultServer(true, Server(id, chosen, 1048576), "")
+end
+
+# Without the scheme and host that a request for a proxy has.
+unit Local
+    target: Text
+    out Text
+    let parsed = urls.Parse(target)
+    if parsed.ok
+        => parsed.value.target
+    end
+    => target
+end
+
+unit ToRequest
+    id: Int
+    head: Text
+    body: Text
+    out Request
+    let lines = splitText(head, "\n")
+    let first = splitText(lines[0], " ")
+    var parts = splitText(first[1], "?")
+    if parts[0] == "" or not text.StartsWith(parts[0], "/")
+        set parts = splitText(Local(first[1]), "?")
+    end
+    let path = parts[0]
+    if size(parts) == 1
+        => Request(id, first[0], path, "", Headers(lines), body)
+    else if size(parts) == 2
+        => Request(id, first[0], path, parts[1], Headers(lines), body)
+    end
+    var query = List[Text]()
+    var skipped = false
+    for part in parts
+        if skipped
+            set query = append(query, part)
+        end
+        set skipped = true
+    end
+    => Request(id, first[0], path, joinText(query, "?"), Headers(lines), body)
+end
+
+# Waits for a complete request from any client. Invalid, oversized and slow requests are answered here
+# and do not appear. Answer each request with Respond. Fails only when the server cannot continue.
+export unit Next
+    server: Server
+    uses network
+    out ResultRequest
+    let id = NextId(server.id, server.limit)
+    if id == 0
+        => ResultRequest(false, Request(0, "", "", "", List[Header](), ""), Problem())
+    end
+    let head = Head(id)
+    let body = Body(id)
+    => ResultRequest(true, ToRequest(id, head, body), "")
+end
+
+unit Reason
+    status: Int
+    out Text
+    if status == 200
+        => "OK"
+    else if status == 201
+        => "Created"
+    else if status == 202
+        => "Accepted"
+    else if status == 204
+        => "No Content"
+    else if status == 301
+        => "Moved Permanently"
+    else if status == 302
+        => "Found"
+    else if status == 303
+        => "See Other"
+    else if status == 304
+        => "Not Modified"
+    else if status == 307
+        => "Temporary Redirect"
+    else if status == 308
+        => "Permanent Redirect"
+    else if status == 400
+        => "Bad Request"
+    else if status == 401
+        => "Unauthorized"
+    else if status == 403
+        => "Forbidden"
+    else if status == 404
+        => "Not Found"
+    else if status == 405
+        => "Method Not Allowed"
+    else if status == 409
+        => "Conflict"
+    else if status == 413
+        => "Content Too Large"
+    else if status == 415
+        => "Unsupported Media Type"
+    else if status == 422
+        => "Unprocessable Content"
+    else if status == 429
+        => "Too Many Requests"
+    else if status == 500
+        => "Internal Server Error"
+    else if status == 502
+        => "Bad Gateway"
+    else if status == 503
+        => "Service Unavailable"
+    end
+    => "Status"
+end
+
+# Letters, digits and the signs that header names and methods allow.
+unit IsToken
+    value: Text
+    out Bool
+    for code in encoding.CodePoints(value)
+        let letter = code >= 97 and code <= 122 or code >= 65 and code <= 90 or code >= 48 and code <= 57
+        let sign = code == 33 or code >= 35 and code <= 39 or code == 42 or code == 43 or code == 45 or code == 46
+        if not (letter or sign or code >= 94 and code <= 96 or code == 124 or code == 126)
+            => false
+        end
+    end
+    => value != ""
+end
+
+# A line break in a value could add headers or a second message.
+unit IsValue
+    value: Text
+    out Bool
+    if IsPlain(value)
+        => true
+    end
+    for code in encoding.CodePoints(value)
+        if code < 32 and code != 9 or code == 127
+            => false
+        end
+    end
+    => true
+end
+
+# The library decides these from the body and the connection.
+unit IsManaged
+    name: Text
+    out Bool
+    if name == "Content-Type"
+        => false
+    end
+    let lower = Lower(name)
+    => lower == "content-length" or lower == "connection" or lower == "transfer-encoding" or lower == "host"
+end
+
+# Header lines, or an error for an invalid header.
+unit Fields
+    headers: List[Header]
+    out core.ResultText
+    var lines = List[Text]()
+    for header in headers
+        if header.name != "Content-Type" and not IsToken(header.name)
+            => core.ErrText("invalid header name")
+        else if not IsValue(header.value)
+            => core.ErrText("invalid value of header " + header.name)
+        else if not IsManaged(header.name)
+            set lines = append(lines, header.name + ": " + header.value + "\r\n")
+        end
+    end
+    => core.OkText(joinText(lines, ""))
+end
+
+# Sends the answer. Content-Length and Connection are added, and headers with these names, Host or Transfer-Encoding
+# are left out. Gives false when the client is gone, when the request was answered before, or when the status
+# or a header is invalid. The client gets status 500 in the last case.
+export unit Respond
+    request: Request
+    response: Response
+    uses network
+    out Bool
+    let fields = Fields(response.headers)
+    if not fields.ok or response.status < 200 or response.status > 999
+        do Answer(request.id, "HTTP/1.1 500 Internal Server Error\r\n", "")
+        => false
+    end
+    let first = "HTTP/1.1 " + toText(response.status) + " " + Reason(response.status) + "\r\n"
+    => Answer(request.id, first + fields.value, response.body)
+end
+
+# Stops the server and closes its connections.
+export unit Close
+    server: Server
+    uses network
+    out Bool
+    => End(server.id)
+end
+
+export unit Reply
+    status: Int
+    body: Text
+    out Response
+    => Response(status, [Header("Content-Type", "text/plain; charset=utf-8")], body)
+end
+
+# json is a finished document, for example from json.Object.
+export unit ReplyJson
+    status: Int
+    json: Text
+    out Response
+    => Response(status, [Header("Content-Type", "application/json")], json)
+end
+
+export unit WithHeader
+    response: Response
+    name: Text
+    value: Text
+    out Response
+    => Response(response, headers: append(response.headers, Header(name, value)))
+end
+
+# A request without headers or body, a timeout of 30 seconds and a limit of 10 MB.
+# Change it with Call(request, body: "x").
+export unit NewCall
+    method: Text
+    url: Text
+    out Call
+    => Call(method, url, List[Header](), "", 30000, 10485760)
+end
+
+unit Failed
+    error: Text
+    out ResultResponse
+    => ResultResponse(false, Response(0, List[Header](), ""), error)
+end
+
+unit ToResponse
+    head: Text
+    body: Text
+    out ResultResponse
+    let lines = splitText(head, "\n")
+    let status = text.ParseInt(splitText(lines[0], " ")[1])
+    => ResultResponse(true, Response(status.value, Headers(lines), body), "")
+end
+
+unit HostLine
+    place: urls.Url
+    out Text
+    var host = place.host
+    if text.Contains(host, ":")
+        set host = "[" + host + "]"
+    end
+    if place.port == 80
+        => "Host: " + host + "\r\n"
+    end
+    => "Host: " + host + ":" + toText(place.port) + "\r\n"
+end
+
+unit LengthLine
+    outgoing: Call
+    out Text
+    let method = outgoing.method
+    if outgoing.body == "" and method != "POST" and method != "PUT" and method != "PATCH"
+        => ""
+    end
+    => "Content-Length: " + toText(ByteSize(outgoing.body)) + "\r\n"
+end
+
+unit Exchange
+    id: Int
+    message: Text
+    outgoing: Call
+    uses network
+    out ResultResponse
+    let sent = PutText(id, message, outgoing.timeout)
+    let problem = Problem()
+    # A server can refuse a request before it has read all of it.
+    let received = TakeResponse(id, outgoing.method == "HEAD", outgoing.limit, outgoing.timeout)
+    if not received
+        if not sent
+            => Failed(problem)
+        end
+        => Failed(Problem())
+    end
+    let head = Head(id)
+    let body = Body(id)
+    => ToResponse(head, body)
+end
+
+# Sends a request and waits for the response. Any status is ok: true. Redirects are not followed, and
+# https is not supported.
+export unit Send
+    outgoing: Call
+    uses network
+    out ResultResponse
+    let parsed = urls.Parse(outgoing.url)
+    let place = parsed.value
+    let fields = Fields(outgoing.headers)
+    if not parsed.ok
+        => Failed(parsed.error)
+    else if place.scheme == "https"
+        => Failed("https is not supported")
+    else if not IsToken(outgoing.method)
+        => Failed("invalid method")
+    else if not fields.ok
+        => Failed(fields.error)
+    end
+    let id = StartConnect(place.host, place.port, outgoing.timeout)
+    if id == 0
+        => Failed(place.host + ":" + toText(place.port) + ": " + Problem())
+    end
+    let first = outgoing.method + " " + place.target + " HTTP/1.1\r\n" + HostLine(place) + "Connection: close\r\n"
+    let message = first + LengthLine(outgoing) + fields.value + "\r\n" + outgoing.body
+    let result = Exchange(id, message, outgoing)
+    do End(id)
+    => result
+end
+
+export unit Get
+    url: Text
+    uses network
+    out ResultResponse
+    => Send(NewCall("GET", url))
+end
+
+export unit PostJson
+    url: Text
+    json: Text
+    uses network
+    out ResultResponse
+    let headers = [Header("Content-Type", "application/json")]
+    => Send(Call(NewCall("POST", url), headers: headers, body: json))
+end

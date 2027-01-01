@@ -12,7 +12,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 nave = root / "build/nave"
-entries = ["examples/std/expenses.nave", "examples/interop/zlib.nave", "examples/std/report.nave", "examples/std/core.nave", "examples/modules/main.nave",
+entries = ["examples/backend/main.nave", "examples/std/expenses.nave", "examples/interop/zlib.nave", "examples/std/report.nave", "examples/std/core.nave", "examples/modules/main.nave",
            "examples/collections.nave", "examples/order.nave", "examples/fibonacci.nave"]
 
 

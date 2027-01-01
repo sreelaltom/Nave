@@ -61,6 +61,9 @@ typedef struct {
     long long stress, countdown;
     int held;                   // Collection is off while values are outside the stack.
 } n_heap;
+// Connections by place, the number of places in use, the place that was served
+// last and the number of connections so far.
+#define N_NETWORK struct n_socket **sockets; int socket_top, turn; long long socket_count;
 #ifdef N_TABLE
 struct n_ops;
 typedef struct n_ops n_ops;
@@ -68,6 +71,9 @@ typedef struct n_ops n_ops;
 #define N_STREAM(name) (*r->name)
 #define N_ERRNO (*r->error_number())
 #include <dirent.h>
+#include <netdb.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 struct n_ops {
@@ -103,11 +109,33 @@ struct n_ops {
     int (*nanosleep)(const struct timespec *, struct timespec *);
     double (*strtod)(const char *, char **);
     void (*qsort)(void *, size_t, size_t, int (*)(const void *, const void *));
+    void *(*memmove)(void *, const void *, size_t);
+    int (*fsync)(int);
+    int (*fileno)(FILE *);
+    int (*socket)(int, int, int);
+    int (*bind)(int, const struct sockaddr *, socklen_t);
+    int (*listen)(int, int);
+    int (*accept4)(int, struct sockaddr *, socklen_t *, int);
+    int (*connect)(int, const struct sockaddr *, socklen_t);
+    int (*getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+    void (*freeaddrinfo)(struct addrinfo *);
+    const char *(*gai_strerror)(int);
+    int (*getnameinfo)(const struct sockaddr *, socklen_t, char *, socklen_t, char *, socklen_t, int);
+    int (*getsockname)(int, struct sockaddr *, socklen_t *);
+    int (*getpeername)(int, struct sockaddr *, socklen_t *);
+    int (*setsockopt)(int, int, int, const void *, socklen_t);
+    int (*getsockopt)(int, int, int, void *, socklen_t *);
+    int (*poll)(struct pollfd *, nfds_t, int);
+    ssize_t (*recv)(int, void *, size_t, int);
+    ssize_t (*send)(int, const void *, size_t, int);
+    int (*shutdown)(int, int);
+    int (*close)(int);
     n_heap *heap;
     const char *error;     // Message of the last failed operation, or NULL.
     FILE *streams[64];     // Open files. Stream numbers are indexes plus one.
     char *line;            // Buffer for reading lines.
     size_t line_size;
+    N_NETWORK
 };
 #else
 typedef struct {
@@ -116,6 +144,7 @@ typedef struct {
     FILE *streams[64];     // Open files. Stream numbers are indexes plus one.
     char *line;            // Buffer for reading lines.
     size_t line_size;
+    N_NETWORK
 } n_ops;
 static n_ops n_runtime;
 #define N_C(name) name
