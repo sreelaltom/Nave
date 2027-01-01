@@ -1,5 +1,7 @@
 # AI context guide
 
+Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. The guide covers the syntax, rules and library in about 5.5 KB. Keep it in step with language and library changes. `tests/docs.sh` checks its example and library list.
+
 Start with the requested unit's contract and dependency names.
 
 ```sh

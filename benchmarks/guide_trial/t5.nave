@@ -1,0 +1,28 @@
+import "std/collections.nave" as col
+import "std/text.nave" as str
+
+unit Main
+    text: Text
+    out Int
+    let chars = splitText(text, "")
+    var start = 0
+    var sign = 1
+    if size(chars) > 0
+        if chars[0] == "-"
+            set start = 1
+            set sign = -1
+        end
+    end
+    if size(chars) == start
+        => 0
+    end
+    var number = 0
+    for i in col.RangeInt(start, size(chars))
+        let digit = str.IndexOf("0123456789", chars[i])
+        if digit < 0
+            => 0
+        end
+        set number = number * 10 + sign * digit
+    end
+    => number
+end

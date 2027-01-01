@@ -1,0 +1,25 @@
+import "std/collections.nave" as col
+
+unit IsPrime
+    n: Int
+    divisor: Int
+    out Bool
+    if divisor * divisor > n
+        => true
+    else if n % divisor == 0
+        => false
+    end
+    => IsPrime(n, divisor + 1)
+end
+
+unit Main
+    n: Int
+    out List[Int]
+    var primes = List[Int]()
+    for i in col.RangeInt(2, n + 1)
+        if IsPrime(i, 2)
+            set primes = append(primes, i)
+        end
+    end
+    => primes
+end

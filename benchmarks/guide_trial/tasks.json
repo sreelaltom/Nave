@@ -1,0 +1,249 @@
+[
+  {
+    "program": "t1",
+    "task": "n: Int -> Text. FizzBuzz from 1 to n, joined by single spaces.",
+    "cases": [
+      {
+        "args": [
+          "1"
+        ],
+        "expected": "1"
+      },
+      {
+        "args": [
+          "15"
+        ],
+        "expected": "1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz"
+      },
+      {
+        "args": [
+          "31"
+        ],
+        "expected": "1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz 16 17 Fizz 19 Buzz Fizz 22 23 Fizz Buzz 26 Fizz 28 29 FizzBuzz 31"
+      }
+    ]
+  },
+  {
+    "program": "t2",
+    "task": "text: Text -> Bool. True if the text is a palindrome, ignoring spaces.",
+    "cases": [
+      {
+        "args": [
+          "nurses run"
+        ],
+        "expected": "true"
+      },
+      {
+        "args": [
+          "abc"
+        ],
+        "expected": "false"
+      },
+      {
+        "args": [
+          ""
+        ],
+        "expected": "true"
+      },
+      {
+        "args": [
+          "é a é"
+        ],
+        "expected": "true"
+      },
+      {
+        "args": [
+          "ab"
+        ],
+        "expected": "false"
+      }
+    ]
+  },
+  {
+    "program": "t3",
+    "task": "csv: Text -> Text. From text like tea:2.50,jam:4 return the names in reverse order joined by |. Ignore empty entries.",
+    "cases": [
+      {
+        "args": [
+          "tea:2.50,jam:4,bread:3"
+        ],
+        "expected": "bread|jam|tea"
+      },
+      {
+        "args": [
+          "a:1,,b:2,"
+        ],
+        "expected": "b|a"
+      },
+      {
+        "args": [
+          ""
+        ],
+        "expected": ""
+      },
+      {
+        "args": [
+          "x:1"
+        ],
+        "expected": "x"
+      }
+    ]
+  },
+  {
+    "program": "t4",
+    "task": "n: Int -> List[Int]. All primes up to and including n.",
+    "cases": [
+      {
+        "args": [
+          "0"
+        ],
+        "expected": "[]"
+      },
+      {
+        "args": [
+          "1"
+        ],
+        "expected": "[]"
+      },
+      {
+        "args": [
+          "2"
+        ],
+        "expected": "[2]"
+      },
+      {
+        "args": [
+          "30"
+        ],
+        "expected": "[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]"
+      },
+      {
+        "args": [
+          "100"
+        ],
+        "expected": "[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97]"
+      }
+    ]
+  },
+  {
+    "program": "t5",
+    "task": "text: Text -> Int. Parse an optional leading - and digits. Return 0 if the text is not a valid number.",
+    "cases": [
+      {
+        "args": [
+          "42"
+        ],
+        "expected": "42"
+      },
+      {
+        "args": [
+          "-17"
+        ],
+        "expected": "-17"
+      },
+      {
+        "args": [
+          "-"
+        ],
+        "expected": "0"
+      },
+      {
+        "args": [
+          ""
+        ],
+        "expected": "0"
+      },
+      {
+        "args": [
+          "12a"
+        ],
+        "expected": "0"
+      },
+      {
+        "args": [
+          "007"
+        ],
+        "expected": "7"
+      },
+      {
+        "args": [
+          "--5"
+        ],
+        "expected": "0"
+      },
+      {
+        "args": [
+          "5-"
+        ],
+        "expected": "0"
+      }
+    ]
+  },
+  {
+    "program": "t6",
+    "task": "-> Text. Define record Student (name, scores: List[Int]). For Ann with 90, 81 and Bob with none, return a line each: 'Ann: 85.5' or 'Bob: no scores'.",
+    "cases": [
+      {
+        "args": [],
+        "expected": "Ann: 85.5\nBob: no scores"
+      }
+    ]
+  },
+  {
+    "program": "t7",
+    "task": "n: Int -> Int. Number of Collatz steps from n to 1.",
+    "cases": [
+      {
+        "args": [
+          "1"
+        ],
+        "expected": "0"
+      },
+      {
+        "args": [
+          "6"
+        ],
+        "expected": "8"
+      },
+      {
+        "args": [
+          "27"
+        ],
+        "expected": "111"
+      },
+      {
+        "args": [
+          "97"
+        ],
+        "expected": "118"
+      }
+    ]
+  },
+  {
+    "program": "t8",
+    "task": "a: Text, b: Text -> Int. Treat both as comma-separated words and count the distinct words in both.",
+    "cases": [
+      {
+        "args": [
+          "a,b,a,c",
+          "c,a,d"
+        ],
+        "expected": "2"
+      },
+      {
+        "args": [
+          "x",
+          "y"
+        ],
+        "expected": "0"
+      },
+      {
+        "args": [
+          "a,a",
+          "a,a"
+        ],
+        "expected": "1"
+      }
+    ]
+  }
+]

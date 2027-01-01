@@ -1,0 +1,14 @@
+import "std/collections.nave" as col
+
+unit Main
+    text: Text
+    out Bool
+    var chars = List[Text]()
+    for ch in splitText(text, "")
+        if not (ch == " ")
+            set chars = append(chars, ch)
+        end
+    end
+    let reversed = col.ReverseText(chars)
+    => joinText(chars, "") == joinText(reversed, "")
+end

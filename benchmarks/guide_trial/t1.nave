@@ -1,0 +1,25 @@
+import "std/collections.nave" as col
+
+unit Label
+    i: Int
+    out Text
+    if i % 15 == 0
+        => "FizzBuzz"
+    else if i % 3 == 0
+        => "Fizz"
+    else if i % 5 == 0
+        => "Buzz"
+    else
+        => toText(i)
+    end
+end
+
+unit Main
+    n: Int
+    out Text
+    var items = List[Text]()
+    for i in col.RangeInt(0, n)
+        set items = append(items, Label(i + 1))
+    end
+    => joinText(items, " ")
+end
