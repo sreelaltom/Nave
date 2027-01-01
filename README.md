@@ -128,6 +128,7 @@ Checked items are implemented or measured in the current prototype. Unchecked it
 - [x] Run supported Linux x86-64 programs without a C compiler.
 - [x] Compare direct output with the C backend and test runtime diagnostics.
 - [x] Report stack overflow in direct executables with a diagnostic.
+- [x] Match entry argument parsing and diagnostics between the direct and C backends.
 
 ### v0.4 — Modules
 

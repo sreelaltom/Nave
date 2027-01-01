@@ -24,6 +24,8 @@ nave context FILE [--unit NAME] [--deps] [--source] [--json]
 
 `check` parses and type-checks without building an executable. `run` builds a temporary executable and runs it. `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
 
+Int and Decimal arguments may have leading whitespace and a sign. Trailing characters and out-of-range values are rejected. Bool arguments must be exactly `true` or `false`. Both backends report `wrong number of arguments`, `invalid number` or `expected Bool` on standard error and exit with status 2.
+
 ## Backends
 
 - `auto` tries the direct backend and falls back to generated C when unsupported.
