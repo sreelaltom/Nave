@@ -25,6 +25,8 @@ JSON is an array of objects. Unit objects contain `unit`, `inputs`, `output`, `d
 
 Context follows imports across files, as described below. Automatic behavioral summaries remain planned. The [v0.3 benchmark](../benchmarks/README.md) measures context size and provides tasks for evaluating candidate edits.
 
+Before writing a helper, check the [standard libraries](standard-library.md). They already cover common text, math and list work.
+
 ## Multi-file context
 
 ```sh

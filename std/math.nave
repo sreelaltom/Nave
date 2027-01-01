@@ -67,3 +67,236 @@ export unit MaxDecimal
         => b
     end
 end
+
+export unit SignInt
+    value: Int
+    out Int
+    if value > 0
+        => 1
+    else
+        if value < 0
+            => -1
+        else
+            => 0
+        end
+    end
+end
+
+export unit IsEven
+    value: Int
+    out Bool
+    => value % 2 == 0
+end
+
+export unit IsOdd
+    value: Int
+    out Bool
+    => value % 2 != 0
+end
+
+# The result has the divisor's sign, unlike %.
+export unit ModInt
+    value: Int
+    divisor: Int
+    out Int
+    let rest = value % divisor
+    if rest == 0
+        => 0
+    else
+        if (rest < 0) == (divisor < 0)
+            => rest
+        else
+            => rest + divisor
+        end
+    end
+end
+
+export unit GcdInt
+    a: Int
+    b: Int
+    out Int
+    if b == 0
+        => AbsInt(a)
+    else
+        => GcdInt(b, a % b)
+    end
+end
+
+export unit LcmInt
+    a: Int
+    b: Int
+    out Int
+    if a == 0
+        => 0
+    else
+        => AbsInt(a / GcdInt(a, b) * b)
+    end
+end
+
+unit PowIntStep
+    base: Int
+    exponent: Int
+    result: Int
+    out Int
+    if exponent == 0
+        => result
+    else
+        if exponent % 2 == 0
+            => PowIntStep(base * base, exponent / 2, result)
+        else
+            => PowIntStep(base * base, exponent / 2, result * base)
+        end
+    end
+end
+
+# Wraps on overflow. A negative exponent gives 0.
+export unit PowInt
+    base: Int
+    exponent: Int
+    out Int
+    if exponent < 0
+        => 0
+    else
+        => PowIntStep(base, exponent, 1)
+    end
+end
+
+export unit AbsDecimal
+    value: Decimal
+    out Decimal
+    if value < 0
+        => -value
+    else
+        => value
+    end
+end
+
+export unit ClampDecimal
+    value: Decimal
+    low: Decimal
+    high: Decimal
+    out Decimal
+    if value < low
+        => low
+    else
+        if value > high
+            => high
+        else
+            => value
+        end
+    end
+end
+
+# Decimals from 2^52 up have no fraction. NaN and infinity also pass through.
+unit HasFraction
+    value: Decimal
+    out Bool
+    => AbsDecimal(value) < 4503599627370496.0
+end
+
+export unit Truncate
+    value: Decimal
+    out Decimal
+    if HasFraction(value)
+        => toInt(value)
+    else
+        => value
+    end
+end
+
+export unit Floor
+    value: Decimal
+    out Decimal
+    let whole = Truncate(value)
+    if whole > value
+        => whole - 1
+    else
+        => whole
+    end
+end
+
+export unit Ceil
+    value: Decimal
+    out Decimal
+    let whole = Truncate(value)
+    if whole < value
+        => whole + 1
+    else
+        => whole
+    end
+end
+
+# Halves round away from zero.
+export unit Round
+    value: Decimal
+    out Decimal
+    let whole = Truncate(value)
+    if AbsDecimal(value - whole) >= 0.5
+        if value < 0
+            => whole - 1
+        else
+            => whole + 1
+        end
+    else
+        => whole
+    end
+end
+
+unit PowDecimalStep
+    base: Decimal
+    exponent: Int
+    result: Decimal
+    out Decimal
+    if exponent == 0
+        => result
+    else
+        if exponent % 2 == 0
+            => PowDecimalStep(base * base, exponent / 2, result)
+        else
+            => PowDecimalStep(base * base, exponent / 2, result * base)
+        end
+    end
+end
+
+export unit PowDecimal
+    base: Decimal
+    exponent: Int
+    out Decimal
+    if exponent < 0
+        => 1 / PowDecimalStep(base, -exponent, 1)
+    else
+        => PowDecimalStep(base, exponent, 1)
+    end
+end
+
+# Newton steps decrease until rounding stops them.
+unit SqrtStep
+    value: Decimal
+    guess: Decimal
+    out Decimal
+    let next = (guess + value / guess) / 2
+    if next < guess
+        => SqrtStep(value, next)
+    else
+        => guess
+    end
+end
+
+# Negative input gives NaN.
+export unit Sqrt
+    value: Decimal
+    out Decimal
+    if value < 0
+        => 0.0 / 0.0
+    else
+        if value == 0
+            => value
+        else
+            if value == value / 2
+                => value
+            else
+                => SqrtStep(value, MaxDecimal(value, 1))
+            end
+        end
+    end
+end

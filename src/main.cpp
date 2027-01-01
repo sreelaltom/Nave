@@ -46,7 +46,7 @@ bool identifier(const string &s) {
     return std::all_of(s.begin(), s.end(), ident_char);
 }
 const std::set<string> reserved = {"unit","out","end","let","if","else","uses",
-                                  "true","false","not","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","import","export","as"};
+                                  "true","false","not","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","splitText","append","toText","toInt","import","export","as"};
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
 }
@@ -350,7 +350,7 @@ struct Expression {
                     while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) ++i;
                     if (digits == i) fail(line,"invalid exponent");
                 }
-            } else if (string("+-*(),<>=![].").find(c) != string::npos) {
+            } else if (string("+-*/%(),<>=![].").find(c) != string::npos) {
                 if (i < s.size() && s[i] == '=' && string("<>!=").find(c) != string::npos) ++i;
             } else fail(line,"unexpected expression character");
             tokens.push_back({s.substr(start,i-start)});
@@ -468,6 +468,7 @@ struct Expression {
         if (t == "true" || t == "false") return {"Bool",t == "true" ? "1" : "0",{{"const",t == "true" ? "1" : "0"}}};
         if (identifier(t)) {
             if (take("(")) {
+                if (t == "splitText" || t == "append" || t == "toText" || t == "toInt") return builtin(t);
                 if (t == "joinText") {
                     Value values = compare();
                     expect(",");
@@ -564,10 +565,69 @@ struct Expression {
         }
         fail(line,"unexpected token " + t);
     }
+    string here() const { return c_text(source_location(line)); }
+    vector<Op> located(vector<Op> ir) const {
+        if (!ir.empty()) ir.back().count = static_cast<size_t>(line);
+        return ir;
+    }
+    Value divide(const Value &a, const Value &b, const string &op) {
+        if (a.type == "Int" && b.type == "Int")
+            return {"Int",string(op == "/" ? "n_div(" : "n_mod(") + a.code + ", " + b.code + ", " + here() + ")",
+                    located(raw_ir(a,b,op == "/" ? "idiv" : "imod"))};
+        if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal"))
+            fail(line,"expected numeric operands");
+        if (op == "%") fail(line,"% requires Int operands");
+        return {"Decimal","(" + a.code + " / " + b.code + ")",binary_ir(a,b,op)};
+    }
+    // Operations built into the language, called like units.
+    Value builtin(const string &name) {
+        vector<Value> args;
+        if (!take(")")) {
+            do { args.push_back(compare()); } while (take(","));
+            expect(")");
+        }
+        auto is = [&](size_t i, const string &type) { return i < args.size() && args[i].type == type; };
+        if (name == "toInt") {
+            if (args.size() != 1 || !is(0,"Decimal")) fail(line,"toInt requires a Decimal");
+            return {"Int","n_to_int(" + args[0].code + ", " + here() + ")",
+                    located(unary_ir(args[0],"to-int"))};
+        }
+        unit.needs_runtime = true;
+        if (name == "toText") {
+            if (args.size() == 2 && compatible(args[0].type,"Decimal") && is(1,"Int")) {
+                Value value{"Decimal",args[0].code,convert_ir(args[0],"Decimal")};
+                return {"Text","n_text_fixed(" + value.code + ", " + args[1].code + ", " + here() + ")",
+                        located(raw_ir(value,args[1],"to-fixed"))};
+            }
+            if (args.size() != 1 || !primitive(args[0].type))
+                fail(line,"toText requires Int, Decimal, Bool or Text, or a number and Int decimal places");
+            if (is(0,"Text")) return args[0];
+            return {"Text","n_text_" + args[0].type + "(" + args[0].code + ")",
+                    post_ir(args[0],"to-text",args[0].type)};
+        }
+        if (name == "splitText") {
+            if (args.size() != 2 || !is(0,"Text") || !is(1,"Text")) fail(line,"splitText requires Text and Text");
+            program.used_types.insert("List[Text]");
+            return {"List[Text]","n_split_text(" + args[0].code + ", " + args[1].code + ")",
+                    raw_ir(args[0],args[1],"split-text")};
+        }
+        if (args.size() != 2 || !list_type(args[0].type)) fail(line,"append requires a List and a value");
+        string element = element_type(args[0].type);
+        if (!compatible(args[1].type,element)) fail(line,"append expects " + element + ", got " + args[1].type);
+        program.used_types.insert(args[0].type);
+        Value value{element,args[1].code,convert_ir(args[1],element)};
+        return {args[0].type,"n_append_" + mangle(args[0].type) + "(" + args[0].code + ", " + value.code + ")",
+                raw_ir(args[0],value,"append")};
+    }
     Value product() {
         Value a = primary();
-        while (take("*")) {
+        while (peek() == "*" || peek() == "/" || peek() == "%") {
+            string op = tokens[pos++].text;
             Value b = primary();
+            if (op != "*") {
+                a = divide(a,b,op);
+                continue;
+            }
             if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands");
             a = {a.type == "Decimal" || b.type == "Decimal" ? "Decimal" : "Int","(" + a.code + " * " + b.code + ")",binary_ir(a,b,"*")};
         }

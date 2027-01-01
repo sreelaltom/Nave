@@ -71,19 +71,29 @@ struct X64 {
     void adjust_stack(size_t size) {
         if (size) { b({0x48,0x81,0xc4}); number(size,4); }
     }
+    void runtime_error(int line, const string &message) {
+        string text = "nave:" + source_location(line) + ": " + message + "\n";
+        text_address(text);
+        b({0x48,0x89,0xc6,0xba}); number(text.size(),4);
+        jump("runtime:fail");
+    }
     void allocate(size_t size) {
         b({0x48,0xbf}); number(size,8);
         call("runtime:alloc");
     }
+    // A list points to [length, data]. Two slots before data hold the used and
+    // allocated element counts of a buffer that appended lists can share.
     void aggregate(size_t count, bool list) {
-        allocate((count + (list ? 1 : 0)) * 8);
+        const size_t header = list ? 4 : 0;
+        allocate((count + header) * 8);
         if (list) {
             b({0x48,0xb9}); number(count,8);
-            b({0x48,0x89,0x08});
+            b({0x48,0x89,0x08,0x48,0x89,0x48,16,0x48,0x89,0x48,24});
+            b({0x48,0x8d,0x48,32,0x48,0x89,0x48,8});
         }
         for (size_t i=0; i<count; ++i) {
             b({0x48,0x8b,0x8c,0x24}); number(8*(count-1-i),4);
-            b({0x48,0x89,0x88}); number(8*(i+(list ? 1 : 0)),4);
+            b({0x48,0x89,0x88}); number(8*(i+header),4);
         }
         adjust_stack(8*count);
         push();
@@ -200,12 +210,55 @@ struct X64 {
                 b({0x48,0x85,0xc9}); condition(0x88,bad);
                 b({0x48,0x3b,0x08}); condition(0x8c,valid);
                 label(bad);
-                string message = "nave:" + source_location(static_cast<int>(op.count)) + ": list index out of bounds\n";
-                text_address(message);
-                b({0x48,0x89,0xc6,0xba}); number(message.size(),4);
-                jump("runtime:bounds");
+                runtime_error(static_cast<int>(op.count),"list index out of bounds");
                 label(valid);
-                b({0x48,0x8b,0x44,0xc8,0x08}); push();
+                b({0x48,0x8b,0x40,0x08,0x48,0x8b,0x04,0xc8}); push();
+            } else if (op.kind == "idiv" || op.kind == "imod") {
+                b({0x59}); pop(); // divisor in RCX, dividend in RAX
+                string valid = fresh(), normal = fresh(), done = fresh();
+                b({0x48,0x85,0xc9}); condition(0x85,valid);
+                runtime_error(static_cast<int>(op.count),"division by zero");
+                // Dividing the minimum Int by -1 would trap, so wrap instead.
+                label(valid); b({0x48,0x83,0xf9,0xff}); condition(0x85,normal);
+                if (op.kind == "idiv") b({0x48,0xf7,0xd8});
+                else b({0x31,0xc0});
+                jump(done);
+                label(normal); b({0x48,0x99,0x48,0xf7,0xf9});
+                if (op.kind == "imod") b({0x48,0x89,0xd0});
+                label(done); push();
+            } else if (op.kind == "to-int") {
+                pop();
+                string valid = fresh();
+                // CVTTSD2SI returns the minimum Int for NaN and out-of-range input.
+                b({0x48,0x89,0xc1,0x66,0x48,0x0f,0x6e,0xc0,0xf2,0x48,0x0f,0x2c,0xc0});
+                b({0x48,0xba}); number(uint64_t(1) << 63,8);
+                b({0x48,0x39,0xd0}); condition(0x85,valid);
+                b({0x48,0xba}); number(0xc3e0000000000000ull,8); // -2^63 as a Decimal
+                b({0x48,0x39,0xd1}); condition(0x84,valid);
+                runtime_error(static_cast<int>(op.count),"Decimal outside Int range");
+                label(valid); push();
+            } else if (op.kind == "to-text" && op.arg == "Bool") {
+                pop();
+                string no = fresh(), done = fresh();
+                b({0x48,0x85,0xc0}); condition(0x84,no);
+                text_address("true"); jump(done);
+                label(no); text_address("false");
+                label(done); push();
+            } else if (op.kind == "to-text") {
+                b({0x59}); text_address(op.arg == "Int" ? "%lld" : "%.17g");
+                b({0x48,0x89,0xc2,0x48,0x89,0xc8});
+                call("runtime:format"); push();
+            } else if (op.kind == "to-fixed") {
+                b({0x59}); // decimal places
+                string valid = fresh();
+                b({0x48,0x83,0xf9,100}); condition(0x86,valid);
+                runtime_error(static_cast<int>(op.count),"decimal places must be 0 to 100");
+                label(valid); b({0x41,0x58});
+                text_address("%.*f");
+                b({0x48,0x89,0xc2,0x4c,0x89,0xc0});
+                call("runtime:format"); push();
+            } else if (op.kind == "append" || op.kind == "split-text") {
+                b({0x5e,0x5f}); call("runtime:" + op.kind); push();
             } else if (op.kind == "size") {
                 if (op.arg == "Text") { b({0x5f}); call("runtime:text-size"); }
                 else { pop(); b({0x48,0x8b,0x00}); }
@@ -261,8 +314,8 @@ struct X64 {
                 b({0x5b}); pop();
                 b({0x66,0x48,0x0f,0x6e,0xc0,0x66,0x48,0x0f,0x6e,0xcb});
                 string f = op.kind.substr(1);
-                if (f == "+" || f == "-" || f == "*") {
-                    uint8_t instruction = f == "+" ? 0x58 : f == "-" ? 0x5c : 0x59;
+                if (f == "+" || f == "-" || f == "*" || f == "/") {
+                    uint8_t instruction = f == "+" ? 0x58 : f == "-" ? 0x5c : f == "/" ? 0x5e : 0x59;
                     b({0xf2,0x0f,instruction,0xc1,0x66,0x48,0x0f,0x7e,0xc0});
                 } else {
                     static const std::map<string,uint8_t> cc = {
@@ -358,14 +411,17 @@ struct X64 {
             } else if (s.kind == "set") store(slots.at(s.name));
             else if (s.kind == "return") b({0xc9,0xc3});
             else if (s.kind == "for") {
-                int32_t collection = slot(locals), index = slot(locals), item = slot(locals);
-                store(collection);
+                int32_t data = slot(locals), length = slot(locals);
+                int32_t index = slot(locals), item = slot(locals);
+                b({0x48,0x8b,0x48,0x08,0x48,0x8b,0x00}); store(length);
+                b({0x48,0x89,0xc8}); store(data);
                 b({0x31,0xc0}); store(index);
                 string loop = fresh(), end = fresh();
                 label(loop);
-                load(index); b({0x48,0x89,0xc1}); load(collection);
-                b({0x48,0x3b,0x08}); condition(0x8d,end);
-                b({0x48,0x8b,0x44,0xc8,0x08}); store(item);
+                load(index); b({0x48,0x3b,0x85}); number(static_cast<uint32_t>(length),4);
+                condition(0x8d,end);
+                b({0x48,0x89,0xc1}); load(data);
+                b({0x48,0x8b,0x04,0xc8}); store(item);
                 auto inner_slots = slots;
                 auto inner_env = env;
                 inner_slots[s.name] = item;
@@ -619,6 +675,8 @@ struct X64 {
         argument_error("runtime:bad-count","wrong number of arguments\n");
         argument_error("runtime:bad-number","invalid number\n");
         argument_error("runtime:bad-bool","expected Bool\n");
+        label("runtime:fail"); // RSI points to the diagnostic and RDX is its length.
+        b({0xb8,1,0,0,0,0xbf,2,0,0,0,0x0f,0x05}); exit_code(1);
         overflow_handler();
         for (const auto &name : reachable) function(p.units.at(name),p);
         if (need_int_parser) parse_integer();
@@ -655,7 +713,8 @@ struct X64 {
             auto str_offset = [&]() { return address() - strtab; };
             uint64_t libc = str_offset(); text("libc.so.6");
             vector<string> symbols = {"printf","strtod","exit","__errno_location",
-                                      "malloc","free","strlen","memcpy","strcmp"};
+                                      "malloc","free","strlen","memcpy","strcmp",
+                                      "snprintf","strstr"};
             vector<uint64_t> names;
             for (const auto &symbol : symbols) { names.push_back(str_offset()); text(symbol); }
             uint64_t strsize = address() - strtab;

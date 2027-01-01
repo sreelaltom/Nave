@@ -1,0 +1,20 @@
+# Combines the text, math and collection libraries.
+import "../../std/collections.nave" as items
+import "../../std/math.nave" as math
+import "../../std/text.nave" as text
+
+unit Row
+    number: Int
+    out Text
+    let root = text.FormatDecimal(math.Sqrt(number), 2)
+    => text.Format("{} {}", [text.PadLeft(toText(number), 3, " "), text.PadLeft(root, 6, ".")])
+end
+
+unit Main
+    out Text
+    var rows = List[Text]()
+    for number in items.SortInt([144, 2, 10])
+        set rows = append(rows, Row(number))
+    end
+    => text.JoinLines(rows)
+end
