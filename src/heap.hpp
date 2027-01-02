@@ -360,7 +360,7 @@ static uint32_t n_blocks(n_ops *r, n_heap *h, uint32_t count) {
     h->used += count;
 #ifdef MADV_HUGEPAGE
     // Programs with much data ask for large pages, which are faster to get and to search.
-    if (h->used > h->large && h->used >= 256) {
+    if (h->used > h->large && h->used >= 64) {
         uint32_t end = h->used > h->capacity / 4 ? h->capacity : h->used * 4, start = h->large ? h->large : h->used - count;
         N_C(madvise)(h->base + (size_t)start * N_BLOCK, (size_t)(end - start) * N_BLOCK, MADV_HUGEPAGE);
         h->large = end;
@@ -675,14 +675,24 @@ static n_span n_sort_numbers(n_ops *r, n_span in) {
             }
             long long *swap = from; from = to; to = swap;
         }
-    } else for (int shift = 0; shift < 64 && range >> shift; shift += 11) {
-        uint32_t *places = (uint32_t *)n_take(r, 2048 * sizeof(uint32_t), 1), at = 0;
+    } else {
         if (count >= UINT_MAX) n_stop(r, "allocation failed");
-        for (int i = 0; i < 2048; ++i) places[i] = 0;
-        for (long long i = 0; i < count; ++i) ++places[((unsigned long long)from[i] - (unsigned long long)low) >> shift & 2047];
-        for (int i = 0; i < 2048; ++i) { uint32_t next = at + places[i]; places[i] = at; at = next; }
-        for (long long i = 0; i < count; ++i) to[places[((unsigned long long)from[i] - (unsigned long long)low) >> shift & 2047]++] = from[i];
-        long long *swap = from; from = to; to = swap;
+        int passes = 1;
+        while (passes < 6 && range >> 11 * passes) ++passes;
+        uint32_t *all = (uint32_t *)n_take(r, (size_t)passes * 2048 * sizeof(uint32_t), 1);
+        for (int i = 0; i < passes * 2048; ++i) all[i] = 0;
+        for (long long i = 0; i < count; ++i) {
+            unsigned long long value = from[i] = (long long)((unsigned long long)from[i] - (unsigned long long)low);
+            for (int pass = 0; pass < passes; ++pass, value >>= 11) ++all[pass * 2048 + (value & 2047)];
+        }
+        for (int pass = 0; pass < passes; ++pass) {
+            uint32_t *places = all + pass * 2048, at = 0;
+            const int shift = 11 * pass;
+            for (int i = 0; i < 2048; ++i) { uint32_t next = at + places[i]; places[i] = at; at = next; }
+            if (pass == passes - 1) for (long long i = 0; i < count; ++i) to[places[(unsigned long long)from[i] >> shift & 2047]++] = (long long)((unsigned long long)from[i] + (unsigned long long)low);
+            else for (long long i = 0; i < count; ++i) to[places[(unsigned long long)from[i] >> shift & 2047]++] = from[i];
+            long long *swap = from; from = to; to = swap;
+        }
     }
     n_span out = {count, from};
     return out;

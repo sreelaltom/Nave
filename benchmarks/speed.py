@@ -1,6 +1,7 @@
-"""Compare the time of common tasks in Nave and Python.
+"""Compare the time of common tasks in Nave, Python and C.
 
-Run python3 benchmarks/speed.py after make. Every pair of programs does the same work and
+Run python3 benchmarks/speed.py after make. Words choose tasks by title. The C programs in
+speed_c are written as one usually would, with the standard library. All programs do the same work and
 must give the same answer. The time of an empty program is subtracted, so the figures
 compare the work and not the start of each language. --json prints the results as JSON.
 """
@@ -346,6 +347,8 @@ def main():
 print(main())
 """),
 }
+# The C program of each task in order.
+HAND_WRITTEN = ["calls", "numbers", "decimals", "primes", "lists", "records", "sorting", "text", "words", "squares", "write", "read"]
 EMPTY = ("\nunit Main\n    out Int\n    => 1\nend\n", "print(1)\n")
 
 
@@ -362,6 +365,12 @@ def main():
                 program = directory / f"{number}{backend}"
                 subprocess.run([compiler, "build", path, "-o", program, "--backend", backend], check=True)
                 jobs[title, backend] = [program]
+            program = directory / f"{number}hand"
+            written = root / f"benchmarks/speed_c/{HAND_WRITTEN[list(TASKS).index(title)]}.c" if title in TASKS else directory / "empty.c"
+            if title not in TASKS:
+                written.write_text('#include <stdio.h>\nint main(void) { puts("1"); }\n')
+            subprocess.run([os.environ.get("CC", "cc"), "-O2", "-w", written, "-o", program], check=True)
+            jobs[title, "hand"] = [program]
             (directory / f"{number}.py").write_text(python)
             jobs[title, "python"] = ["python3", directory / f"{number}.py"]
         times, answers = {job: [] for job in jobs}, {}
@@ -374,13 +383,13 @@ def main():
                     raise SystemExit(f"{job} gave {done.stdout}, not {answers[job[0]]}")
     median = {job: statistics.median(values) for job, values in times.items()}
     results = {title: {language: round(max(median[title, language] - median["empty", language], 0.1), 1)
-                       for language in ("native", "c", "python")} for title in tasks}
+                       for language in ("native", "c", "hand", "python")} for title in tasks}
     if "--json" in sys.argv:
-        print(json.dumps({"start": {language: round(median["empty", language], 1) for language in ("native", "c", "python")}, "milliseconds": results}, indent=2))
+        print(json.dumps({"start": {language: round(median["empty", language], 1) for language in ("native", "c", "hand", "python")}, "milliseconds": results}, indent=2))
         return
-    print(f"{'':46}{'direct':>9}{'C':>9}{'Python':>9}{'direct':>9}{'C':>8}")
+    print(f"{'milliseconds':44}{'Nave':>8}{'Nave by C':>11}{'C':>8}{'Python':>9}{'Python/Nave':>13}{'Nave/C':>8}")
     for title, row in results.items():
-        print(f"{title:46}{row['native']:9.1f}{row['c']:9.1f}{row['python']:9.1f}{row['python'] / row['native']:8.1f}x{row['python'] / row['c']:7.1f}x")
+        print(f"{title:44}{row['native']:8.1f}{row['c']:11.1f}{row['hand']:8.1f}{row['python']:9.1f}{row['python'] / row['native']:12.1f}x{row['native'] / row['hand']:7.1f}x")
 
 
 if __name__ == "__main__":

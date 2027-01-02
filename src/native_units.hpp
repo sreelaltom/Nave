@@ -22,6 +22,7 @@
         int line = 0, var = -1, cursor = -1, limit = -1, pos = 0, end = 0;
         Node value = {}, stop = {};
         vector<Step> yes = {}, no = {};
+        vector<Step> before = {}; // Values that stay the same in a loop, for when it runs at all.
     };
     struct Local {
         bool decimal = false;
@@ -391,6 +392,43 @@
     }
 
     // ----- Statements
+    static void defined(const Node &n, std::set<int> &vars) {
+        if (n.is("with")) vars.insert(n.var);
+        for (const auto &in : n.in) defined(in,vars);
+    }
+    static void defined(const vector<Step> &body, std::set<int> &vars) {
+        for (const auto &s : body) {
+            for (int var : {s.var,s.cursor,s.limit}) vars.insert(var);
+            defined(s.value,vars); defined(s.stop,vars);
+            defined(s.before,vars); defined(s.yes,vars); defined(s.no,vars);
+        }
+    }
+    static bool steady(const Node &n, const std::set<int> &changing) {
+        if (n.is("load")) return !changing.count(n.var);
+        if (!n.is("const") && !n.is("field") && !n.is("index")) return false;
+        for (const auto &in : n.in) if (!steady(in,changing)) return false;
+        return true;
+    }
+    // Take reads that always give the same value out of a loop, such as rows[i] in a
+    // loop over columns. Only those that come before anything else that could fail
+    // move, so that the first mistake stays the first. Returns whether to go on.
+    bool hoist(Node &n, const std::set<int> &changing, vector<Step> &before) {
+        if ((n.is("index") || n.is("field")) && steady(n,changing)) {
+            Step step;
+            step.kind = "let";
+            step.var = new_local(false);
+            step.value = n;
+            before.push_back(step);
+            n = read(step.var);
+            return true;
+        }
+        const bool parts = n.is("and") || n.is("or") || n.is("choose");
+        for (auto &in : n.in) {
+            if (!hoist(in,changing,before)) return false;
+            if (parts) return false;
+        }
+        return pure(n) || n.is("size");
+    }
     vector<Step> steps(const vector<Stmt> &body, std::map<string,int> names, Env env, Unit &u, Program &p) {
         vector<Step> out;
         for (const auto &s : body) {
@@ -429,6 +467,12 @@
                 } else step.cursor = new_local(false);
                 step.limit = new_local(false);
                 step.yes = steps(s.yes,inner,inside,u,p);
+                if (!step.yes.empty()) {
+                    std::set<int> changing = {step.var,step.cursor,step.limit};
+                    defined(step.yes,changing);
+                    Step &first = step.yes.front();
+                    if (hoist(first.value,changing,step.before) && first.kind == "count") hoist(first.stop,changing,step.before);
+                }
             } else if (s.kind == "let" || s.kind == "var") {
                 step.var = names[s.name] = new_local(v.type == "Decimal");
                 env[s.name] = v.type;
@@ -478,6 +522,7 @@
                 if (s.cursor >= 0) touch(s.cursor,s.pos,false); else touch(s.var,s.pos,false);
                 const bool limited = s.kind == "for" || !s.stop.is("const");
                 if (limited) touch(s.limit,s.pos,false);
+                visit(s.before);
                 start_loop(10);
                 if (s.cursor >= 0) { touch(s.cursor,++clock,true); touch(s.var,++clock,false); }
                 visit(s.yes);
@@ -1305,6 +1350,26 @@
         for (size_t i : changed) { in.emplace_back(*this,value(n.in[i])); settle(in.back()); }
         for (size_t i=0; i<changed.size(); ++i) if (locals[changed[i]].uses) store(static_cast<int>(changed[i]),in[i].p);
     }
+    static bool stays(const Node &n) { // No call and no branch inside.
+        if (overwrites(n) || n.is("and") || n.is("or") || n.is("choose") || n.is("list") || n.is("record") || n.kind.rfind("append",0) == 0) return false;
+        for (const auto &in : n.in) if (!stays(in)) return false;
+        return true;
+    }
+    // Set a whole number under a condition without a jump, which would often be
+    // guessed wrong, when the new value costs next to nothing.
+    bool choose_by_move(const Step &s) {
+        if (!s.no.empty() || s.yes.size() != 1 || s.yes[0].kind != "set" || !comparison(s.value.kind) || !stays(s.value)) return false;
+        const Node &n = s.yes[0].value;
+        const Local l = locals[static_cast<size_t>(s.yes[0].var)];
+        auto whole = [&](const Node &part) { return part.is("const") || (part.is("load") && locals[static_cast<size_t>(part.var)].place >= 0); };
+        if (l.decimal || l.place < 0 || !(whole(n) || ((n.is("+") || n.is("-")) && whole(n.in[0]) && whole(n.in[1])))) return false;
+        Held v(*this,value(n));
+        own(v);
+        uint8_t cc = compare_numbers(s.value);
+        if (v.p.kind == Place::gpr) rr(0x0f40 | cc,l.place,v.p.at);
+        else rm(0x0f40 | cc,l.place,framed(v.p.at));
+        return true;
+    }
     // Whether the code after these statements can be reached.
     bool emit(vector<Step> &body) {
         for (auto &s : body) {
@@ -1319,6 +1384,7 @@
                 restart(s.value);
                 jump("tail:" + current->name);
                 return false;
+            } else if (s.kind == "if" && choose_by_move(s)) {
             } else if (s.kind == "if") {
                 string no = fresh(), end = fresh();
                 branch(s.value,no,false);
@@ -1356,6 +1422,7 @@
             store(s.limit,size.p);
         }
         compare_limit(cursor,s.limit,s.stop); condition(counting ? 0x8d : 0x83,end);
+        emit(s.before);
         while (bytes.size() % 16) b({0x90});
         label(top);
         if (!counting && locals[static_cast<size_t>(s.var)].uses) {
