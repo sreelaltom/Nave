@@ -6,8 +6,8 @@ import "files.nave" as files
 import "statements.nave" as statements
 import "tokens.nave" as tokens
 
-# full is the name in the whole program. Without one, it is the name as written, and problem says why.
-# The problem has an empty message when it was already reported.
+# full is the name in the whole program. Without one, it is the name as written, and problems say why.
+# A problem has an empty message when another line has the mistake.
 record Found
     full: Text
     declared: Bool
@@ -154,7 +154,40 @@ unit NotExported
     => message
 end
 
-# Asks for an import when a name is used like a module and there is such a file.
+# The file that an import of this name probably means, or "".
+export unit Target
+    file: files.File
+    alias: Text
+    library: Text
+    uses files
+    out Text
+    var short = alias
+    if text.StartsWith(alias, "std_")
+        set short = text.Slice(alias, 4, size(alias))
+    end
+    let inside = library != "" and fs.Exists(library + "/" + short + ".nave")
+    let beside = fs.Exists(fs.JoinPath(fs.Parent(file.path), alias + ".nave"))
+    if inside
+        => "std/" + short + ".nave"
+    else if beside
+        => alias + ".nave"
+    end
+    => ""
+end
+
+# Asks for an import of a file where its name is used without one.
+export unit MissingImport
+    file: files.File
+    alias: Text
+    target: Text
+    out files.Problem
+    var place = file.first
+    if file.last > 0
+        set place = file.last
+    end
+    => files.Problem(place, alias + " is not imported, add import \"" + target + "\" as " + alias)
+end
+
 unit Unimported
     file: files.File
     alias: Text
@@ -163,26 +196,11 @@ unit Unimported
     line: Int
     uses files
     out Found
-    var target = ""
-    var short = alias
-    if text.StartsWith(alias, "std_")
-        set short = text.Slice(alias, 4, size(alias))
-    end
-    let inside = library != "" and fs.Exists(library + "/" + short + ".nave")
-    let beside = fs.Exists(fs.JoinPath(fs.Parent(file.path), alias + ".nave"))
-    if inside
-        set target = "std/" + short + ".nave"
-    else if beside
-        set target = alias + ".nave"
-    end
+    let target = Target(file, alias, library)
     if target == ""
         => Unknown(name, line, "unknown import " + alias)
     end
-    var place = file.first
-    if file.last > 0
-        set place = file.last
-    end
-    => Unknown(name, place, alias + " is not imported, add import \"" + target + "\" as " + alias)
+    => Found(name, false, [MissingImport(file, alias, target), files.Problem(line, "")])
 end
 
 # The declaration of a name such as Total or pricing.Total.
@@ -208,7 +226,7 @@ unit Resolve
     let alias = text.Slice(name, 0, dot)
     let member = text.Slice(name, dot + 1, size(name))
     if has(file.failed, alias)
-        => Found(name, false, List[files.Problem]())
+        => Unknown(name, line, "")
     else if not has(file.imports, alias)
         => Unimported(file, alias, name, library, line)
     end

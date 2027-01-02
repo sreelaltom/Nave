@@ -71,7 +71,7 @@ unit Ordered
     out List[Text]
     var first = Map[Int, Text]()
     for problem in problems
-        if not has(first, problem.line)
+        if problem.message != "" and not has(first, problem.line)
             set first = put(first, problem.line, problem.message)
         end
     end
