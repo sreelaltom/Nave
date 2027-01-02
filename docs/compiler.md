@@ -60,7 +60,7 @@ Int and Decimal arguments may have leading whitespace and a sign. Trailing chara
 | 1 | The program has mistakes, a test failed, there are no tests, or the program stopped, for example with a division by zero |
 | 2 | The arguments of the program do not fit the inputs of `Main` |
 
-`run` gives the status of the program. A program cannot choose its status. `check`, `build` and `test` write mistakes to standard error.
+`run` gives the status of the program. On Linux it becomes the program, so stopping `nave run` stops the program too. A program cannot choose its status. `check`, `build` and `test` write mistakes to standard error.
 
 ### Environment variables
 

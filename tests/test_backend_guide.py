@@ -1,8 +1,10 @@
 """The programs of docs/backend.md: they compile, pass their tests and answer as the page says, on both backends."""
 import http.client
 import json
+import os
 import re
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -96,6 +98,23 @@ class BackendGuideTests(unittest.TestCase):
             except ConnectionRefusedError:
                 time.sleep(0.02)
         self.assertEqual(answer, (200, "You asked for /tea"))
+
+
+    def test_stopping(self):
+        """Stopping nave run also stops the program and its workers, and leaves no files."""
+        temporary = self.place / "temporary"
+        temporary.mkdir()
+        for backend in ("native", "c"):
+            for sign in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+                with self.subTest(backend=backend, sign=sign):
+                    process = subprocess.Popen([nave, "run", self.place / "main.nave", "--backend", backend, "0", self.place / "stop.db", "", ""],
+                                               stdout=subprocess.PIPE, text=True, env={**os.environ, "TMPDIR": str(temporary), "NAVE_CACHE": ""})
+                    self.assertIn("Listening", process.stdout.readline())
+                    process.send_signal(sign)
+                    # The pipe only ends when no process has it any more.
+                    process.communicate(timeout=10)
+                    self.assertEqual(process.returncode, -sign)
+                    self.assertEqual(list(temporary.iterdir()), [])
 
 
 if __name__ == "__main__":

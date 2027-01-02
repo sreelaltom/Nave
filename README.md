@@ -295,6 +295,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Serve HTTPS, with a certificate and key from PEM files.
 - [x] Answer several requests at once with worker processes, and replace workers that fail.
 - [x] Add user accounts with hashed passwords, logins that end and a limit for wrong passwords.
+- [x] Add a tested guide from an empty folder to a public server, a help page, and checks that options, libraries and examples are documented.
 - [ ] Add binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications
