@@ -67,6 +67,16 @@ const vector<Operation> operations = {
     {"range_int",{"Int","Int"},"List[Int]","nothing"},
     {"sort_int",{"List[Int]"},"List[Int]","nothing"},
     {"sort_text",{"List[Text]"},"List[Text]","nothing"},
+    {"join_int",{"List[Int]","Text"},"Text","nothing"},
+    {"index_of",{"Text","Text"},"Int","nothing"},
+    {"contains",{"Text","Text"},"Bool","nothing"},
+    {"starts_with",{"Text","Text"},"Bool","nothing"},
+    {"ends_with",{"Text","Text"},"Bool","nothing"},
+    {"slice_text",{"Text","Int","Int"},"Text","nothing"},
+    {"trim_text",{"Text","Int"},"Text","nothing"},
+    {"is_short_int",{"Text"},"Bool","nothing"},
+    {"read_int",{"Text"},"Int","nothing"},
+    {"json_decimal",{"Decimal"},"Text","nothing"},
     {"byte_size",{"Text"},"Int","nothing"},
     {"code_point",{"Text"},"Int","nothing"},
     {"from_code_point",{"Int"},"Text","nothing"},
@@ -434,30 +444,40 @@ N_OP(int) n_op_is_json_plain(n_ops *r, const char *s) {
 }
 // A JSON string, with the escapes that JSON requires.
 N_OP(const char *) n_op_quote_json(n_ops *r, const char *s) {
-    size_t size = 2;
-    for (const char *at = s; *at; ++at) {
-        unsigned char c = (unsigned char)*at;
-        size += c == '"' || c == '\\' || c == '\n' || c == '\t' || c == '\r' ? 2 : c < 32 ? 6 : 1;
-    }
-    char *out = n_keep(r, size + 1), *to = out;
-    *to++ = '"';
-    for (; *s; ++s) {
-        unsigned char c = (unsigned char)*s;
-        if (c >= 32 && c != '"' && c != '\\') { *to++ = (char)c; continue; }
-        *to++ = '\\';
-        if (c >= 32) *to++ = (char)c;
-        else if (c == '\n') *to++ = 'n';
-        else if (c == '\t') *to++ = 't';
-        else if (c == '\r') *to++ = 'r';
-        else {
-            *to++ = 'u'; *to++ = '0'; *to++ = '0';
-            *to++ = (char)('0' + (c >> 4));
-            *to++ = "0123456789abcdef"[c & 15];
-        }
-    }
-    *to++ = '"';
-    *to = 0;
-    return out;
+    n_part part = {N_PART_QUOTED, (long long)(uintptr_t)s};
+    return n_concat_parts(r, &part, 1);
+}
+N_OP(const char *) n_op_json_decimal(n_ops *r, double value) {
+    n_part part = {N_PART_JSON_DECIMAL, 0};
+    __builtin_memcpy(&part.value, &value, 8);
+    return n_concat_parts(r, &part, 1);
+}
+#ifdef N_TABLE
+N_OP(const char *) n_op_join_int(n_ops *r, n_list *list, const char *separator) { return n_join_numbers(r, *list, separator); }
+#else
+N_OP(const char *) n_op_join_int(n_ops *r, n_span list, const char *separator) { return n_join_numbers(r, list, separator); }
+#endif
+N_OP(long long) n_op_index_of(n_ops *r, const char *text, const char *part) { return n_index_of(r, text, part); }
+N_OP(int) n_op_contains(n_ops *r, const char *text, const char *part) { return n_find(r, text, part) != NULL; }
+N_OP(int) n_op_starts_with(n_ops *r, const char *text, const char *start) { (void)r; return n_starts_with(text, start); }
+N_OP(int) n_op_ends_with(n_ops *r, const char *text, const char *end) { (void)r; return n_ends_with(text, end); }
+N_OP(const char *) n_op_slice_text(n_ops *r, const char *text, long long start, long long length) { return n_slice(r, text, start, length); }
+// ends is 1 for the start, 2 for the end and 3 for both.
+N_OP(const char *) n_op_trim_text(n_ops *r, const char *text, long long ends) { return n_trim(r, text, ends); }
+// Whether a text is an optional minus and 1 to 18 digits, which always fit in an Int.
+N_OP(int) n_op_is_short_int(n_ops *r, const char *s) {
+    (void)r;
+    if (*s == '-') ++s;
+    int count = 0;
+    while (count < 19 && *s >= '0' && *s <= '9') { ++s; ++count; }
+    return !*s && count > 0 && count < 19;
+}
+N_OP(long long) n_op_read_int(n_ops *r, const char *s) {
+    (void)r;
+    long long value = 0;
+    const int negative = *s == '-';
+    for (s += negative; *s >= '0' && *s <= '9'; ++s) value = value * 10 + (*s - '0');
+    return negative ? -value : value;
 }
 // End the program with a message, for mistakes that are not results.
 N_OP(int) n_op_stop(n_ops *r, const char *message) { n_stop(r, message); return 0; }

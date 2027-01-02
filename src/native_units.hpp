@@ -194,30 +194,30 @@
         n.in = std::move(in);
         return n;
     }
-    // Add texts and whole numbers in one step, without texts for the parts. The
-    // argument then has a digit for each part, which is 1 for a number.
+    // Join texts and other values in one step, without texts for the parts. The
+    // argument has a digit for each part, which is its kind in heap.hpp.
     static void flatten(Node &n) {
         Node out = leaf("concat");
         for (size_t i=0; i<n.in.size(); ++i) {
             Node &part = n.in[i];
-            bool text = n.arg.empty() || n.arg[i] == '0';
-            if (text && part.is("concat")) {
+            char kind = n.arg.empty() ? '0' : n.arg[i];
+            if (kind == '0' && part.is("concat")) {
                 flatten(part);
                 out.arg += part.arg;
                 out.in.insert(out.in.end(),part.in.begin(),part.in.end());
-            } else if (text && part.is("to-text") && part.arg == "Int") {
-                out.arg += '1';
-                out.in.push_back(Node(part.in[0]));
-            } else {
-                out.arg += text ? '0' : '1';
-                out.in.push_back(part);
+                continue;
             }
+            if (kind == '0' && part.is("to-text") && part.arg != "Bool") {
+                kind = part.arg == "Int" ? '1' : '3';
+                out.in.push_back(Node(part.in[0]));
+            } else out.in.push_back(part);
+            out.arg += kind;
         }
         n = out;
     }
     static size_t operands(const Op &op, const Program &p) {
         static const std::set<string> one = {"neg","pos","not","itof","fneg","to-int","to-text","size","map-keys","field"};
-        static const std::set<string> three = {"map-put","map-get"};
+        static const std::set<string> three = {"map-put","map-put-own","map-get"};
         if (op.kind == "list" || op.kind == "record") return op.count;
         if (op.kind == "call") return p.units.at(op.arg).inputs.size();
         return one.count(op.kind) ? 1 : three.count(op.kind) ? 3 : 2;
@@ -263,6 +263,11 @@
                     if (expand(op.arg,in,p,body)) { stack.push_back(body); continue; }
                 }
                 Node n = join(op,std::move(in));
+                if (k == "call" && p.units.at(op.arg).external) {
+                    const External &code = p.units.at(op.arg).code;
+                    if (code.kind.empty() && code.symbol == "quote_json") { n.kind = "concat"; n.arg = "2"; }
+                    if (code.kind.empty() && code.symbol == "json_decimal") { n.kind = "concat"; n.arg = "4"; }
+                }
                 if (k == "field") {
                     auto colon = op.arg.find(':');
                     const auto &fields = p.records.at(op.arg.substr(0,colon)).fields;
@@ -444,7 +449,7 @@
     }
     static bool overwrites(const Node &n) {
         static const std::set<string> quiet = {"const","float","text","load","and","or","choose","with","list","record","field","index",
-            "idiv","imod","to-int","append","append-number","itof","fneg","neg","pos","not","+","-","*","==","!=","<","<=",">",">=",
+            "idiv","imod","to-int","append","append-number","append-own","append-number-own","itof","fneg","neg","pos","not","+","-","*","==","!=","<","<=",">",">=",
             "f+","f-","f*","f/","f==","f!=","f<","f<=","f>","f>="};
         if (n.is("size")) return n.arg == "Text";
         if (n.is("to-text")) return n.arg != "Bool";
@@ -758,7 +763,6 @@
         });
     }
     bool holds_numbers(const string &type, const Program &p) const {
-        if (list_type(type)) return holds_number(element_type(type));
         for (const auto &field : p.records.at(type).fields) if (!holds_number(field.second)) return false;
         return true;
     }
@@ -775,7 +779,8 @@
         // allocated element counts of a buffer that appended lists can share.
         const bool list = n.is("list");
         const size_t count = in.size(), header = list ? 4 : 0;
-        allocate_inline(std::max<size_t>((count + header) * 8,8),holds_numbers(n.arg,*building));
+        // A list may get another buffer later, which the collector has to find.
+        allocate_inline(std::max<size_t>((count + header) * 8,8),!list && holds_numbers(n.arg,*building));
         Held made(*this,result());
         int r = reg(made);
         auto at = [&](size_t i) { return Memory{r,static_cast<int32_t>(8 * i)}; };
@@ -787,6 +792,8 @@
         return made.leave();
     }
     Place append(const Node &n, Held &list, Held &value) {
+        // A list that nothing else refers to gets its new length itself.
+        const bool number = n.kind.rfind("append-number",0) == 0, alone = n.kind.size() > 4 && n.kind.compare(n.kind.size()-4,4,"-own") == 0;
         string slow = fresh(), done = fresh();
         if (actual(value.p).kind != Place::gpr && actual(value.p).kind != Place::xmm) own(value);
         int from = reg(list);
@@ -801,12 +808,15 @@
         rm(0x3b,RAX,{d,-8}); condition(0x8d,slow);
         if (given.kind == Place::gpr) rm(0x89,given.at,{d,0,RAX}); else store_xmm(given.at,{d,0,RAX});
         rm(0xff,0,{d,-16});
-        allocate_inline(16,false);
-        rm(0x89,d,{RAX,8});
-        rm(0x8b,RDX,{d,-16});
-        rm(0x89,RDX,{RAX,0});
+        if (alone) { rm(0xff,0,{from,0}); move(RAX,from); }
+        else {
+            allocate_inline(16,false);
+            rm(0x89,d,{RAX,8});
+            rm(0x8b,RDX,{d,-16});
+            rm(0x89,RDX,{RAX,0});
+        }
         label(done);
-        const string name = n.is("append") ? "runtime:keep:append" : "runtime:keep:append_number";
+        const string name = string("runtime:keep:append") + (number ? "_number" : "") + (alone ? "_own" : "");
         cold.push_back([=] {
             label(slow);
             if (given.kind == Place::gpr) push_register(given.at);
@@ -1039,10 +1049,10 @@
         for (const auto &part : n.in) in.emplace_back(*this,value(part));
         const size_t count = in.size();
         if (count <= 4) {
-            uint64_t numbers = 0;
-            for (size_t i=0; i<count; ++i) numbers |= static_cast<uint64_t>(n.arg[i] == '1') << i;
+            uint64_t kinds = 0;
+            for (size_t i=0; i<count; ++i) kinds |= static_cast<uint64_t>(n.arg[i] - '0') << 3 * i;
             while (in.size() < 4) in.emplace_back(*this,of_number(0));
-            in.emplace_back(*this,of_number(numbers | count << 8));
+            in.emplace_back(*this,of_number(kinds | count << 12));
             operation("concat_few",n.pos,in);
             return result();
         }
@@ -1051,7 +1061,7 @@
         int32_t at = -frame;
         for (size_t i=0; i<in.size(); ++i) {
             int32_t offset = at + static_cast<int32_t>(16 * i);
-            rm(0xc7,0,framed(offset)); number(n.arg[i] == '1',4);
+            rm(0xc7,0,framed(offset)); number(static_cast<uint64_t>(n.arg[i] - '0'),4);
             put_in(framed(offset + 8),in[i]);
         }
         in.clear();
@@ -1142,7 +1152,7 @@
             rm(0x8b,r,m);
             return in_gpr(r);
         }
-        if (k == "append" || k == "append-number") return append(n,in[0],in[1]);
+        if (k == "append" || k == "append-number" || k == "append-own" || k == "append-number-own") return append(n,in[0],in[1]);
         if (k == "to-text" && n.arg == "Bool") {
             int r = reg(in[0]);
             string yes = fresh();
@@ -1168,7 +1178,8 @@
             return fallback.leave();
         }
         static const std::map<string,string> names = {{"to-text","int_text"},{"split-text","split_text"},{"size","text_size"},{"join-text","join_text"},
-            {"map-new","map_new"},{"map-keys","map_keys"},{"map-put","map_put"},{"map-remove","map_remove"},{"map-at","map_at"}};
+            {"map-new","map_new"},{"map-keys","map_keys"},{"map-put","map_put"},{"map-remove","map_remove"},
+            {"map-put-own","map_put_own"},{"map-remove-own","map_remove_own"},{"map-at","map_at"}};
         auto name = names.find(k);
         if (name == names.end()) throw Error("unknown native operation " + k);
         if (k.rfind("map-",0) == 0 && k != "map-new") in.emplace_back(*this,of_number(std::stoull(n.arg)));

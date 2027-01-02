@@ -99,7 +99,7 @@
     void emit_runtime(const string &root_type, const Program &p) {
         lib_wrapper("printf");
         for (const string name : {"decimal_text","map_keys","map_values"}) operation_wrapper(name);
-        for (const string name : {"alloc","append","append_number"}) keeping_wrapper(name);
+        for (const string name : {"alloc","append","append_number","append_own","append_number_own"}) keeping_wrapper(name);
         std::set<string> types = {"Text"};
         collect_print_type(root_type,p,types);
         for (const auto &t : types) print_type(t,p);
