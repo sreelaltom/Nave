@@ -15,6 +15,7 @@ New to Nave? Read the getting started guide first, then keep the two references 
 - [AI context guide](ai-context.md) explains how to retrieve contracts, dependencies and source.
 - [Benchmarks](../benchmarks/README.md) compares speed, memory and the work of AI models with other languages.
 - [Examples](#examples) lists the programs in the repository.
+- [Contribute](../CONTRIBUTING.md) lists ways to help and how to send a change.
 - [Project roadmap](../README.md#development-roadmap) tracks completed and planned work.
 
 | You want to | Read |

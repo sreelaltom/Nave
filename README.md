@@ -407,3 +407,11 @@ These are all the open steps, in the order in which they help most. Each is smal
 - [ ] Write down the final rules of the language.
 - [ ] Promise that later versions keep programs working.
 - [ ] Release v1.0.
+
+## Contribute
+
+Nave needs people who try it, question it and improve it. [Contribute to Nave](CONTRIBUTING.md) lists ways to help, first tasks and how to send a change.
+
+## License
+
+[MIT](LICENSE)
