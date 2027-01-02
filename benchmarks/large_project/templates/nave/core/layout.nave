@@ -1,0 +1,31 @@
+import "../std/text.nave" as text
+
+# An amount in cents such as 1234 as 12.34.
+export unit Money
+    cents: Int
+    out Text
+    if cents < 0
+        => "-" + Money(0 - cents)
+    end
+    => toText(cents / 100) + "." + text.PadLeft(toText(cents % 100), 2, "0")
+end
+
+export unit Title
+    title: Text
+    out Text
+    => title + "\n" + text.Repeat("=", size(title))
+end
+
+# A label and a value in two columns.
+export unit Row
+    label: Text
+    value: Text
+    out Text
+    => text.PadRight(label, 32, " ") + text.PadLeft(value, 14, " ")
+end
+
+export unit Page
+    rows: List[Text]
+    out Text
+    => joinText(rows, "\n")
+end

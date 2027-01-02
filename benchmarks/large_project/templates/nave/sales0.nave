@@ -1,0 +1,81 @@
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/selection.nave" as selection
+
+# Sales to customers in @Country@, with the local tax. The argument is the smallest order to list, in cents.
+
+unit IsLocal
+    data: model.Data
+    order: model.Order
+    out Bool
+    => selection.Sold(order) and find.CustomerOf(data, order.customer).country == "@Country@"
+end
+
+unit NetOf
+    data: model.Data
+    order: model.Order
+    out Int
+    let customer = find.CustomerOf(data, order.customer)
+    var net = 0
+    for line in order.lines
+        set net = net + pricing.LineTotal(line, customer<<||, order.day>>)
+    end
+    => net
+end
+
+# Small orders are free of tax here. Trade customers pay it themselves above @limit@ cents.
+unit TaxFor
+    customer: model.Customer
+    net: Int
+    out Int
+    if net < @free@
+        => 0
+    else if customer.group == "trade" and net > @limit@
+        => 0
+    end
+    => pricing.TaxOf(net, @tax@)
+end
+
+unit Pieces
+    order: model.Order
+    out Int
+    var pieces = 0
+    for line in order.lines
+        set pieces = pieces + line.count
+    end
+    => pieces
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let least = numbers.IntOr(argument, 0)
+    var rows = [layout.Title("Sales in @Country@")]
+    var count = 0
+    var pieces = 0
+    var sales = 0
+    var taxes = 0
+    for order in data.orders
+        if IsLocal(data, order)
+            let customer = find.CustomerOf(data, order.customer)
+            let net = NetOf(data, order)
+            let tax = TaxFor(customer, net)
+            set count = count + 1
+            set pieces = pieces + Pieces(order)
+            set sales = sales + net
+            set taxes = taxes + tax
+            if net >= least
+                set rows = append(rows, layout.Row("Order " + toText(order.id) + " " + customer.name, layout.Money(net + tax)))
+            end
+        end
+    end
+    set rows = append(rows, layout.Row("Orders", toText(count)))
+    set rows = append(rows, layout.Row("Pieces", toText(pieces)))
+    set rows = append(rows, layout.Row("Sales", layout.Money(sales)))
+    set rows = append(rows, layout.Row("Tax at @tax@ percent", layout.Money(taxes)))
+    => layout.Page(rows)
+end

@@ -1,0 +1,67 @@
+# The records of the whole program. Amounts are cents, weights grams and days counted from 1970.
+
+export record Customer
+    id: Int
+    name: Text
+    group: Text  # private, trade or public
+    country: Text
+    city: Text
+    discount: Int  # percent
+<<||    discount_until: Int  # the last day of the discount, or 0 when it does not end
+>>    credit: Int
+end
+
+export record Product
+    id: Text
+    name: Text
+    category: Text
+    price: Int
+    weight: Int
+    supplier: Int
+end
+
+export record Stock
+    product: Text
+    place: Text
+    count: Int
+<<||    reserved: Int
+>>    minimum: Int
+end
+
+# price is the price of one piece when the order was made.
+export record Line
+    product: Text
+    count: Int
+    price: Int
+end
+
+export record Order
+    id: Int
+    customer: Int
+    day: Int
+    status: Text  # open, sent or cancelled
+    carrier: Text
+    paid: Int
+    lines: List[Line]
+end
+
+export record Supplier
+    id: Int
+    name: Text
+    days: Int
+    pack: Int
+end
+
+export record Data
+    customers: List[Customer]
+    products: List[Product]
+    stocks: List[Stock]
+    orders: List[Order]
+    suppliers: List[Supplier]
+end
+
+export record ResultData
+    ok: Bool
+    value: Data
+    error: Text
+end

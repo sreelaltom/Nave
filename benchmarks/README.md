@@ -291,6 +291,38 @@ The language and its guides were changed because of this task and then tried on 
 
 After `make`, run `python3 benchmarks/backend_trial/grade.py nave benchmarks/backend_trial/runs/sonnet-nave-1/final` to grade a version again. Each run keeps its `first` and `final` version, and the later rounds have names ending in `-try`, `-contracts`, `-mixed` and `-short`. See the [recorded results](backend_trial/results.json).
 
+### Large project trial
+
+[large_project](large_project) holds a program of 119 files that prints reports from the data of a shop, with the same behavior in Nave and in Python. It has 99 commands and is too large to read whole: 238 KB in Nave and 183 KB in Python. A [generator](large_project/generate.py) writes both from paired templates. Claude Sonnet and Claude Haiku each made [six changes](large_project/CHANGES.md) twice per language, as fresh agents with [the same prompt](large_project/PROMPT.md). One change adds a required input to a unit that about 50 lines call, one affects every comparison with a minimum, and one is a fault known only by its symptom. The agents could search, run and test from the start. The grader compares 653 command outputs and the new contract with a reference solution. The agents did not see it.
+
+| Measure, mean of two runs | Nave, Sonnet | Python, Sonnet | Nave, Haiku | Python, Haiku |
+| --- | --- | --- | --- | --- |
+| Runs that pass all checks | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| Tokens for the work | 80,529 | 61,777 | 94,181 | 90,403 |
+| Output tokens | 13,539 | 11,745 | 35,625 | 36,118 |
+| Characters read from commands | 154,971 | 118,991 | 134,084 | 128,536 |
+| Requests to the model | 13.5 | 9 | 34 | 24 |
+| Runs that used an edit context | 0 of 2 | none available | 1 of 2 | none available |
+| Time of each run | 386 s, 673 s | 100 s, 590 s | 233 s, 281 s | 151 s, 280 s |
+| Time without waiting for commands | 77 s | 68 s | 157 s | 152 s |
+
+- All eight versions are correct, so the trial does not separate the languages on success.
+- Nave needed 1.3 times the tokens of Python with Sonnet, and about the same with Haiku. In the smaller backend trial it was 1.4 and 2 times. The tasks differ, so this is not proof that Nave gains with size.
+- The prompt named edit contexts, but only one run used them, and it searched with `grep` as well. The others found the same lines with `grep`. The trial therefore shows no benefit from edit contexts. It does show that models do not choose them by themselves when the same lines can be found by searching for a name.
+- Python texts are 23 percent smaller for the same program, so each search and each file costs less. The Nave agents also read the 10 KB guide.
+- The total times cannot be compared. Most of them is waiting for the agents' own tests, and some agents waited with long pauses for commands in the background. The time without commands subtracts all waiting.
+
+The trial found two weaknesses in Nave that are not corrected yet.
+
+- **Loading JSON is slow for long lists.** `json.Find` walks through a list from its start for every path such as `orders.200.day`. Loading the 107 KB example takes 0.33 s, compared with 0.10 s for the whole Python program. With four times as many orders it takes 4.45 s, and Python still 0.10 s. The time grows with the square of the length.
+- **`nave run` compiles every time.** One command takes 0.42 s, of which about 0.1 s is compiling. All four Nave agents tested every command this way, which took about one to three minutes, and three of them named it as a cost.
+
+Before the trial, trying the tools on this program led to two corrections. `nave context FILE` printed 127 KB and now prints one line per unit without the standard library, in 27 KB. `--unit LineTotal` now finds a unit by its name alone when one file declares it. The edit context of that unit has 5 KB with the 47 lines that call it, and `nave check` takes about 0.1 s for all files.
+
+The limits are important. The program is generated from templates, so its files resemble each other more than those of a real project, and changes that suit scripted replacement are easier. The same author wrote the language, the program, the changes and the grader, and corrected the tools with these changes in mind. There are two runs per model, and both models come from one family. No Python type checker or language server was offered.
+
+After `make`, run `python3 benchmarks/large_project/generate.py nave DIRECTORY` to write the program and apply a file from `runs` in that directory with `patch -p1`. Then `python3 benchmarks/large_project/grade.py nave DIRECTORY` grades it. Use `python` instead of `nave` for the other language. See the [recorded results](large_project/results.json).
+
 ### Code placement
 
 On one AMD Ryzen 7 5800H, shifting otherwise identical native code by nine different offsets changed the median time of recursive `fib(31)` and a self-tail-call loop by about 2 ms, or 15 to 20 percent. With each unit aligned to 64 bytes, the spread fell to 0.44 ms and 0.28 ms. Alignment to 16 or 32 bytes was less consistent. These are medians of 58 interleaved runs of two small workloads on one machine, including process startup. Treat small timing differences between compiler versions with caution.

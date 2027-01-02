@@ -1,0 +1,1526 @@
+--- a/audits/unpaid.py
++++ b/audits/unpaid.py
+@@ -8,7 +8,7 @@
+ 
+ 
+ def suspect(data: Data, order: Order, customer: Customer) -> bool:
+-    return selection.sold(order) and order.paid < pricing.gross(order)
++    return selection.sold(order) and order.paid < pricing.order_total(order, customer)
+ 
+ 
+ def note(data: Data, order: Order, customer: Customer) -> str:
+--- a/campaigns/blackweek.py
++++ b/campaigns/blackweek.py
+@@ -7,19 +7,19 @@
+     return dates.between(day, dates.day("2026-07-05"), dates.day("2026-09-20"))
+ 
+ 
+-def counts(data: Data, line: Line, customer: Customer) -> bool:
++def counts(data: Data, line: Line, customer: Customer, day: int) -> bool:
+     """Lines that the campaign can have caused."""
+     if find.product_of(data, line.product).category != "office":
+         return False
+-    return pricing.line_total(line, customer) >= 2000 and customer.group != "private"
++    return pricing.line_total(line, customer, day) >= 2000 and customer.group != "private"
+ 
+ 
+ def won_with(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+     won = 0
+     for line in order.lines:
+-        if counts(data, line, customer):
+-            won += pricing.line_total(line, customer)
++        if counts(data, line, customer, order.day):
++            won += pricing.line_total(line, customer, order.day)
+     return won
+ 
+ 
+--- a/campaigns/clearance.py
++++ b/campaigns/clearance.py
+@@ -7,19 +7,19 @@
+     return dates.between(day, dates.day("2026-09-05"), dates.day("2026-11-20"))
+ 
+ 
+-def counts(data: Data, line: Line, customer: Customer) -> bool:
++def counts(data: Data, line: Line, customer: Customer, day: int) -> bool:
+     """Lines that the campaign can have caused."""
+     if find.product_of(data, line.product).category != "tools":
+         return False
+-    return pricing.line_total(line, customer) >= 2500 and customer.group != "public"
++    return pricing.line_total(line, customer, day) >= 2500 and customer.group != "public"
+ 
+ 
+ def won_with(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+     won = 0
+     for line in order.lines:
+-        if counts(data, line, customer):
+-            won += pricing.line_total(line, customer)
++        if counts(data, line, customer, order.day):
++            won += pricing.line_total(line, customer, order.day)
+     return won
+ 
+ 
+--- a/campaigns/harvest.py
++++ b/campaigns/harvest.py
+@@ -7,19 +7,19 @@
+     return dates.between(day, dates.day("2026-03-05"), dates.day("2026-05-20"))
+ 
+ 
+-def counts(data: Data, line: Line, customer: Customer) -> bool:
++def counts(data: Data, line: Line, customer: Customer, day: int) -> bool:
+     """Lines that the campaign can have caused."""
+     if find.product_of(data, line.product).category != "toys":
+         return False
+-    return pricing.line_total(line, customer) >= 1000 and customer.group != "public"
++    return pricing.line_total(line, customer, day) >= 1000 and customer.group != "public"
+ 
+ 
+ def won_with(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+     won = 0
+     for line in order.lines:
+-        if counts(data, line, customer):
+-            won += pricing.line_total(line, customer)
++        if counts(data, line, customer, order.day):
++            won += pricing.line_total(line, customer, order.day)
+     return won
+ 
+ 
+--- a/campaigns/jubilee.py
++++ b/campaigns/jubilee.py
+@@ -7,19 +7,19 @@
+     return dates.between(day, dates.day("2026-05-05"), dates.day("2026-07-20"))
+ 
+ 
+-def counts(data: Data, line: Line, customer: Customer) -> bool:
++def counts(data: Data, line: Line, customer: Customer, day: int) -> bool:
+     """Lines that the campaign can have caused."""
+     if find.product_of(data, line.product).category != "garden":
+         return False
+-    return pricing.line_total(line, customer) >= 1500 and customer.group != "trade"
++    return pricing.line_total(line, customer, day) >= 1500 and customer.group != "trade"
+ 
+ 
+ def won_with(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+     won = 0
+     for line in order.lines:
+-        if counts(data, line, customer):
+-            won += pricing.line_total(line, customer)
++        if counts(data, line, customer, order.day):
++            won += pricing.line_total(line, customer, order.day)
+     return won
+ 
+ 
+--- a/campaigns/newsletter.py
++++ b/campaigns/newsletter.py
+@@ -10,16 +10,16 @@
+     return replace(line, count=line.count + line.count // 4, price=line.price - line.price * cut // 100)
+ 
+ 
+-def gain_with(line: Line, customer: Customer, cut: int) -> int:
+-    return pricing.line_total(changed(line, cut), customer) - pricing.line_total(line, customer)
++def gain_with(line: Line, customer: Customer, cut: int, day: int) -> int:
++    return pricing.line_total(changed(line, cut), customer, day) - pricing.line_total(line, customer, day)
+ 
+ 
+-def gain_of(data: Data, lines: list[Line], buyer: int, cut: int) -> int:
++def gain_of(data: Data, lines: list[Line], buyer: int, cut: int, day: int) -> int:
+     customer = find.customer_of(data, buyer)
+     gain = 0
+     for line in lines:
+         if find.product_of(data, line.product).category == "garden":
+-            gain += gain_with(line, customer, cut)
++            gain += gain_with(line, customer, cut, day)
+     return gain
+ 
+ 
+@@ -31,7 +31,7 @@
+     gain = orders = 0
+     for order in data.orders:
+         if selection.sold(order) and dates.between(order.day, first, last):
+-            own = gain_of(data, order.lines, order.customer, cut)
++            own = gain_of(data, order.lines, order.customer, cut, order.day)
+             if own != 0:
+                 orders += 1
+                 rows.append(layout.row(f"Order {order.id}", layout.money(own)))
+--- a/campaigns/opening.py
++++ b/campaigns/opening.py
+@@ -10,16 +10,16 @@
+     return replace(line, count=line.count + line.count // 6, price=line.price - line.price * cut // 100)
+ 
+ 
+-def gain_with(line: Line, customer: Customer, cut: int) -> int:
+-    return pricing.line_total(changed(line, cut), customer) - pricing.line_total(line, customer)
++def gain_with(line: Line, customer: Customer, cut: int, day: int) -> int:
++    return pricing.line_total(changed(line, cut), customer, day) - pricing.line_total(line, customer, day)
+ 
+ 
+-def gain_of(data: Data, lines: list[Line], buyer: int, cut: int) -> int:
++def gain_of(data: Data, lines: list[Line], buyer: int, cut: int, day: int) -> int:
+     customer = find.customer_of(data, buyer)
+     gain = 0
+     for line in lines:
+         if find.product_of(data, line.product).category == "toys":
+-            gain += gain_with(line, customer, cut)
++            gain += gain_with(line, customer, cut, day)
+     return gain
+ 
+ 
+@@ -31,7 +31,7 @@
+     gain = orders = 0
+     for order in data.orders:
+         if selection.sold(order) and dates.between(order.day, first, last):
+-            own = gain_of(data, order.lines, order.customer, cut)
++            own = gain_of(data, order.lines, order.customer, cut, order.day)
+             if own != 0:
+                 orders += 1
+                 rows.append(layout.row(f"Order {order.id}", layout.money(own)))
+--- a/campaigns/schoolstart.py
++++ b/campaigns/schoolstart.py
+@@ -10,16 +10,16 @@
+     return replace(line, count=line.count + line.count // 4, price=line.price - line.price * cut // 100)
+ 
+ 
+-def gain_with(line: Line, customer: Customer, cut: int) -> int:
+-    return pricing.line_total(changed(line, cut), customer) - pricing.line_total(line, customer)
++def gain_with(line: Line, customer: Customer, cut: int, day: int) -> int:
++    return pricing.line_total(changed(line, cut), customer, day) - pricing.line_total(line, customer, day)
+ 
+ 
+-def gain_of(data: Data, lines: list[Line], buyer: int, cut: int) -> int:
++def gain_of(data: Data, lines: list[Line], buyer: int, cut: int, day: int) -> int:
+     customer = find.customer_of(data, buyer)
+     gain = 0
+     for line in lines:
+         if find.product_of(data, line.product).category == "kitchen":
+-            gain += gain_with(line, customer, cut)
++            gain += gain_with(line, customer, cut, day)
+     return gain
+ 
+ 
+@@ -31,7 +31,7 @@
+     gain = orders = 0
+     for order in data.orders:
+         if selection.sold(order) and dates.between(order.day, first, last):
+-            own = gain_of(data, order.lines, order.customer, cut)
++            own = gain_of(data, order.lines, order.customer, cut, order.day)
+             if own != 0:
+                 orders += 1
+                 rows.append(layout.row(f"Order {order.id}", layout.money(own)))
+--- a/campaigns/spring.py
++++ b/campaigns/spring.py
+@@ -7,19 +7,19 @@
+     return dates.between(day, dates.day("2026-01-05"), dates.day("2026-03-20"))
+ 
+ 
+-def counts(data: Data, line: Line, customer: Customer) -> bool:
++def counts(data: Data, line: Line, customer: Customer, day: int) -> bool:
+     """Lines that the campaign can have caused."""
+     if find.product_of(data, line.product).category != "kitchen":
+         return False
+-    return pricing.line_total(line, customer) >= 500 and customer.group != "private"
++    return pricing.line_total(line, customer, day) >= 500 and customer.group != "private"
+ 
+ 
+ def won_with(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+     won = 0
+     for line in order.lines:
+-        if counts(data, line, customer):
+-            won += pricing.line_total(line, customer)
++        if counts(data, line, customer, order.day):
++            won += pricing.line_total(line, customer, order.day)
+     return won
+ 
+ 
+--- a/campaigns/summer.py
++++ b/campaigns/summer.py
+@@ -10,16 +10,16 @@
+     return replace(line, count=line.count + line.count // 4, price=line.price - line.price * cut // 100)
+ 
+ 
+-def gain_with(line: Line, customer: Customer, cut: int) -> int:
+-    return pricing.line_total(changed(line, cut), customer) - pricing.line_total(line, customer)
++def gain_with(line: Line, customer: Customer, cut: int, day: int) -> int:
++    return pricing.line_total(changed(line, cut), customer, day) - pricing.line_total(line, customer, day)
+ 
+ 
+-def gain_of(data: Data, lines: list[Line], buyer: int, cut: int) -> int:
++def gain_of(data: Data, lines: list[Line], buyer: int, cut: int, day: int) -> int:
+     customer = find.customer_of(data, buyer)
+     gain = 0
+     for line in lines:
+         if find.product_of(data, line.product).category == "office":
+-            gain += gain_with(line, customer, cut)
++            gain += gain_with(line, customer, cut, day)
+     return gain
+ 
+ 
+@@ -31,7 +31,7 @@
+     gain = orders = 0
+     for order in data.orders:
+         if selection.sold(order) and dates.between(order.day, first, last):
+-            own = gain_of(data, order.lines, order.customer, cut)
++            own = gain_of(data, order.lines, order.customer, cut, order.day)
+             if own != 0:
+                 orders += 1
+                 rows.append(layout.row(f"Order {order.id}", layout.money(own)))
+--- a/campaigns/winter.py
++++ b/campaigns/winter.py
+@@ -10,16 +10,16 @@
+     return replace(line, count=line.count + line.count // 6, price=line.price - line.price * cut // 100)
+ 
+ 
+-def gain_with(line: Line, customer: Customer, cut: int) -> int:
+-    return pricing.line_total(changed(line, cut), customer) - pricing.line_total(line, customer)
++def gain_with(line: Line, customer: Customer, cut: int, day: int) -> int:
++    return pricing.line_total(changed(line, cut), customer, day) - pricing.line_total(line, customer, day)
+ 
+ 
+-def gain_of(data: Data, lines: list[Line], buyer: int, cut: int) -> int:
++def gain_of(data: Data, lines: list[Line], buyer: int, cut: int, day: int) -> int:
+     customer = find.customer_of(data, buyer)
+     gain = 0
+     for line in lines:
+         if find.product_of(data, line.product).category == "tools":
+-            gain += gain_with(line, customer, cut)
++            gain += gain_with(line, customer, cut, day)
+     return gain
+ 
+ 
+@@ -31,7 +31,7 @@
+     gain = orders = 0
+     for order in data.orders:
+         if selection.sold(order) and dates.between(order.day, first, last):
+-            own = gain_of(data, order.lines, order.customer, cut)
++            own = gain_of(data, order.lines, order.customer, cut, order.day)
+             if own != 0:
+                 orders += 1
+                 rows.append(layout.row(f"Order {order.id}", layout.money(own)))
+--- a/carriers/alpina.py
++++ b/carriers/alpina.py
+@@ -1,5 +1,5 @@
+ """Costs of parcels sent with Alpina, which charges by zone. The argument is a country, or empty for all."""
+-from core import find, layout, numbers
++from core import find, layout, numbers, selection
+ from core.model import Data, Order
+ 
+ 
+@@ -33,7 +33,7 @@
+         parcels = 0
+         for order in data.orders:
+             country = find.customer_of(data, order.customer).country
+-            if order.carrier == "alpina" and order.status == "sent" and zone_of(country) == zone:
++            if order.carrier == "alpina" and selection.shipped(order) and zone_of(country) == zone:
+                 if argument in ("", country):
+                     parcels += parcels_of(data, order)
+         cost = parcels * rate(zone)
+--- a/carriers/blueline.py
++++ b/carriers/blueline.py
+@@ -1,5 +1,5 @@
+ """Costs of parcels sent with Blueline, which charges by zone. The argument is a country, or empty for all."""
+-from core import find, layout, numbers
++from core import find, layout, numbers, selection
+ from core.model import Data, Order
+ 
+ 
+@@ -33,7 +33,7 @@
+         parcels = 0
+         for order in data.orders:
+             country = find.customer_of(data, order.customer).country
+-            if order.carrier == "blueline" and order.status == "sent" and zone_of(country) == zone:
++            if order.carrier == "blueline" and selection.shipped(order) and zone_of(country) == zone:
+                 if argument in ("", country):
+                     parcels += parcels_of(data, order)
+         cost = parcels * rate(zone)
+--- a/carriers/donau.py
++++ b/carriers/donau.py
+@@ -1,5 +1,5 @@
+ """Costs of parcels sent with Donau, which charges by zone. The argument is a country, or empty for all."""
+-from core import find, layout, numbers
++from core import find, layout, numbers, selection
+ from core.model import Data, Order
+ 
+ 
+@@ -33,7 +33,7 @@
+         parcels = 0
+         for order in data.orders:
+             country = find.customer_of(data, order.customer).country
+-            if order.carrier == "donau" and order.status == "sent" and zone_of(country) == zone:
++            if order.carrier == "donau" and selection.shipped(order) and zone_of(country) == zone:
+                 if argument in ("", country):
+                     parcels += parcels_of(data, order)
+         cost = parcels * rate(zone)
+--- a/carriers/nordpost.py
++++ b/carriers/nordpost.py
+@@ -22,7 +22,7 @@
+         return 0
+     if country == "Germany":
+         return 250
+-    return 700
++    return 700 + (450 if weight > 20000 else 0)
+ 
+ 
+ def cost_of(data: Data, order: Order) -> int:
+--- a/carriers/pelikan.py
++++ b/carriers/pelikan.py
+@@ -1,5 +1,5 @@
+ """Costs of parcels sent with Pelikan, which charges by zone. The argument is a country, or empty for all."""
+-from core import find, layout, numbers
++from core import find, layout, numbers, selection
+ from core.model import Data, Order
+ 
+ 
+@@ -33,7 +33,7 @@
+         parcels = 0
+         for order in data.orders:
+             country = find.customer_of(data, order.customer).country
+-            if order.carrier == "pelikan" and order.status == "sent" and zone_of(country) == zone:
++            if order.carrier == "pelikan" and selection.shipped(order) and zone_of(country) == zone:
+                 if argument in ("", country):
+                     parcels += parcels_of(data, order)
+         cost = parcels * rate(zone)
+--- a/carriers/tandem.py
++++ b/carriers/tandem.py
+@@ -1,5 +1,5 @@
+ """Costs of parcels sent with Tandem, which charges by zone. The argument is a country, or empty for all."""
+-from core import find, layout, numbers
++from core import find, layout, numbers, selection
+ from core.model import Data, Order
+ 
+ 
+@@ -33,7 +33,7 @@
+         parcels = 0
+         for order in data.orders:
+             country = find.customer_of(data, order.customer).country
+-            if order.carrier == "tandem" and order.status == "sent" and zone_of(country) == zone:
++            if order.carrier == "tandem" and selection.shipped(order) and zone_of(country) == zone:
+                 if argument in ("", country):
+                     parcels += parcels_of(data, order)
+         cost = parcels * rate(zone)
+--- a/categories/garden_commission.py
++++ b/categories/garden_commission.py
+@@ -3,9 +3,9 @@
+ from core.model import Customer, Data, Line, Order
+ 
+ 
+-def commission_for(line: Line, customer: Customer) -> int:
++def commission_for(line: Line, customer: Customer, day: int) -> int:
+     """The manager gets more for lines with at least 5 pieces."""
+-    amount = pricing.line_total(line, customer)
++    amount = pricing.line_total(line, customer, day)
+     if line.count >= 5:
+         return amount * 7 // 100
+     return amount * 3 // 100
+@@ -16,8 +16,8 @@
+     return [line for line in order.lines if find.product_of(data, line.product).category == "garden"]
+ 
+ 
+-def commissions(lines: list[Line], customer: Customer) -> int:
+-    return sum(commission_for(line, customer) for line in lines)
++def commissions(lines: list[Line], customer: Customer, day: int) -> int:
++    return sum(commission_for(line, customer, day) for line in lines)
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+@@ -28,9 +28,9 @@
+         if selection.sold(order) and (last == 0 or order.day <= last):
+             customer = find.customer_of(data, order.customer)
+             lines = matching(data, order)
+-            sales += sum(pricing.line_total(line, customer) for line in lines)
++            sales += sum(pricing.line_total(line, customer, order.day) for line in lines)
+             count += len(lines)
+-            commission += commissions(lines, customer)
++            commission += commissions(lines, customer, order.day)
+     rows.append(layout.row("Lines", str(count)))
+     rows.append(layout.row("Sales", layout.money(sales)))
+     rows.append(layout.row("Commission", layout.money(commission)))
+--- a/categories/garden_private.py
++++ b/categories/garden_private.py
+@@ -11,7 +11,7 @@
+         if selection.sold(order) and customer.group == "private":
+             for line in order.lines:
+                 if line.product == product.id:
+-                    earned += pricing.line_total(line, customer)
++                    earned += pricing.line_total(line, customer, order.day)
+     return earned
+ 
+ 
+--- a/categories/kitchen_commission.py
++++ b/categories/kitchen_commission.py
+@@ -3,9 +3,9 @@
+ from core.model import Customer, Data, Line, Order
+ 
+ 
+-def commission_for(line: Line, customer: Customer) -> int:
++def commission_for(line: Line, customer: Customer, day: int) -> int:
+     """The manager gets more for lines with at least 4 pieces."""
+-    amount = pricing.line_total(line, customer)
++    amount = pricing.line_total(line, customer, day)
+     if line.count >= 4:
+         return amount * 8 // 100
+     return amount * 3 // 100
+@@ -16,8 +16,8 @@
+     return [line for line in order.lines if find.product_of(data, line.product).category == "kitchen"]
+ 
+ 
+-def commissions(lines: list[Line], customer: Customer) -> int:
+-    return sum(commission_for(line, customer) for line in lines)
++def commissions(lines: list[Line], customer: Customer, day: int) -> int:
++    return sum(commission_for(line, customer, day) for line in lines)
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+@@ -28,9 +28,9 @@
+         if selection.sold(order) and (last == 0 or order.day <= last):
+             customer = find.customer_of(data, order.customer)
+             lines = matching(data, order)
+-            sales += sum(pricing.line_total(line, customer) for line in lines)
++            sales += sum(pricing.line_total(line, customer, order.day) for line in lines)
+             count += len(lines)
+-            commission += commissions(lines, customer)
++            commission += commissions(lines, customer, order.day)
+     rows.append(layout.row("Lines", str(count)))
+     rows.append(layout.row("Sales", layout.money(sales)))
+     rows.append(layout.row("Commission", layout.money(commission)))
+--- a/categories/kitchen_trade.py
++++ b/categories/kitchen_trade.py
+@@ -11,7 +11,7 @@
+         if selection.sold(order) and customer.group == "trade":
+             for line in order.lines:
+                 if line.product == product.id:
+-                    earned += pricing.line_total(line, customer)
++                    earned += pricing.line_total(line, customer, order.day)
+     return earned
+ 
+ 
+--- a/categories/office_commission.py
++++ b/categories/office_commission.py
+@@ -3,9 +3,9 @@
+ from core.model import Customer, Data, Line, Order
+ 
+ 
+-def commission_for(line: Line, customer: Customer) -> int:
++def commission_for(line: Line, customer: Customer, day: int) -> int:
+     """The manager gets more for lines with at least 7 pieces."""
+-    amount = pricing.line_total(line, customer)
++    amount = pricing.line_total(line, customer, day)
+     if line.count >= 7:
+         return amount * 9 // 100
+     return amount * 2 // 100
+@@ -16,8 +16,8 @@
+     return [line for line in order.lines if find.product_of(data, line.product).category == "office"]
+ 
+ 
+-def commissions(lines: list[Line], customer: Customer) -> int:
+-    return sum(commission_for(line, customer) for line in lines)
++def commissions(lines: list[Line], customer: Customer, day: int) -> int:
++    return sum(commission_for(line, customer, day) for line in lines)
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+@@ -28,9 +28,9 @@
+         if selection.sold(order) and (last == 0 or order.day <= last):
+             customer = find.customer_of(data, order.customer)
+             lines = matching(data, order)
+-            sales += sum(pricing.line_total(line, customer) for line in lines)
++            sales += sum(pricing.line_total(line, customer, order.day) for line in lines)
+             count += len(lines)
+-            commission += commissions(lines, customer)
++            commission += commissions(lines, customer, order.day)
+     rows.append(layout.row("Lines", str(count)))
+     rows.append(layout.row("Sales", layout.money(sales)))
+     rows.append(layout.row("Commission", layout.money(commission)))
+--- a/categories/office_trade.py
++++ b/categories/office_trade.py
+@@ -11,7 +11,7 @@
+         if selection.sold(order) and customer.group == "trade":
+             for line in order.lines:
+                 if line.product == product.id:
+-                    earned += pricing.line_total(line, customer)
++                    earned += pricing.line_total(line, customer, order.day)
+     return earned
+ 
+ 
+--- a/categories/tools_commission.py
++++ b/categories/tools_commission.py
+@@ -3,9 +3,9 @@
+ from core.model import Customer, Data, Line, Order
+ 
+ 
+-def commission_for(line: Line, customer: Customer) -> int:
++def commission_for(line: Line, customer: Customer, day: int) -> int:
+     """The manager gets more for lines with at least 9 pieces."""
+-    amount = pricing.line_total(line, customer)
++    amount = pricing.line_total(line, customer, day)
+     if line.count >= 9:
+         return amount * 6 // 100
+     return amount * 4 // 100
+@@ -16,8 +16,8 @@
+     return [line for line in order.lines if find.product_of(data, line.product).category == "tools"]
+ 
+ 
+-def commissions(lines: list[Line], customer: Customer) -> int:
+-    return sum(commission_for(line, customer) for line in lines)
++def commissions(lines: list[Line], customer: Customer, day: int) -> int:
++    return sum(commission_for(line, customer, day) for line in lines)
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+@@ -28,9 +28,9 @@
+         if selection.sold(order) and (last == 0 or order.day <= last):
+             customer = find.customer_of(data, order.customer)
+             lines = matching(data, order)
+-            sales += sum(pricing.line_total(line, customer) for line in lines)
++            sales += sum(pricing.line_total(line, customer, order.day) for line in lines)
+             count += len(lines)
+-            commission += commissions(lines, customer)
++            commission += commissions(lines, customer, order.day)
+     rows.append(layout.row("Lines", str(count)))
+     rows.append(layout.row("Sales", layout.money(sales)))
+     rows.append(layout.row("Commission", layout.money(commission)))
+--- a/categories/tools_private.py
++++ b/categories/tools_private.py
+@@ -11,7 +11,7 @@
+         if selection.sold(order) and customer.group == "private":
+             for line in order.lines:
+                 if line.product == product.id:
+-                    earned += pricing.line_total(line, customer)
++                    earned += pricing.line_total(line, customer, order.day)
+     return earned
+ 
+ 
+--- a/categories/tools_public.py
++++ b/categories/tools_public.py
+@@ -11,7 +11,7 @@
+         if selection.sold(order) and customer.group == "public":
+             for line in order.lines:
+                 if line.product == product.id:
+-                    earned += pricing.line_total(line, customer)
++                    earned += pricing.line_total(line, customer, order.day)
+     return earned
+ 
+ 
+--- a/categories/toys_commission.py
++++ b/categories/toys_commission.py
+@@ -3,9 +3,9 @@
+ from core.model import Customer, Data, Line, Order
+ 
+ 
+-def commission_for(line: Line, customer: Customer) -> int:
++def commission_for(line: Line, customer: Customer, day: int) -> int:
+     """The manager gets more for lines with at least 6 pieces."""
+-    amount = pricing.line_total(line, customer)
++    amount = pricing.line_total(line, customer, day)
+     if line.count >= 6:
+         return amount * 10 // 100
+     return amount * 2 // 100
+@@ -16,8 +16,8 @@
+     return [line for line in order.lines if find.product_of(data, line.product).category == "toys"]
+ 
+ 
+-def commissions(lines: list[Line], customer: Customer) -> int:
+-    return sum(commission_for(line, customer) for line in lines)
++def commissions(lines: list[Line], customer: Customer, day: int) -> int:
++    return sum(commission_for(line, customer, day) for line in lines)
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+@@ -28,9 +28,9 @@
+         if selection.sold(order) and (last == 0 or order.day <= last):
+             customer = find.customer_of(data, order.customer)
+             lines = matching(data, order)
+-            sales += sum(pricing.line_total(line, customer) for line in lines)
++            sales += sum(pricing.line_total(line, customer, order.day) for line in lines)
+             count += len(lines)
+-            commission += commissions(lines, customer)
++            commission += commissions(lines, customer, order.day)
+     rows.append(layout.row("Lines", str(count)))
+     rows.append(layout.row("Sales", layout.money(sales)))
+     rows.append(layout.row("Commission", layout.money(commission)))
+--- a/categories/toys_public.py
++++ b/categories/toys_public.py
+@@ -11,7 +11,7 @@
+         if selection.sold(order) and customer.group == "public":
+             for line in order.lines:
+                 if line.product == product.id:
+-                    earned += pricing.line_total(line, customer)
++                    earned += pricing.line_total(line, customer, order.day)
+     return earned
+ 
+ 
+--- a/core/load.py
++++ b/core/load.py
+@@ -5,7 +5,9 @@
+ 
+ 
+ def customer(item: dict) -> Customer:
+-    return Customer(item["id"], item["name"], item["group"], item["country"], item["city"], item["discount"], item["credit"])
++    until = item.get("discount_until")
++    return Customer(item["id"], item["name"], item["group"], item["country"], item["city"], item["discount"], item["credit"],
++                    None if until is None else dates.day(until))
+ 
+ 
+ def product(item: dict) -> Product:
+@@ -13,7 +15,7 @@
+ 
+ 
+ def stock(item: dict) -> Stock:
+-    return Stock(item["product"], item["place"], item["count"], item["minimum"])
++    return Stock(item["product"], item["place"], item["count"], item["minimum"], item.get("reserved", 0))
+ 
+ 
+ def line(item: dict) -> Line:
+--- a/core/model.py
++++ b/core/model.py
+@@ -11,6 +11,7 @@
+     city: str
+     discount: int  # percent
+     credit: int
++    discount_until: int | None = None  # the last day of the discount, None when it never ends
+ 
+ 
+ @dataclass(frozen=True)
+@@ -29,6 +30,12 @@
+     place: str
+     count: int
+     minimum: int
++    reserved: int = 0  # pieces promised to someone
++
++    @property
++    def available(self) -> int:
++        """Pieces that are not promised yet."""
++        return self.count - self.reserved
+ 
+ 
+ @dataclass(frozen=True)
+@@ -44,7 +51,7 @@
+     id: int
+     customer: int
+     day: int
+-    status: str  # open, sent or cancelled
++    status: str  # open, sent, cancelled or returned
+     carrier: str
+     paid: int
+     lines: list[Line]
+--- a/core/pricing.py
++++ b/core/pricing.py
+@@ -1,15 +1,17 @@
+ from core.model import Customer, Line, Order
+ 
+ 
+-def line_total(line: Line, customer: Customer) -> int:
+-    """What a customer pays for a line, after the discount of the customer."""
++def line_total(line: Line, customer: Customer, day: int) -> int:
++    """What a customer pays for a line ordered on a day, after the discount of the customer if it still runs then."""
+     gross = line.count * line.price
++    if customer.discount_until is not None and day > customer.discount_until:
++        return gross
+     return gross - gross * customer.discount // 100
+ 
+ 
+ def order_total(order: Order, customer: Customer) -> int:
+     """What a customer pays for an order."""
+-    return sum(line_total(line, customer) for line in order.lines)
++    return sum(line_total(line, customer, order.day) for line in order.lines)
+ 
+ 
+ def gross(order: Order) -> int:
+--- a/core/selection.py
++++ b/core/selection.py
+@@ -3,9 +3,9 @@
+ 
+ def sold(order: Order) -> bool:
+     """Orders that count as sales."""
+-    return order.status != "cancelled"
++    return order.status not in ("cancelled", "returned")
+ 
+ 
+ def shipped(order: Order) -> bool:
+     """Orders that left the warehouse."""
+-    return order.status == "sent"
++    return order.status in ("sent", "returned")
+--- a/main.py
++++ b/main.py
+@@ -12,6 +12,7 @@
+ from sales import index as sales
+ from segments import index as segments
+ from suppliers import index as suppliers
++from top import index as top
+ 
+ GROUPS = {
+     "sales": sales,
+@@ -24,6 +25,7 @@
+     "campaigns": campaigns,
+     "audits": audits,
+     "exports": exports,
++    "top": top,
+ }
+ 
+ 
+--- a/places/bregenz.py
++++ b/places/bregenz.py
+@@ -19,7 +19,7 @@
+ 
+ 
+ def is_low(stock: Stock) -> bool:
+-    return stock.count < stock.minimum
++    return stock.available < stock.minimum
+ 
+ 
+ def shelves_for(data: Data, stocks: list[Stock]) -> int:
+--- a/places/graz.py
++++ b/places/graz.py
+@@ -19,7 +19,7 @@
+ 
+ 
+ def is_low(stock: Stock) -> bool:
+-    return stock.count < stock.minimum
++    return stock.available < stock.minimum
+ 
+ 
+ def shelves_for(data: Data, stocks: list[Stock]) -> int:
+--- a/places/linz.py
++++ b/places/linz.py
+@@ -19,7 +19,7 @@
+ 
+ 
+ def is_low(stock: Stock) -> bool:
+-    return stock.count < stock.minimum
++    return stock.available < stock.minimum
+ 
+ 
+ def shelves_for(data: Data, stocks: list[Stock]) -> int:
+--- a/places/salzburg.py
++++ b/places/salzburg.py
+@@ -19,7 +19,7 @@
+ 
+ 
+ def is_low(stock: Stock) -> bool:
+-    return stock.count < stock.minimum
++    return stock.available < stock.minimum
+ 
+ 
+ def shelves_for(data: Data, stocks: list[Stock]) -> int:
+--- a/places/steyr.py
++++ b/places/steyr.py
+@@ -19,7 +19,7 @@
+ 
+ 
+ def is_low(stock: Stock) -> bool:
+-    return stock.count < stock.minimum
++    return stock.available < stock.minimum
+ 
+ 
+ def shelves_for(data: Data, stocks: list[Stock]) -> int:
+--- a/places/vienna.py
++++ b/places/vienna.py
+@@ -19,7 +19,7 @@
+ 
+ 
+ def is_low(stock: Stock) -> bool:
+-    return stock.count < stock.minimum
++    return stock.available < stock.minimum
+ 
+ 
+ def shelves_for(data: Data, stocks: list[Stock]) -> int:
+--- a/places/villach.py
++++ b/places/villach.py
+@@ -19,7 +19,7 @@
+ 
+ 
+ def is_low(stock: Stock) -> bool:
+-    return stock.count < stock.minimum
++    return stock.available < stock.minimum
+ 
+ 
+ def shelves_for(data: Data, stocks: list[Stock]) -> int:
+--- a/places/wels.py
++++ b/places/wels.py
+@@ -19,7 +19,7 @@
+ 
+ 
+ def is_low(stock: Stock) -> bool:
+-    return stock.count < stock.minimum
++    return stock.available < stock.minimum
+ 
+ 
+ def shelves_for(data: Data, stocks: list[Stock]) -> int:
+--- a/sales/austria.py
++++ b/sales/austria.py
+@@ -9,7 +9,7 @@
+ 
+ def net_of(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+-    return sum(pricing.line_total(line, customer) for line in order.lines)
++    return sum(pricing.line_total(line, customer, order.day) for line in order.lines)
+ 
+ 
+ def tax_for(customer: Customer, net: int) -> int:
+--- a/sales/belgium.py
++++ b/sales/belgium.py
+@@ -1,7 +1,7 @@
+ """Sales to customers in Belgium by product category. The argument is the first day to include, or empty."""
+ from dataclasses import dataclass
+ 
+-from core import dates, find, layout, numbers, pricing
++from core import dates, find, layout, numbers, pricing, selection
+ from core.model import Customer, Data, Line
+ 
+ 
+@@ -9,6 +9,7 @@
+ class Sale:
+     line: Line
+     buyer: Customer
++    day: int
+ 
+ 
+ def sales_since(data: Data, first: int) -> list[Sale]:
+@@ -16,8 +17,8 @@
+     sales = []
+     for order in data.orders:
+         buyer = find.customer_of(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Belgium" and order.day >= first:
+-            sales.extend(Sale(line, buyer) for line in order.lines)
++        if selection.sold(order) and buyer.country == "Belgium" and order.day >= first:
++            sales.extend(Sale(line, buyer, order.day) for line in order.lines)
+     return sales
+ 
+ 
+@@ -25,7 +26,7 @@
+     amount = 0
+     for sale in sales:
+         if find.product_of(data, sale.line.product).category == category:
+-            amount += pricing.line_total(sale.line, sale.buyer)
++            amount += pricing.line_total(sale.line, sale.buyer, sale.day)
+     return amount
+ 
+ 
+--- a/sales/croatia.py
++++ b/sales/croatia.py
+@@ -1,7 +1,7 @@
+ """Sales to customers in Croatia by product category. The argument is the first day to include, or empty."""
+ from dataclasses import dataclass
+ 
+-from core import dates, find, layout, numbers, pricing
++from core import dates, find, layout, numbers, pricing, selection
+ from core.model import Customer, Data, Line
+ 
+ 
+@@ -9,6 +9,7 @@
+ class Sale:
+     line: Line
+     buyer: Customer
++    day: int
+ 
+ 
+ def sales_since(data: Data, first: int) -> list[Sale]:
+@@ -16,8 +17,8 @@
+     sales = []
+     for order in data.orders:
+         buyer = find.customer_of(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Croatia" and order.day >= first:
+-            sales.extend(Sale(line, buyer) for line in order.lines)
++        if selection.sold(order) and buyer.country == "Croatia" and order.day >= first:
++            sales.extend(Sale(line, buyer, order.day) for line in order.lines)
+     return sales
+ 
+ 
+@@ -25,7 +26,7 @@
+     amount = 0
+     for sale in sales:
+         if find.product_of(data, sale.line.product).category == category:
+-            amount += pricing.line_total(sale.line, sale.buyer)
++            amount += pricing.line_total(sale.line, sale.buyer, sale.day)
+     return amount
+ 
+ 
+--- a/sales/denmark.py
++++ b/sales/denmark.py
+@@ -9,7 +9,7 @@
+ 
+ def net_of(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+-    return sum(pricing.line_total(line, customer) for line in order.lines)
++    return sum(pricing.line_total(line, customer, order.day) for line in order.lines)
+ 
+ 
+ def tax_for(customer: Customer, net: int) -> int:
+--- a/sales/finland.py
++++ b/sales/finland.py
+@@ -9,7 +9,7 @@
+ 
+ def net_of(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+-    return sum(pricing.line_total(line, customer) for line in order.lines)
++    return sum(pricing.line_total(line, customer, order.day) for line in order.lines)
+ 
+ 
+ def tax_for(customer: Customer, net: int) -> int:
+--- a/sales/france.py
++++ b/sales/france.py
+@@ -9,7 +9,7 @@
+ 
+ def net_of(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+-    return sum(pricing.line_total(line, customer) for line in order.lines)
++    return sum(pricing.line_total(line, customer, order.day) for line in order.lines)
+ 
+ 
+ def tax_for(customer: Customer, net: int) -> int:
+--- a/sales/germany.py
++++ b/sales/germany.py
+@@ -16,14 +16,14 @@
+     tax: int
+ 
+ 
+-def line_amounts(data: Data, line: Line, customer: Customer) -> Amounts:
+-    net = pricing.line_total(line, customer)
++def line_amounts(data: Data, line: Line, customer: Customer, day: int) -> Amounts:
++    net = pricing.line_total(line, customer, day)
+     rate = rate_of(find.product_of(data, line.product))
+     return Amounts(net, pricing.tax_of(net, rate))
+ 
+ 
+-def sum_of(data: Data, lines: list[Line], customer: Customer) -> Amounts:
+-    amounts = [line_amounts(data, line, customer) for line in lines]
++def sum_of(data: Data, lines: list[Line], customer: Customer, day: int) -> Amounts:
++    amounts = [line_amounts(data, line, customer, day) for line in lines]
+     return Amounts(sum(one.net for one in amounts), sum(one.tax for one in amounts))
+ 
+ 
+@@ -41,7 +41,7 @@
+         count = 0
+         for order in data.orders:
+             if order.customer == customer.id and selection.sold(order):
+-                total = sum_of(data, order.lines, customer)
++                total = sum_of(data, order.lines, customer, order.day)
+                 own = Amounts(own.net + total.net, own.tax + total.tax)
+                 count += 1
+         if count > 0:
+--- a/sales/greece.py
++++ b/sales/greece.py
+@@ -1,7 +1,7 @@
+ """Sales to customers in Greece by product category. The argument is the first day to include, or empty."""
+ from dataclasses import dataclass
+ 
+-from core import dates, find, layout, numbers, pricing
++from core import dates, find, layout, numbers, pricing, selection
+ from core.model import Customer, Data, Line
+ 
+ 
+@@ -9,6 +9,7 @@
+ class Sale:
+     line: Line
+     buyer: Customer
++    day: int
+ 
+ 
+ def sales_since(data: Data, first: int) -> list[Sale]:
+@@ -16,8 +17,8 @@
+     sales = []
+     for order in data.orders:
+         buyer = find.customer_of(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Greece" and order.day >= first:
+-            sales.extend(Sale(line, buyer) for line in order.lines)
++        if selection.sold(order) and buyer.country == "Greece" and order.day >= first:
++            sales.extend(Sale(line, buyer, order.day) for line in order.lines)
+     return sales
+ 
+ 
+@@ -25,7 +26,7 @@
+     amount = 0
+     for sale in sales:
+         if find.product_of(data, sale.line.product).category == category:
+-            amount += pricing.line_total(sale.line, sale.buyer)
++            amount += pricing.line_total(sale.line, sale.buyer, sale.day)
+     return amount
+ 
+ 
+--- a/sales/hungary.py
++++ b/sales/hungary.py
+@@ -16,14 +16,14 @@
+     tax: int
+ 
+ 
+-def line_amounts(data: Data, line: Line, customer: Customer) -> Amounts:
+-    net = pricing.line_total(line, customer)
++def line_amounts(data: Data, line: Line, customer: Customer, day: int) -> Amounts:
++    net = pricing.line_total(line, customer, day)
+     rate = rate_of(find.product_of(data, line.product))
+     return Amounts(net, pricing.tax_of(net, rate))
+ 
+ 
+-def sum_of(data: Data, lines: list[Line], customer: Customer) -> Amounts:
+-    amounts = [line_amounts(data, line, customer) for line in lines]
++def sum_of(data: Data, lines: list[Line], customer: Customer, day: int) -> Amounts:
++    amounts = [line_amounts(data, line, customer, day) for line in lines]
+     return Amounts(sum(one.net for one in amounts), sum(one.tax for one in amounts))
+ 
+ 
+@@ -41,7 +41,7 @@
+         count = 0
+         for order in data.orders:
+             if order.customer == customer.id and selection.sold(order):
+-                total = sum_of(data, order.lines, customer)
++                total = sum_of(data, order.lines, customer, order.day)
+                 own = Amounts(own.net + total.net, own.tax + total.tax)
+                 count += 1
+         if count > 0:
+--- a/sales/ireland.py
++++ b/sales/ireland.py
+@@ -9,7 +9,7 @@
+ 
+ def net_of(data: Data, order: Order) -> int:
+     customer = find.customer_of(data, order.customer)
+-    return sum(pricing.line_total(line, customer) for line in order.lines)
++    return sum(pricing.line_total(line, customer, order.day) for line in order.lines)
+ 
+ 
+ def tax_for(customer: Customer, net: int) -> int:
+--- a/sales/italy.py
++++ b/sales/italy.py
+@@ -1,7 +1,7 @@
+ """Sales to customers in Italy by product category. The argument is the first day to include, or empty."""
+ from dataclasses import dataclass
+ 
+-from core import dates, find, layout, numbers, pricing
++from core import dates, find, layout, numbers, pricing, selection
+ from core.model import Customer, Data, Line
+ 
+ 
+@@ -9,6 +9,7 @@
+ class Sale:
+     line: Line
+     buyer: Customer
++    day: int
+ 
+ 
+ def sales_since(data: Data, first: int) -> list[Sale]:
+@@ -16,8 +17,8 @@
+     sales = []
+     for order in data.orders:
+         buyer = find.customer_of(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Italy" and order.day >= first:
+-            sales.extend(Sale(line, buyer) for line in order.lines)
++        if selection.sold(order) and buyer.country == "Italy" and order.day >= first:
++            sales.extend(Sale(line, buyer, order.day) for line in order.lines)
+     return sales
+ 
+ 
+@@ -25,7 +26,7 @@
+     amount = 0
+     for sale in sales:
+         if find.product_of(data, sale.line.product).category == category:
+-            amount += pricing.line_total(sale.line, sale.buyer)
++            amount += pricing.line_total(sale.line, sale.buyer, sale.day)
+     return amount
+ 
+ 
+--- a/sales/norway.py
++++ b/sales/norway.py
+@@ -16,14 +16,14 @@
+     tax: int
+ 
+ 
+-def line_amounts(data: Data, line: Line, customer: Customer) -> Amounts:
+-    net = pricing.line_total(line, customer)
++def line_amounts(data: Data, line: Line, customer: Customer, day: int) -> Amounts:
++    net = pricing.line_total(line, customer, day)
+     rate = rate_of(find.product_of(data, line.product))
+     return Amounts(net, pricing.tax_of(net, rate))
+ 
+ 
+-def sum_of(data: Data, lines: list[Line], customer: Customer) -> Amounts:
+-    amounts = [line_amounts(data, line, customer) for line in lines]
++def sum_of(data: Data, lines: list[Line], customer: Customer, day: int) -> Amounts:
++    amounts = [line_amounts(data, line, customer, day) for line in lines]
+     return Amounts(sum(one.net for one in amounts), sum(one.tax for one in amounts))
+ 
+ 
+@@ -41,7 +41,7 @@
+         count = 0
+         for order in data.orders:
+             if order.customer == customer.id and selection.sold(order):
+-                total = sum_of(data, order.lines, customer)
++                total = sum_of(data, order.lines, customer, order.day)
+                 own = Amounts(own.net + total.net, own.tax + total.tax)
+                 count += 1
+         if count > 0:
+--- a/sales/poland.py
++++ b/sales/poland.py
+@@ -1,7 +1,7 @@
+ """Sales to customers in Poland by product category. The argument is the first day to include, or empty."""
+ from dataclasses import dataclass
+ 
+-from core import dates, find, layout, numbers, pricing
++from core import dates, find, layout, numbers, pricing, selection
+ from core.model import Customer, Data, Line
+ 
+ 
+@@ -9,6 +9,7 @@
+ class Sale:
+     line: Line
+     buyer: Customer
++    day: int
+ 
+ 
+ def sales_since(data: Data, first: int) -> list[Sale]:
+@@ -16,8 +17,8 @@
+     sales = []
+     for order in data.orders:
+         buyer = find.customer_of(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Poland" and order.day >= first:
+-            sales.extend(Sale(line, buyer) for line in order.lines)
++        if selection.sold(order) and buyer.country == "Poland" and order.day >= first:
++            sales.extend(Sale(line, buyer, order.day) for line in order.lines)
+     return sales
+ 
+ 
+@@ -25,7 +26,7 @@
+     amount = 0
+     for sale in sales:
+         if find.product_of(data, sale.line.product).category == category:
+-            amount += pricing.line_total(sale.line, sale.buyer)
++            amount += pricing.line_total(sale.line, sale.buyer, sale.day)
+     return amount
+ 
+ 
+--- a/sales/portugal.py
++++ b/sales/portugal.py
+@@ -16,14 +16,14 @@
+     tax: int
+ 
+ 
+-def line_amounts(data: Data, line: Line, customer: Customer) -> Amounts:
+-    net = pricing.line_total(line, customer)
++def line_amounts(data: Data, line: Line, customer: Customer, day: int) -> Amounts:
++    net = pricing.line_total(line, customer, day)
+     rate = rate_of(find.product_of(data, line.product))
+     return Amounts(net, pricing.tax_of(net, rate))
+ 
+ 
+-def sum_of(data: Data, lines: list[Line], customer: Customer) -> Amounts:
+-    amounts = [line_amounts(data, line, customer) for line in lines]
++def sum_of(data: Data, lines: list[Line], customer: Customer, day: int) -> Amounts:
++    amounts = [line_amounts(data, line, customer, day) for line in lines]
+     return Amounts(sum(one.net for one in amounts), sum(one.tax for one in amounts))
+ 
+ 
+@@ -41,7 +41,7 @@
+         count = 0
+         for order in data.orders:
+             if order.customer == customer.id and selection.sold(order):
+-                total = sum_of(data, order.lines, customer)
++                total = sum_of(data, order.lines, customer, order.day)
+                 own = Amounts(own.net + total.net, own.tax + total.tax)
+                 count += 1
+         if count > 0:
+--- a/sales/spain.py
++++ b/sales/spain.py
+@@ -16,14 +16,14 @@
+     tax: int
+ 
+ 
+-def line_amounts(data: Data, line: Line, customer: Customer) -> Amounts:
+-    net = pricing.line_total(line, customer)
++def line_amounts(data: Data, line: Line, customer: Customer, day: int) -> Amounts:
++    net = pricing.line_total(line, customer, day)
+     rate = rate_of(find.product_of(data, line.product))
+     return Amounts(net, pricing.tax_of(net, rate))
+ 
+ 
+-def sum_of(data: Data, lines: list[Line], customer: Customer) -> Amounts:
+-    amounts = [line_amounts(data, line, customer) for line in lines]
++def sum_of(data: Data, lines: list[Line], customer: Customer, day: int) -> Amounts:
++    amounts = [line_amounts(data, line, customer, day) for line in lines]
+     return Amounts(sum(one.net for one in amounts), sum(one.tax for one in amounts))
+ 
+ 
+@@ -41,7 +41,7 @@
+         count = 0
+         for order in data.orders:
+             if order.customer == customer.id and selection.sold(order):
+-                total = sum_of(data, order.lines, customer)
++                total = sum_of(data, order.lines, customer, order.day)
+                 own = Amounts(own.net + total.net, own.tax + total.tax)
+                 count += 1
+         if count > 0:
+--- a/suppliers/adler.py
++++ b/suppliers/adler.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Adler sends at least 1 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 2 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 2 - stock.available, pack)
+     return max(packs, 1) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 7 < stock.minimum * days
++    return stock.available * 7 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/brunner.py
++++ b/suppliers/brunner.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Brunner sends at least 2 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 3 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 3 - stock.available, pack)
+     return max(packs, 2) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 8 < stock.minimum * days
++    return stock.available * 8 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/castor.py
++++ b/suppliers/castor.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Castor sends at least 3 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 2 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 2 - stock.available, pack)
+     return max(packs, 3) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 9 < stock.minimum * days
++    return stock.available * 9 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/dorn.py
++++ b/suppliers/dorn.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Dorn sends at least 1 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 3 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 3 - stock.available, pack)
+     return max(packs, 1) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 10 < stock.minimum * days
++    return stock.available * 10 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/eiger.py
++++ b/suppliers/eiger.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Eiger sends at least 2 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 2 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 2 - stock.available, pack)
+     return max(packs, 2) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 11 < stock.minimum * days
++    return stock.available * 11 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/falk.py
++++ b/suppliers/falk.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Falk sends at least 3 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 3 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 3 - stock.available, pack)
+     return max(packs, 3) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 12 < stock.minimum * days
++    return stock.available * 12 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/gruber.py
++++ b/suppliers/gruber.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Gruber sends at least 1 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 2 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 2 - stock.available, pack)
+     return max(packs, 1) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 13 < stock.minimum * days
++    return stock.available * 13 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/hofer.py
++++ b/suppliers/hofer.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Hofer sends at least 2 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 3 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 3 - stock.available, pack)
+     return max(packs, 2) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 14 < stock.minimum * days
++    return stock.available * 14 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/iris.py
++++ b/suppliers/iris.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Iris sends at least 3 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 2 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 2 - stock.available, pack)
+     return max(packs, 3) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 15 < stock.minimum * days
++    return stock.available * 15 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/suppliers/jasper.py
++++ b/suppliers/jasper.py
+@@ -5,9 +5,9 @@
+ 
+ def needed_for(stock: Stock, pack: int) -> int:
+     """Pieces to order, in full packs. Jasper sends at least 1 packs."""
+-    if stock.count >= stock.minimum:
++    if stock.available >= stock.minimum:
+         return 0
+-    packs = numbers.packs(stock.minimum * 3 - stock.count, pack)
++    packs = numbers.packs(stock.minimum * 3 - stock.available, pack)
+     return max(packs, 1) * pack
+ 
+ 
+@@ -17,7 +17,7 @@
+ 
+ 
+ def is_urgent(stock: Stock, days: int) -> bool:
+-    return stock.count * 16 < stock.minimum * days
++    return stock.available * 16 < stock.minimum * days
+ 
+ 
+ def report(data: Data, argument: str) -> str:
+--- a/top/customers.py
++++ b/top/customers.py
+@@ -0,0 +1,28 @@
++"""The customers with the highest sales. The argument is the number of customers to list, 5 when it is empty."""
++from core import find, layout, numbers, pricing, ranking, selection
++from core.model import Customer, Data
++
++
++def sales_of(data: Data, customer: Customer) -> tuple[int, int]:
++    """What a customer pays for the orders that count as sales, and how many orders that is."""
++    amount = count = 0
++    for order in data.orders:
++        if order.customer == customer.id and selection.sold(order):
++            amount += pricing.order_total(order, customer)
++            count += 1
++    return amount, count
++
++
++def report(data: Data, argument: str) -> str:
++    count = numbers.int_or(argument, 5)
++    entries = []
++    for customer in data.customers:
++        amount, orders = sales_of(data, customer)
++        if orders > 0:
++            entries.append(ranking.Entry(customer.name, amount))
++    shown = ranking.top(entries, count)
++    rows = [layout.title("Top customers")]
++    for entry in shown:
++        rows.append(layout.row(entry.name, layout.money(entry.amount)))
++    rows.append(layout.row("Together", layout.money(sum(entry.amount for entry in shown))))
++    return layout.page(rows)
+--- a/top/index.py
++++ b/top/index.py
+@@ -0,0 +1,12 @@
++"""The top commands."""
++from core.model import Data
++from top import customers
++
++COMMANDS = {
++    "top-customers": customers.report,
++}
++
++
++def run(data: Data, command: str, argument: str) -> str:
++    report = COMMANDS.get(command)
++    return report(data, argument) if report else "unknown command " + command

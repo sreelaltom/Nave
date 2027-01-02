@@ -1,0 +1,40 @@
+import "model.nave" as model
+
+# The customer with this id, or one named unknown.
+export unit CustomerOf
+    data: model.Data
+    id: Int
+    out model.Customer
+    for customer in data.customers
+        if customer.id == id
+            => customer
+        end
+    end
+    => model.Customer(0, "unknown", "private", "", "", 0, <<||0, >>0)
+end
+
+# The product with this id, or one named unknown.
+export unit ProductOf
+    data: model.Data
+    id: Text
+    out model.Product
+    for product in data.products
+        if product.id == id
+            => product
+        end
+    end
+    => model.Product(id, "unknown", "", 0, 0, 0)
+end
+
+# The supplier with this name, or one without products.
+export unit SupplierNamed
+    data: model.Data
+    name: Text
+    out model.Supplier
+    for supplier in data.suppliers
+        if supplier.name == name
+            => supplier
+        end
+    end
+    => model.Supplier(0, name, 0, 1)
+end

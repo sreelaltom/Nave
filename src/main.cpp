@@ -1699,6 +1699,26 @@ string uses_json(const Unit &u) {
     for (const auto &name : u.uses) text += (text.empty() ? "" : ",") + json_string(name);
     return text.empty() ? "" : ",\"capabilities\":[" + text + "]";
 }
+// One line per unit, without the standard library, as an overview of a program.
+void overview(const Program &p) {
+    size_t shown = p.modules.files.size();
+    std::map<size_t,vector<string>> units;
+    for (const auto &item : p.order)
+        if (!p.units.at(item).generated) units[p.modules.owners.at(p.units.at(item).line-1)].push_back(item);
+    for (const auto &entry : units) {
+        const Module &module = p.modules.files[entry.first];
+        if (entry.first && module.path.parent_path().filename() == "std") continue;
+        std::cout << (shown == p.modules.files.size() ? "" : "\n") << "# " << module.display << "\n";
+        shown = entry.first;
+        for (const auto &item : entry.second) {
+            const Unit &u = p.units.at(item);
+            std::cout << p.modules.local_name(entry.first,item) << "(";
+            for (size_t i=0; i<u.inputs.size(); ++i)
+                std::cout << (i ? ", " : "") << u.inputs[i].first << ": " << p.modules.local_type(entry.first,u.inputs[i].second);
+            std::cout << ") " << uses_text(u) << "out " << p.modules.local_type(entry.first,u.output) << "\n";
+        }
+    }
+}
 void context(const Program &p, string name, bool deps, bool source, bool json, bool compact) {
     vector<string> names;
     for (const auto &item : name.empty() ? p.order : vector<string>{name})
@@ -2321,15 +2341,23 @@ int main(int argc, char **argv) {
                         throw Error("--edit requires --unit and can only be combined with --json");
                     string found = program.modules.select(selected);
                     if (!program.units.count(found) && !program.records.count(found)) {
-                        string other = program.modules.elsewhere(selected);
-                        // A declaration that could not be read has its own message.
-                        if (other.empty() && !problems.empty()) fail_with_problems();
-                        throw Error("unknown unit or record " + selected + (other.empty() ? "" : ", use " + other));
+                        const auto others = program.modules.elsewhere(selected);
+                        // A name that only one file declares needs no path.
+                        if (others.size() == 1) found = program.modules.select(others[0]);
+                        if (!program.units.count(found) && !program.records.count(found)) {
+                            // A declaration that could not be read has its own message.
+                            if (others.empty() && !problems.empty()) fail_with_problems();
+                            string hint;
+                            for (size_t i=0; i<others.size() && i<5; ++i) hint += (i ? " or " : ", use ") + others[i];
+                            if (others.size() > 5) hint += " or one of " + std::to_string(others.size()-5) + " more";
+                            throw Error("unknown unit or record " + selected + hint);
+                        }
                     }
                     selected = found;
                     edit_context(program,selected,json); return 0;
                 }
                 if (compact && (!source || json)) throw Error("--compact requires --source and cannot be combined with --json");
+                if (selected.empty() && !deps && !source && !json) { overview(program); return 0; }
                 string requested = selected;
                 if (!selected.empty()) selected = program.modules.resolve_root(selected);
                 if (!selected.empty() && !program.units.count(selected)) throw Error("unknown unit " + requested);

@@ -1,0 +1,75 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+
+# Sales in @Month@ in three parts of the month. The argument is a country, or empty for all.
+
+record Part
+    label: Text
+    first: Int
+    last: Int
+end
+
+unit Parts
+    out List[Part]
+    let start = dates.Day("@first@")
+    let early = Part("Days 1 to 10", start, start + 9)
+    let middle = Part("Days 11 to 20", start + 10, start + 19)
+    => [early, middle, Part("Days 21 to the end", start + 20, dates.Day("@last@"))]
+end
+
+unit Income
+    data: model.Data
+    part: Part
+    country: Text
+    out Int
+    var income = 0
+    for order in data.orders
+        let customer = find.CustomerOf(data, order.customer)
+        let counts = order.status == "open" or order.status == "sent"
+        if counts and dates.Between(order.day, part.first, part.last) and (country == "" or country == customer.country)
+            set income = income + pricing.OrderTotal(order, customer)
+        end
+    end
+    => income
+end
+
+# Money that was paid for orders of a part, whatever their state.
+unit Received
+    data: model.Data
+    part: Part
+    country: Text
+    out Int
+    var received = 0
+    for order in data.orders
+        if dates.Between(order.day, part.first, part.last) and (country == "" or country == find.CustomerOf(data, order.customer).country)
+            set received = received + order.paid
+        end
+    end
+    => received
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    var rows = [layout.Title("Sales in @Month@ by part")]
+    var income = 0
+    var received = 0
+    for part in Parts()
+        let own = Income(data, part, argument)
+        set rows = append(rows, layout.Row(part.label, layout.Money(own)))
+        set income = income + own
+        set received = received + Received(data, part, argument)
+    end
+    set rows = append(rows, layout.Row("Sales", layout.Money(income)))
+    set rows = append(rows, layout.Row("Received", layout.Money(received)))
+    set rows = append(rows, layout.Row("Tax reserve", layout.Money(pricing.TaxOf(income, @tax@))))
+    if numbers.Share(received, income) < @alarm@
+        set rows = append(rows, "Less than @alarm@ percent was paid")
+    end
+    => layout.Page(rows)
+end

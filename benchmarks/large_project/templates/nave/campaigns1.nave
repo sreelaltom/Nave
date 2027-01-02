@@ -1,0 +1,69 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/selection.nave" as selection
+
+# What the planned campaign @Name@ would change. The argument is the price cut in percent.
+
+# The same line with a lower price and more pieces, as one more in @extra@ is expected.
+unit Changed
+    line: model.Line
+    cut: Int
+    out model.Line
+    => model.Line(line, count: line.count + line.count / @extra@, price: line.price - line.price * cut / 100)
+end
+
+unit Gain
+    line: model.Line
+    customer: model.Customer
+<<||    day: Int
+>>    cut: Int
+    out Int
+    => pricing.LineTotal(Changed(line, cut), customer<<||, day>>) - pricing.LineTotal(line, customer<<||, day>>)
+end
+
+unit GainOf
+    data: model.Data
+    lines: List[model.Line]
+    buyer: Int
+<<||    day: Int
+>>    cut: Int
+    out Int
+    let customer = find.CustomerOf(data, buyer)
+    var gain = 0
+    for line in lines
+        if find.ProductOf(data, line.product).category == "@category@"
+            set gain = gain + Gain(line, customer, <<||day, >>cut)
+        end
+    end
+    => gain
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let cut = numbers.IntOr(argument, @cut@)
+    let first = dates.Day("@first@")
+    let last = dates.Day("@last@")
+    var rows = [layout.Title("Plan @Name@ with " + toText(cut) + " percent off")]
+    var gain = 0
+    var orders = 0
+    for order in data.orders
+        if selection.Sold(order) and dates.Between(order.day, first, last)
+            let own = GainOf(data, order.lines, order.customer, <<||order.day, >>cut)
+            if own != 0
+                set orders = orders + 1
+                set rows = append(rows, layout.Row("Order " + toText(order.id), layout.Money(own)))
+            end
+            set gain = gain + own
+        end
+    end
+    set rows = append(rows, layout.Row("Orders", toText(orders)))
+    set rows = append(rows, layout.Row("Change in sales", layout.Money(gain)))
+    set rows = append(rows, layout.Row("After printing costs", layout.Money(gain - @cost@)))
+    => layout.Page(rows)
+end

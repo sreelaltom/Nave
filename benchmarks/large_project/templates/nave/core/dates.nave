@@ -1,0 +1,25 @@
+import "../std/text.nave" as text
+import "../std/time.nave" as time
+
+# The day number of a text such as 2026-01-31, or 0 when it is not a date.
+export unit Day
+    value: Text
+    out Int
+    let moment = time.ParseMoment(value)
+    => moment.value / 86400000
+end
+
+# A day number as a text such as 2026-01-31.
+export unit Show
+    day: Int
+    out Text
+    => text.Slice(time.FormatMoment(day * 86400000), 0, 10)
+end
+
+export unit Between
+    day: Int
+    first: Int
+    last: Int
+    out Bool
+    => day >= first and day <= last
+end

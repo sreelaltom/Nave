@@ -1,0 +1,139 @@
+{
+  "date": "2027-01-02",
+  "models": [
+    "Claude Sonnet 5.6",
+    "Claude Haiku 5.5"
+  ],
+  "checks": 653,
+  "program": {
+    "nave": {
+      "files": 119,
+      "lines": 8036,
+      "bytes": 237834
+    },
+    "python": {
+      "files": 119,
+      "lines": 4941,
+      "bytes": 182799
+    }
+  },
+  "commands": {
+    "check_seconds": 0.08,
+    "overview_bytes_before": 126533,
+    "overview_bytes": 26760,
+    "line_total_edit_context_bytes": 5038,
+    "stock_edit_context_bytes": 16320,
+    "nave_run_seconds": 0.42
+  },
+  "loading_seconds": {
+    "note": "one command that only loads the data, by size of orders",
+    "nave": {
+      "260": 0.33,
+      "520": 1.16,
+      "1040": 4.45
+    },
+    "python": {
+      "260": 0.1,
+      "520": 0.1,
+      "1040": 0.1
+    }
+  },
+  "runs": {
+    "sonnet-nave-1": {
+      "checks_passed": 653,
+      "setup_tokens": 37824,
+      "work_tokens": 78978,
+      "output_tokens": 13295,
+      "requests": 15,
+      "tool_calls": 18,
+      "command_output_characters": 152875,
+      "seconds": 673,
+      "seconds_waiting_for_commands": 591,
+      "used_edit_context": false
+    },
+    "sonnet-nave-2": {
+      "checks_passed": 653,
+      "setup_tokens": 37824,
+      "work_tokens": 82079,
+      "output_tokens": 13782,
+      "requests": 12,
+      "tool_calls": 18,
+      "command_output_characters": 157064,
+      "seconds": 386,
+      "seconds_waiting_for_commands": 314,
+      "used_edit_context": false
+    },
+    "haiku-nave-1": {
+      "checks_passed": 653,
+      "setup_tokens": 37844,
+      "work_tokens": 94579,
+      "output_tokens": 35052,
+      "requests": 34,
+      "tool_calls": 35,
+      "command_output_characters": 137996,
+      "seconds": 233,
+      "seconds_waiting_for_commands": 79,
+      "used_edit_context": true
+    },
+    "haiku-nave-2": {
+      "checks_passed": 653,
+      "setup_tokens": 37844,
+      "work_tokens": 93783,
+      "output_tokens": 36197,
+      "requests": 34,
+      "tool_calls": 34,
+      "command_output_characters": 130182,
+      "seconds": 281,
+      "seconds_waiting_for_commands": 122,
+      "used_edit_context": false
+    },
+    "sonnet-python-1": {
+      "checks_passed": 653,
+      "setup_tokens": 37671,
+      "work_tokens": 62751,
+      "output_tokens": 11643,
+      "requests": 10,
+      "tool_calls": 13,
+      "command_output_characters": 119335,
+      "seconds": 590,
+      "seconds_waiting_for_commands": 520,
+      "used_edit_context": false
+    },
+    "sonnet-python-2": {
+      "checks_passed": 653,
+      "setup_tokens": 37671,
+      "work_tokens": 60803,
+      "output_tokens": 11847,
+      "requests": 8,
+      "tool_calls": 13,
+      "command_output_characters": 118656,
+      "seconds": 100,
+      "seconds_waiting_for_commands": 35,
+      "used_edit_context": false
+    },
+    "haiku-python-1": {
+      "checks_passed": 653,
+      "setup_tokens": 37691,
+      "work_tokens": 93461,
+      "output_tokens": 38397,
+      "requests": 27,
+      "tool_calls": 27,
+      "command_output_characters": 127878,
+      "seconds": 280,
+      "seconds_waiting_for_commands": 119,
+      "used_edit_context": false
+    },
+    "haiku-python-2": {
+      "checks_passed": 653,
+      "setup_tokens": 37691,
+      "work_tokens": 87345,
+      "output_tokens": 33838,
+      "requests": 21,
+      "tool_calls": 21,
+      "command_output_characters": 129193,
+      "seconds": 151,
+      "seconds_waiting_for_commands": 9,
+      "used_edit_context": false
+    }
+  }
+}
