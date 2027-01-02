@@ -508,9 +508,12 @@ In the examples, `document` is the parsed value of `{"a": {"b": [1, 2.5, true, "
 | `Member(document, position, name)` | Position of a named value in an object. The last one counts when a name repeats | `json.Member(document, 0, "z")` | `{present: false, value: 0}` |
 | `Children(document, position)` | Positions of the values directly in an object or array | `json.Children(document, 2)` | `[3, 4, 5, 6]` |
 | `Write(document, position)` | JSON for a value, without spaces | `json.Write(document, 2)` | `[1,2.5,true,"x"]` |
+| `Raw(json)` | A record that [`toJson`](language.md#records-as-json) inserts unchanged, for finished JSON | `toJson(a: json.Raw("[1]"))` | `{"a":[1]}` |
 | `Quote(value)` | JSON for a Text | `json.Quote("a\tb")` | `"a\tb"` |
 | `Object(fields)` | JSON for an object. Each `Field` has a name and a value that is already JSON | `json.Object([json.Field("n", "1")])` | `{"n":1}` |
 | `Array(values)` | JSON for an array of values that are already JSON | `json.Array(["1", json.Quote("a")])` | `[1,"a"]` |
+
+To write JSON, use [`toJson`](language.md#records-as-json). `Object` and `Array` are for names that are only known while the program runs.
 
 Names that contain a dot cannot be used in a path, so use `Member` for them. Each lookup searches the document, so visit long arrays with `Children`. After a failed `Parse`, lookups find nothing. Keep amounts of money as JSON texts, or read the number as written from the node's `value` and pass it to `exact.Parse`. A null character, written `\u0000`, is an error because Text cannot hold it.
 
@@ -526,10 +529,10 @@ unit Main
     var total = 0
     for item in json.Children(document, items.value)
         let name = json.Member(document, item, "name")
-        set names = append(names, json.Write(document, name.value))
+        set names = append(names, document.nodes[name.value].value)
     end
     let count = json.IntAt(document, "items.1.count")
-    => json.Object([json.Field("names", json.Array(names)), json.Field("last", toText(count.value))])
+    => toJson(names: names, last: count.value)
 end
 ```
 
@@ -541,7 +544,7 @@ end
 
 Opens [SQLite](https://www.sqlite.org) database files. The computer that runs the program needs the library `libsqlite3.so.0`, which is the package `libsqlite3-0` on Debian and Ubuntu. Programs that do not open a database do not need it.
 
-Write a `?` in the SQL for each value, and give the values in a list. Never join text from outside into the SQL, as it could change the statement. Values are made with the `Of` units.
+Write a `?` in the SQL for each value, and give the values in a list. Never join text from outside into the SQL, as it could change the statement. A Text, Int, Decimal or Bool can stand where a `Value` is expected, as in `[name, 5]`. An optional value such as `core.MaybeText` becomes its value or null. The `Of` units make the same values by name.
 
 | Record | Fields |
 | --- | --- |
@@ -557,8 +560,8 @@ Write a `?` in the SQL for each value, and give the values in a list. Never join
 | `Script(database, sql)` | Runs one or more statements without values, such as `CREATE TABLE` | `sqlite.Script(opened.value, "CREATE TABLE notes (name TEXT)")` | `{ok: true, value: true, error: }` |
 | `Begin(database)` | Starts a transaction, whose changes are stored together | `sqlite.Begin(opened.value)` | `{ok: true, value: true, error: }` |
 | `Finish(database, keep)` | Stores the changes since `Begin` when `keep` is true. Undoes them when it is false or storing fails. Without a `Begin` it gives an error | `sqlite.Finish(opened.value, true)` | `{ok: false, value: false, error: cannot commit - no transaction is active}` |
-| `Run(database, sql, values)` | Runs one statement and gives the number of rows it changed | `sqlite.Run(opened.value, "UPDATE items SET price = ?", [sqlite.OfInt(3)])` | `{ok: true, value: 1, error: }` |
-| `Query(database, sql, values)` | Runs one statement and gives all its rows, as a `ResultRows` with a `List[Row]` value | `sqlite.Query(opened.value, "SELECT price FROM items WHERE name = ?", [sqlite.OfText("Jam")])` | `{ok: true, value: [], error: }` |
+| `Run(database, sql, values)` | Runs one statement and gives the number of rows it changed | `sqlite.Run(opened.value, "UPDATE items SET price = ?", [3])` | `{ok: true, value: 1, error: }` |
+| `Query(database, sql, values)` | Runs one statement and gives all its rows, as a `ResultRows` with a `List[Row]` value | `sqlite.Query(opened.value, "SELECT price FROM items WHERE name = ?", ["Jam"])` | `{ok: true, value: [], error: }` |
 | `LastId(database)` | The id of the row that was inserted last, or 0 | `sqlite.LastId(opened.value)` | `1` |
 | `TextOf(row, column)` | A text. Another kind or an unknown column is an error | `sqlite.TextOf(row, "name")` | `{ok: true, value: Tea, error: }` |
 | `IntOf(row, column)` | An Int | `sqlite.IntOf(row, "price")` | `{ok: false, value: 0, error: price is decimal, not int}` |
@@ -586,8 +589,8 @@ unit Change
     amount: Int
     uses files
     out core.ResultInt
-    do try sqlite.Run(database, "UPDATE stock SET count = count + ? WHERE name = ?", [sqlite.OfInt(amount), sqlite.OfText(target)])
-    => sqlite.Run(database, "UPDATE stock SET count = count - ? WHERE name = ?", [sqlite.OfInt(amount), sqlite.OfText(source)])
+    do try sqlite.Run(database, "UPDATE stock SET count = count + ? WHERE name = ?", [amount, target])
+    => sqlite.Run(database, "UPDATE stock SET count = count - ? WHERE name = ?", [amount, source])
 end
 
 # Both changes are stored, or none.
@@ -605,6 +608,11 @@ unit Move
     => "moved " + toText(amount)
 end
 
+record Stock
+    name: Text
+    count: Int
+end
+
 unit Main
     uses files
     out Text
@@ -614,9 +622,9 @@ unit Main
     let first = Move(database, "store", "shop", 4)
     let second = Move(database, "store", "shop", 40)
     set lines = append(append(lines, first), second)
-    let rows = sqlite.Query(database, "SELECT name, count FROM stock ORDER BY name", List[sqlite.Value]())
-    for row in rows.value
-        set lines = append(lines, sqlite.TextOf(row, "name").value + " " + toText(sqlite.IntOf(row, "count").value))
+    let rows = try sqlite.Query(database, "SELECT name, count FROM stock ORDER BY name", []) else error
+    for stock in List[Stock](rows)
+        set lines = append(lines, stock.name + " " + toText(stock.count))
     end
     => joinText(lines, "\n")
 end
@@ -628,6 +636,21 @@ nothing moved. CHECK constraint failed: count >= 0
 shop 9
 store 5
 ```
+
+### Rows as records
+
+Call a record with a row to read each field from the column of the same name, or a list type with all rows.
+
+| Expression | Result |
+| --- | --- |
+| `Stock(row)` | A `Stock` |
+| `Stock(row, count: 0)` | A `Stock` whose `count` is not read |
+| `List[Stock](rows)` | A `List[Stock]` from a `List[Row]` |
+| `List[Text](rows)` | The texts of rows that have one column |
+
+Fields can be Text, Int, Decimal, Bool, or a record such as `core.MaybeText`, which is absent when the column is null. Name all others. A missing column, or a column of another kind, stops the program with a message such as `nave: main.nave:12: column count is null, not int`, because the statement and the record do not fit together. Declare columns `NOT NULL`, use a `Maybe` record, or read a doubtful column with `IntOf` and its like.
+
+### Details
 
 - Each statement outside a transaction is stored by itself, which is slow for many changes. Put those between `Begin` and `Finish`. Keep the changes in a unit of their own, as above, so that a `try` in it cannot leave the transaction open.
 - `Query` keeps all rows in memory. Use `LIMIT` for large tables.

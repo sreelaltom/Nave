@@ -82,8 +82,8 @@ bool identifier(const string &s) {
     if (s.empty() || !ident_start(s[0])) return false;
     return std::all_of(s.begin(), s.end(), ident_char);
 }
-const std::set<string> reserved = {"unit","out","end","let","if","else","uses","try",
-                                  "true","false","not","and","or","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","splitText","append","toText","toInt","import","export","as"};
+const std::set<string> reserved = {"unit","out","end","let","if","else","uses","try","fail",
+                                  "true","false","not","and","or","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","splitText","append","toText","toInt","toJson","import","export","as"};
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
 }
@@ -175,6 +175,8 @@ struct Unit {
     vector<std::pair<string,string>> inputs;
     vector<Stmt> body;
     std::set<string> deps, type_deps;
+    std::set<string> implied; // Units that conversions call, which the source does not name.
+    bool generated = false;   // Made by the compiler, without source.
     bool needs_runtime = false;
     bool broken = false; // A mistake in the contract was reported.
     bool failed = false; // The body could not be checked to its end.
@@ -185,6 +187,8 @@ int operation_part(const Unit &u) {
     return u.uses == vector<string>{"network"} ? 1 : u.code.symbol.rfind("db_",0) == 0 ? 2 : 0;
 }
 #include "modules.hpp"
+struct Program;
+string empty_value(const string &type, const Program &p);
 struct Program {
     vector<string> source;
     vector<Line> lines;
@@ -256,6 +260,7 @@ struct Program {
         else if (word == "break" || word == "continue") hint = "there is no " + word + ", use if, or return from a separate unit";
         else if (word == "elif" || word == "elseif" || word == "elsif") hint = "use else if instead of " + word;
         else if (word == "return") hint = "use => to return a value";
+        else if (word == "fail") hint = "use => fail to return a failure";
         else if (word == "import") hint = "imports must precede declarations";
         else if (word == "uses") hint = "uses must come after the inputs and before out";
         else if (word == "from") hint = "a from line must be the only statement of a unit";
@@ -500,6 +505,140 @@ struct Program {
             if (!u.broken) require(u.output,u.line,u.broken);
         }
     }
+    // The module that declares a record, to find the units that convert it.
+    const Module *home(const string &record) const {
+        auto it = records.find(record);
+        return it == records.end() ? nullptr : &modules.files[modules.owners.at(it->second.line-1)];
+    }
+    // The exported unit of a module with these input types, or nullptr.
+    const Unit *exported(const Module *module, const string &name, const vector<string> &inputs) const {
+        if (!module || !module->exports.count(name)) return nullptr;
+        auto it = units.find(module->symbols.at(name));
+        if (it == units.end() || it->second.broken || !it->second.uses.empty() || it->second.inputs.size() != inputs.size()) return nullptr;
+        for (size_t i=0; i<inputs.size(); ++i) if (it->second.inputs[i].second != inputs[i]) return nullptr;
+        return &it->second;
+    }
+    // Rows are records whose module exports IntOf(row, column) and its like.
+    bool reads_rows(const string &type) const { return exported(home(type),"IntOf",{type,"Text"}) != nullptr; }
+    string generate(const string &name, vector<std::pair<string,string>> inputs, const string &output, vector<Stmt> body, int line) {
+        Unit &u = units[name];
+        u.name = name; u.output = output; u.inputs = std::move(inputs); u.body = std::move(body);
+        u.line = u.end = line;
+        u.generated = true;
+        order.push_back(name);
+        return name;
+    }
+    string generate_operation(const string &name, const string &operation, const string &output, int line) {
+        generate(name,{{"text","Text"}},output,{},line);
+        units.at(name).external = true;
+        units.at(name).code = {"nave","",operation};
+        return name;
+    }
+    static bool is_maybe(const Record &r) {
+        return r.fields.size() == 2 && r.fields[0] == std::make_pair(string("present"),string("Bool")) && r.fields[1].first == "value";
+    }
+    // The unit that turns a value into a record, such as OfInt for a database value.
+    string maker(const string &record, const string &given, int line) {
+        const Module *module = home(record);
+        if (primitive(given)) {
+            const Unit *u = exported(module,"Of" + given,{given});
+            return u && u->output == record ? u->name : "";
+        }
+        auto it = records.find(given);
+        if (it == records.end() || !is_maybe(it->second) || !primitive(it->second.fields[1].second)) return "";
+        const Unit *none = exported(module,"Null",{});
+        string inner = maker(record,it->second.fields[1].second,line), name = "__nave_m_of_" + record + "_" + given;
+        if (!none || none->output != record || inner.empty() || units.count(name)) return units.count(name) ? name : "";
+        return generate(name,{{"given",given}},record,
+            {{"if","","given.present",line,{{"return","",inner + "(given.value)",line,{},{}}},{}},{"return","",none->name + "()",line,{},{}}},line);
+    }
+    string stopper(int line) {
+        const string name = "__nave_m_stop";
+        return units.count(name) ? name : generate_operation(name,"stop","Bool",line);
+    }
+    // Reads one column or stops the program. An empty result means that no column holds the type.
+    string column_reader(const string &type, const string &row, int line) {
+        const string name = "__nave_m_column_" + type + "_" + row;
+        if (units.count(name)) return name;
+        const Module *module = home(row);
+        auto it = records.find(type);
+        if (it != records.end() && is_maybe(it->second)) {
+            const Unit *null = exported(module,"IsNull",{row,"Text"});
+            string inner = column_reader(it->second.fields[1].second,row,line);
+            if (!null || inner.empty()) return "";
+            return generate(name,{{"row",row},{"column","Text"},{"place","Text"}},type,
+                {{"if","",null->name + "(row, column)",line,{{"return","",empty_value(type,*this),line,{},{}}},{}},
+                 {"return","",type + "(true, " + inner + "(row, column, place))",line,{},{}}},line);
+        }
+        const Unit *reader = primitive(type) ? exported(module,type + "Of",{row,"Text"}) : nullptr;
+        if (!reader) return "";
+        return generate(name,{{"row",row},{"column","Text"},{"place","Text"}},type,
+            {{"let","found",reader->name + "(row, column)",line,{},{}},
+             {"if","","not found.ok",line,{{"let","stopped",stopper(line) + "(place + \": column \" + found.error)",line,{},{}}},{}},
+             {"return","","found.value",line,{},{}}},line);
+    }
+    // A unit that makes a record from a row. Its inputs are the row, the place for messages and the named fields.
+    string row_reader(const string &type, const string &row, const vector<string> &named, int line) {
+        string name = "__nave_m_row_" + type + "_" + row, values;
+        for (const auto &field : named) name += "__" + field;
+        vector<std::pair<string,string>> inputs{{"__nave_row",row},{"__nave_place","Text"}};
+        const auto &fields = records.at(type).fields;
+        for (const auto &field : named)
+            for (const auto &item : fields) if (item.first == field) inputs.push_back(item);
+        for (const auto &field : fields) {
+            values += (values.empty() ? "" : ", ") + field.first + ": ";
+            if (std::find(named.begin(),named.end(),field.first) != named.end()) { values += field.first; continue; }
+            string reader = column_reader(field.second,row,line);
+            if (reader.empty()) fail(line,"no column can hold " + field.second + ", so name the field: " + type + "(row, " + field.first + ": ...)");
+            values += reader + "(__nave_row, \"" + field.first + "\", __nave_place)";
+        }
+        if (units.count(name)) return name;
+        return generate(name,inputs,type,{{"return","",type + "(" + values + ")",line,{},{}}},line);
+    }
+    string rows_reader(const string &type, const string &row, int line) {
+        const string name = "__nave_m_rows_" + mangle(type) + "_" + row;
+        if (units.count(name)) return name;
+        string one;
+        vector<Stmt> loop;
+        if (records.count(type) && !is_maybe(records.at(type))) one = row_reader(type,row,{},line) + "(row, place)";
+        else {
+            string reader = column_reader(type,row,line);
+            if (reader.empty()) fail(line,"no column can hold " + type);
+            loop.push_back({"if","","size(row.columns) != 1",line,{{"let","stopped",stopper(line)
+                + "(place + \": the rows need one column, not \" + toText(size(row.columns)))",line,{},{}}},{}});
+            one = reader + "(row, row.columns[0], place)";
+        }
+        loop.push_back({"set","made","append(made, " + one + ")",line,{},{}});
+        return generate(name,{{"rows","List[" + row + "]"},{"place","Text"}},"List[" + type + "]",
+            {{"var","made","List[" + type + "]()",line,{},{}},{"for","row","rows",line,loop,{}},{"return","","made",line,{},{}}},line);
+    }
+    // A unit that writes a value of the type as JSON.
+    string json_writer(const string &type, int line) {
+        const string name = "__nave_m_json_" + mangle(type);
+        if (units.count(name)) return name;
+        if (type == "Text") return generate_operation(name,"quote_json","Text",line);
+        vector<Stmt> body;
+        auto give = [&](const string &value) { return Stmt{"return","",value,line,{},{}}; };
+        if (type == "Decimal") {
+            // JSON has no infinity and no NaN.
+            body = {{"if","","value - value == 0",line,{give("toText(value)")},{}},give("\"null\"")};
+        } else if (list_type(type)) {
+            body = {{"var","parts","List[Text]()",line,{},{}},
+                    {"for","item","value",line,{{"set","parts","append(parts, toJson(item))",line,{},{}}},{}},
+                    give("\"[\" + joinText(parts, \",\") + \"]\"")};
+        } else {
+            const Record &r = records.at(type);
+            if (r.fields.size() == 1 && r.fields[0] == std::make_pair(string("json"),string("Text"))) body = {give("value.json")};
+            else if (is_maybe(r)) body = {{"if","","value.present",line,{give("toJson(value.value)")},{}},give("\"null\"")};
+            else {
+                string parts;
+                for (const auto &field : r.fields)
+                    parts += string(parts.empty() ? "\"{" : ", \",") + "\\\"" + field.first + "\\\":\", toJson(value." + field.first + ")";
+                body = {give("joinText([" + parts + ", \"}\"], \"\")")};
+            }
+        }
+        return generate(name,{{"value",type}},"Text",body,line);
+    }
     // The line of an input or field, which starts with its name.
     int declared_at(int line, const string &name) const {
         for (size_t n = line; n < source.size(); ++n) {
@@ -521,7 +660,12 @@ struct Value {
     vector<Op> ir = {};
     bool again = false;          // A call of the unit itself, with these inputs.
     vector<string> inputs = {};
+    bool literal = false;        // A list written as [a, b], with these items.
+    vector<Value> items = {};
 };
+// The types of list literals that only get a type where one is expected.
+const string empty_list = "an empty list";
+bool untyped(const string &type) { return type == empty_list || type.rfind("a list of ",0) == 0; }
 vector<Op> unary_ir(const Value &v, const string &op) {
     if (v.ir.empty()) return {};
     auto ir = v.ir;
@@ -580,6 +724,24 @@ string uses_text(const Unit &u) {
     string text;
     for (const auto &name : u.uses) text += (text.empty() ? "uses " : ", ") + name;
     return text.empty() ? "" : text + " ";
+}
+// The value of a type that holds nothing, as an expression.
+string empty_value(const string &type, const Program &p) {
+    if (type == "Text") return "\"\"";
+    if (type == "Bool") return "false";
+    if (primitive(type)) return "0";
+    if (list_type(type)) return type + "()";
+    string values;
+    for (const auto &field : p.records.at(type).fields)
+        values += (values.empty() ? "" : ", ") + empty_value(field.second,p);
+    return type + "(" + values + ")";
+}
+bool has_field(const Program &p, const string &type, const string &name, const string &wanted) {
+    auto record = p.records.find(type);
+    if (record == p.records.end()) return false;
+    for (const auto &field : record->second.fields)
+        if (field.first == name && (wanted.empty() || field.second == wanted)) return true;
+    return false;
 }
 struct Token { string text; };
 struct Expression {
@@ -656,7 +818,7 @@ struct Expression {
         if (items.empty()) return {type,code + "NULL)",ir};
         code += "(" + ctype(elem) + "[]){";
         for (size_t i = 0; i < items.size(); ++i) {
-            if (!compatible(items[i].type,elem)) fail(line,"list expects " + elem + ", got " + items[i].type);
+            if (!compatible(items[i].type,elem) || untyped(items[i].type)) fail(line,"list expects " + elem + ", got " + items[i].type);
             if (i) code += ", ";
             code += items[i].code;
         }
@@ -691,9 +853,11 @@ struct Expression {
         for (size_t i=0; i<fields.size(); ++i) if (fields[i].first == argument.name) return i;
         fail(line,owner + " has no " + noun + " " + argument.name + ": " + contract);
     }
-    void check_argument(const Value &value, const std::pair<string,string> &field, const string &owner, const string &noun) {
+    Value check_argument(const Value &given, const std::pair<string,string> &field, const string &owner, const string &noun) {
+        Value value = convert(given,field.second);
         if (!compatible(value.type,field.second))
             fail(line,owner + " " + noun + " " + field.first + " expects " + field.second + ", got " + value.type);
+        return value;
     }
     // Put arguments in declaration order. Those without a name come first and
     // fill the first positions.
@@ -711,8 +875,7 @@ struct Expression {
             size_t i = at < plain ? at : find_named(argument,fields,owner,noun,contract);
             if (seen[i]) fail(line,noun + " " + argument.name + " is given twice");
             seen[i] = true;
-            check_argument(argument.value,fields[i],owner,noun);
-            result[i] = argument.value;
+            result[i] = check_argument(argument.value,fields[i],owner,noun);
         }
         string missing;
         for (size_t i=0; i<fields.size(); ++i) if (!seen[i]) missing += (missing.empty() ? "" : ", ") + fields[i].first;
@@ -738,6 +901,153 @@ struct Expression {
             if (next == i) fail(line,names + " look swapped, reorder them or name the arguments: " + contract);
         }
     }
+    Value make_record(const string &type, const vector<Value> &values) {
+        unit.needs_runtime = true;
+        program.used_types.insert(type);
+        track_type(unit,type,program);
+        vector<string> types;
+        string code = "(" + ctype(type) + "){";
+        for (size_t i=0; i<values.size(); ++i) {
+            types.push_back(program.records.at(type).fields[i].second);
+            code += (i ? ", " : "") + values[i].code;
+        }
+        return {type,code + "}",aggregate_ir(values,types,"record",type)};
+    }
+    static Value text_value(const string &text) { return {"Text",c_text(text),{{"text",text}}}; }
+    // Call a unit that the source does not name, with values of its input types.
+    Value invoke(const string &name, const vector<Value> &args) {
+        const Unit &target = program.units.at(name);
+        string code = "u_" + name + "(";
+        vector<Op> ir;
+        for (size_t i=0; i<args.size(); ++i) {
+            code += (i ? ", " : "") + args[i].code;
+            auto part = convert_ir(args[i],target.inputs[i].second);
+            ir.insert(ir.end(),part.begin(),part.end());
+        }
+        ir.push_back({"call",name});
+        unit.implied.insert(name);
+        unit.needs_runtime = true;
+        program.used_types.insert(target.output);
+        return {target.output,code + ")",ir};
+    }
+    // Give a value the expected type where the language converts it. Other values
+    // stay as they are, and the caller reports them.
+    Value convert(const Value &v, const string &expected) {
+        if (compatible(v.type,expected)) return v;
+        if (v.literal && list_type(expected)) {
+            vector<Value> items;
+            for (const auto &item : v.items) {
+                items.push_back(convert(item,element_type(expected)));
+                if (!compatible(items.back().type,element_type(expected))) return v;
+            }
+            return make_list(expected,items);
+        }
+        string maker = program.maker(expected,v.type,line);
+        return maker.empty() ? v : invoke(maker,{v});
+    }
+    // The value that => gives, converted to the output of the unit.
+    Value returned(const Value &given, bool otherwise) {
+        const string &output = unit.output;
+        Value v = convert(given,output);
+        if (compatible(v.type,output) || !program.records.count(output)) return v;
+        const Fields &fields = program.records.at(output).fields;
+        string wanted;
+        for (const auto &field : fields) if (field.first == "value") wanted = field.second;
+        if (fields.size() != 3 || wanted.empty() || !has_field(program,output,"ok","Bool") || !has_field(program,output,"error","Text")) return v;
+        Value value = convert(given,wanted);
+        if (!compatible(value.type,wanted)) return v;
+        if (otherwise) fail(line,"else after try gives a failure here, write else fail and a text, or a whole " + output);
+        if (wanted == "Bool") fail(line,"a Bool could be meant as value or as ok, return a whole " + output + " or use fail");
+        vector<Value> values;
+        for (const auto &field : fields) {
+            if (field.first == "value") values.push_back(value);
+            else if (field.first == "ok") values.push_back({"Bool","1",{{"const","1"}}});
+            else values.push_back(text_value(""));
+        }
+        return make_record(output,values);
+    }
+    Value failure() {
+        const string &output = unit.output;
+        if (!has_field(program,output,"ok","Bool") || !has_field(program,output,"error","Text"))
+            fail(line,"fail needs an output with ok and error, such as core.ResultText, not " + output);
+        Value message = evaluate();
+        if (message.type != "Text") fail(line,"fail expects Text, got " + message.type);
+        vector<Value> values;
+        for (const auto &field : program.records.at(output).fields) {
+            if (field.first == "error") values.push_back(message);
+            else values.push_back(Expression(field.first == "ok" ? "false" : empty_value(field.second,program),line,env,unit,program).evaluate());
+        }
+        return make_record(output,values);
+    }
+    // The value of a whole statement.
+    Value statement(const Stmt &s) {
+        bool returns = s.kind == "return";
+        if (returns && take("fail")) return failure();
+        Value v = evaluate();
+        if (returns) v = returned(v,s.name == "else");
+        else if (s.kind == "set" && env.count(s.name)) v = convert(v,env.at(s.name));
+        if (v.type == empty_list) fail(line,"empty list needs a type, such as List[Int]()");
+        if (untyped(v.type)) {
+            const string &first = v.items[0].type;
+            for (const auto &item : v.items)
+                if (!compatible(item.type,first)) fail(line,"list expects " + first + ", got " + item.type);
+            fail(line,"this list needs a type, such as List[List[Int]](...)");
+        }
+        return v;
+    }
+    Value location() const { return text_value(source_location(line)); }
+    // Read the fields without a name from the columns of a row.
+    Value from_row(const Record &record, const vector<Argument> &given, const string &contract) {
+        vector<Value> values{given[0].value,location()};
+        std::set<string> named;
+        for (size_t i=1; i<given.size(); ++i) {
+            size_t field = find_named(given[i],record.fields,record.name,"field",contract);
+            if (!named.insert(given[i].name).second) fail(line,"field " + given[i].name + " is given twice");
+            values.push_back(check_argument(given[i].value,record.fields[field],record.name,"field"));
+        }
+        vector<string> order;
+        for (size_t i=1; i<given.size(); ++i) order.push_back(given[i].name);
+        return invoke(program.row_reader(record.name,given[0].value.type,order,line),values);
+    }
+    Value to_json(const Value &v) {
+        if (untyped(v.type)) fail(line,"toJson needs a list with a type");
+        unit.needs_runtime = true;
+        if (v.type == "Int" || v.type == "Bool")
+            return {"Text","n_text_" + v.type + "(" + v.code + ")",post_ir(v,"to-text",v.type)};
+        string type = v.type;
+        while (list_type(type)) type = element_type(type);
+        track_type(unit,v.type,program);
+        // The JSON shows every field, so the line reads them all.
+        vector<string> shown{type};
+        for (size_t i=0; i<shown.size(); ++i) {
+            auto record = program.records.find(shown[i]);
+            if (record == program.records.end()) continue;
+            if (record->second.broken) give_up(line);
+            program.field_lines[shown[i]].insert(line);
+            for (const auto &field : record->second.fields) {
+                string inner = field.second;
+                while (list_type(inner)) inner = element_type(inner);
+                if (std::find(shown.begin(),shown.end(),inner) == shown.end()) shown.push_back(inner);
+            }
+        }
+        return invoke(program.json_writer(v.type,line),{v});
+    }
+    Value json_call() {
+        vector<Argument> given = arguments();
+        if (given.size() == 1 && given[0].name.empty()) return to_json(given[0].value);
+        if (given.empty()) fail(line,"toJson needs a value, or names and values for an object");
+        vector<Value> parts;
+        std::set<string> names;
+        for (const auto &argument : given) {
+            if (argument.name.empty()) fail(line,"toJson takes one value, or a name for every value to write an object");
+            if (!names.insert(argument.name).second) fail(line,"name " + argument.name + " is given twice");
+            parts.push_back(text_value((parts.empty() ? "{\"" : ",\"") + argument.name + "\":"));
+            parts.push_back(to_json(argument.value));
+        }
+        parts.push_back(text_value("}"));
+        Value list = make_list("List[Text]",parts), separator = text_value("");
+        return {"Text","n_join_text(" + list.code + ", " + separator.code + ")",raw_ir(list,separator,"join-text")};
+    }
     Value construct(const Record &record) {
         const string &t = record.name;
         vector<Argument> given = arguments();
@@ -749,13 +1059,14 @@ struct Expression {
         unit.needs_runtime = true;
         vector<string> types;
         for (const auto &field : fields) types.push_back(field.second);
+        bool rest_named = !given.empty() && given[0].name.empty()
+                       && std::all_of(given.begin()+1,given.end(),[](const Argument &a) { return !a.name.empty(); });
+        if (rest_named && given[0].value.type != fields[0].second && given[0].value.type != t && program.reads_rows(given[0].value.type))
+            return from_row(record,given,contract);
         bool copy = given.size() > 1 && given[0].name.empty() && given[0].value.type == t
                  && std::all_of(given.begin()+1,given.end(),[](const Argument &a) { return !a.name.empty(); });
         if (!copy) {
-            auto args = match(given,fields,t,"field",contract);
-            string code = "(" + ctype(t) + "){";
-            for (size_t i=0; i<args.size(); ++i) code += (i ? ", " : "") + args[i].code;
-            return {t,code + "}",aggregate_ir(args,types,"record",t)};
+            return make_record(t,match(given,fields,t,"field",contract));
         }
         // Copy the first argument with the named fields changed. It is evaluated
         // once and stays on the stack below the new fields until they are stored.
@@ -763,7 +1074,7 @@ struct Expression {
         for (size_t i=1; i<given.size(); ++i) {
             size_t field = find_named(given[i],fields,t,"field",contract);
             if (changes[field]) fail(line,"field " + given[i].name + " is given twice");
-            check_argument(given[i].value,fields[field],t,"field");
+            given[i].value = check_argument(given[i].value,fields[field],t,"field");
             changes[field] = &given[i].value;
         }
         const Value &base = given[0].value;
@@ -843,14 +1154,23 @@ struct Expression {
             return {"Text",c_text(value),{{"text",value}}};
         }
         if (t == "[") {
-            if (take("]")) fail(line,"empty list needs a type, such as List[Int]()");
             vector<Value> items;
-            do { items.push_back(compare()); } while (take(","));
-            expect("]");
-            string elem = items.front().type;
-            for (const auto &item : items)
+            if (!take("]")) {
+                do { items.push_back(compare()); } while (take(","));
+                expect("]");
+            }
+            string elem = items.empty() ? "" : items.front().type, mixed;
+            for (const auto &item : items) {
                 if ((elem == "Int" && item.type == "Decimal") || (elem == "Decimal" && item.type == "Int")) elem = "Decimal";
-            return make_list("List[" + elem + "]",items);
+                else if (!compatible(item.type,elem) || untyped(item.type)) mixed = item.type;
+            }
+            Value list;
+            if (items.empty()) list.type = empty_list;
+            else if (!mixed.empty()) list.type = "a list of " + elem + " and " + mixed;
+            else list = make_list("List[" + elem + "]",items);
+            list.literal = true;
+            list.items = std::move(items);
+            return list;
         }
         if (t == "List") {
             --pos;
@@ -861,12 +1181,19 @@ struct Expression {
                 do { items.push_back(compare()); } while (take(","));
                 expect(")");
             }
+            const string elem = element_type(type);
+            if (items.size() == 1 && list_type(items[0].type) && items[0].type != elem) {
+                const string row = element_type(items[0].type);
+                if (row != elem && program.reads_rows(row)) return invoke(program.rows_reader(elem,row,line),{items[0],location()});
+            }
+            for (auto &item : items) item = convert(item,elem);
             return make_list(type,items);
         }
         if (t == "true" || t == "false") return {"Bool",t == "true" ? "1" : "0",{{"const",t == "true" ? "1" : "0"}}};
         if (identifier(t)) {
             if (take("(")) {
                 if (t == "splitText" || t == "append" || t == "toText" || t == "toInt") return builtin(t);
+                if (t == "toJson") return json_call();
                 if (t == "joinText") {
                     Value values = compare();
                     expect(",");
@@ -925,6 +1252,7 @@ struct Expression {
                 unit.deps.insert(t);
                 return {target.output,code + ")",ir,t == unit.name,inputs};
             }
+            if (t == "fail") fail(line,"fail must follow => or else");
             if (t == "try") fail(line,"try must start the right side of let, var, set or do");
             auto it = env.find(t);
             if (it == env.end())
@@ -1003,6 +1331,7 @@ struct Expression {
         }
         if (args.size() != 2 || !list_type(args[0].type)) fail(line,"append requires a List and a value");
         string element = element_type(args[0].type);
+        args[1] = convert(args[1],element);
         if (!compatible(args[1].type,element)) fail(line,"append expects " + element + ", got " + args[1].type);
         program.used_types.insert(args[0].type);
         Value value{element,args[1].code,convert_ir(args[1],element)};
@@ -1085,24 +1414,6 @@ struct Expression {
         return result;
     }
 };
-// The value of a type that holds nothing, as an expression.
-string empty_value(const string &type, const Program &p) {
-    if (type == "Text") return "\"\"";
-    if (type == "Bool") return "false";
-    if (primitive(type)) return "0";
-    if (list_type(type)) return type + "()";
-    string values;
-    for (const auto &field : p.records.at(type).fields)
-        values += (values.empty() ? "" : ", ") + empty_value(field.second,p);
-    return type + "(" + values + ")";
-}
-bool has_field(const Program &p, const string &type, const string &name, const string &wanted) {
-    auto record = p.records.find(type);
-    if (record == p.records.end()) return false;
-    for (const auto &field : record->second.fields)
-        if (field.first == name && (wanted.empty() || field.second == wanted)) return true;
-    return false;
-}
 // Position of a word outside text literals that is not a field or argument name, or npos.
 size_t find_word(const string &text, const string &word) {
     for (size_t i=0; i<text.size();) {
@@ -1145,7 +1456,7 @@ vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
     if (answers) {
         if (explains && find_word(otherwise,"error") != string::npos)
             check.yes.push_back({"let","error",result + ".error",s.line,{},{}});
-        check.yes.push_back({"return","",otherwise,s.line,{},{}});
+        check.yes.push_back({"return","else",otherwise,s.line,{},{}});
     } else {
         if (test != "ok" || !explains) fail(s.line,"try needs else here, because " + type + " has no ok and error to pass on");
         if (!has_field(p,u.output,"ok","Bool") || !has_field(p,u.output,"error","Text"))
@@ -1176,7 +1487,7 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
         }
         auto &s = body[at];
         Expression expression(s.expr,s.line,env,u,p);
-        Value v = expression.evaluate();
+        Value v = expression.statement(s);
         p.used_types.insert(v.type);
         track_type(u,v.type,p);
         if (s.kind == "let" || s.kind == "var") {
@@ -1290,9 +1601,12 @@ string compile(Program &p) {
     string declarations, bodies;
     bool external = false;
     int parts = 0;
-    for (const auto &name : p.order) {
+    // Checking a unit can add generated units to the end.
+    for (size_t at=0; at<p.order.size(); ++at) {
+        const string name = p.order[at];
         Unit &u = p.units.at(name);
         u.deps.clear();
+        u.implied.clear();
         u.type_deps.clear();
         u.needs_runtime = u.external;
         u.used.clear();
@@ -1386,7 +1700,9 @@ string uses_json(const Unit &u) {
     return text.empty() ? "" : ",\"capabilities\":[" + text + "]";
 }
 void context(const Program &p, string name, bool deps, bool source, bool json, bool compact) {
-    vector<string> names = name.empty() ? p.order : vector<string>{name};
+    vector<string> names;
+    for (const auto &item : name.empty() ? p.order : vector<string>{name})
+        if (!p.units.at(item).generated) names.push_back(item);
     std::set<string> seen(names.begin(),names.end()), seen_records;
     vector<string> records;
     if (deps) {
@@ -1637,6 +1953,7 @@ void edit_context(const Program &p, const string &name, bool json) {
     };
     for (const auto &item : p.order) {
         const Unit &u = p.units.at(item);
+        if (u.generated) continue;
         if (record || u.deps.count(name)) scan(item,u.line+1,u.end,u.failed);
     }
     if (record) for (const auto &item : p.records) scan(item.first,item.second.line+1,item.second.end,false);

@@ -41,13 +41,13 @@ end
 - Declarations can be in any order.
 - Arguments can be named, in any order: `Item(price: 4, name: "Jam")`. Unnamed ones come first: `Item("Jam", price: 4)`. Name them when neighbours share a type. Swapped names such as `Size(height, width)` are an error.
 - Records and list elements cannot be modified. Copy a record with changes: `Item(item, price: 5)`.
-- Reserved names: the keywords and types shown here, plus `try`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
+- Reserved names: the keywords and types shown here, plus `try`, `fail`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.
 - Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.
 - There is no `while`, `break` or `continue`. Use `for x in list` (any list expression), count with `for i in items.RangeInt(0, n)` from `std/collections.nave`, return early, or recurse. A unit that directly returns a call to itself uses no extra stack.
 - Operators, tightest first: unary `-` `not`, then `*` `/` `%`, `+` `-`, comparisons (`==` `!=` `<` `<=` `>` `>=`), `and`, `or`. `and` and `or` skip the right side when the left decides. Write `not (a == b)`. Comparisons do not chain.
 - Int `/` truncates and `%` takes the left sign. Int division by zero and an invalid list index stop the program. Int converts to Decimal automatically, never back: use `toInt`.
 - `+` joins two Texts only, so convert numbers with `toText`. `==` works on Int, Decimal, Bool and Text, not on records or lists. `<` works on numbers and on two Texts.
-- `[a, b]` infers its element type. An empty list needs its type: `List[Int]()`. Text escapes: `\" \\ \n \r \t`.
+- `[a, b]` infers its element type. `[]` works as an argument or field and after `set` and `=>`. Elsewhere an empty list needs its type: `var x = List[Int]()`. Text escapes: `\" \\ \n \r \t`.
 - Lists index from 0: `values[i]`. Text cannot be indexed: use `splitText(text, "")`.
 - Imports come first and are relative to the file. Use `alias.Name`. Only `export` declarations are visible. An alias cannot also be a variable name.
 - A unit that reaches outside the program says so with a `uses` line between its inputs and `out`. The capabilities are `console`, `files`, `network`, `clock` and `native`. Write `uses console, files` when it calls units that use them, and leave the line out when none do. At most one such call fits in a statement.
@@ -61,6 +61,7 @@ do try fs.Write(path, content)                                # only checks
 let name = try http.QueryOf(request, "name") else Missing()   # Maybe records (present, value) always need else
 ```
 
+- A unit with such an output returns a success as `=> number` and a failure as `=> fail "message"`, also after `else`: `try text.ParseInt(part) else fail "bad: " + error`. Only a Bool needs `core.OkBool(true)`. A new result type is `record ResultItems(ok: Bool, value: List[Item], error: Text)`, written as any record.
 - `try` starts the right side of `let`, `var`, `set` or `do`, never `=>` or part of an expression. To go on after a failure, use plain `let` and look at `ok`. A record without `value` is taken whole.
 - Use `exact.nave` or Int cents for money, not Decimal.
 - The entry unit is `Main`. Its result is printed. Its inputs are command-line arguments of type Int, Decimal, Bool or Text.
@@ -75,6 +76,8 @@ let name = try http.QueryOf(request, "name") else Missing()   # Maybe records (p
 | `joinText(list, separator)` | `Text` |
 | `toText(value)`, `toText(number, places)` | `Text`. Places are rounded, not cut off |
 | `toInt(decimal)` | Truncated `Int` |
+| `toJson(value)` | JSON `Text` of a record, list or other value. A `Maybe` record gives its value or `null` |
+| `toJson(id: 7, tags: tags)` | JSON object with these names |
 
 ## Standard library
 

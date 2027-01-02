@@ -30,6 +30,19 @@ def flatten(text, aliases):
     return "".join(parts)
 
 
+def conversions(types):
+    """Stubs for the units behind [5, name] and Item(row), which the language guide explains instead of each context."""
+    lines = []
+    for kind in ("Int", "Decimal", "Bool", "Text"):
+        lines += [f"export unit Of{kind}", f"    value: {kind}", "    out sqlite.Value", f"    => Of{kind}(value)", "end"]
+        if "sqlite.Row" not in types:
+            continue
+        lines += [f"record Found{kind}", "    ok: Bool", f"    value: {kind}", "    error: Text", "end",
+                  f"export unit {kind}Of", "    row: sqlite.Row", "    column: Text", f"    out Found{kind}",
+                  f"    => {kind}Of(row, column)", "end"]
+    return lines
+
+
 def standalone(edit):
     lines = [re.sub(r"^export ", "", edit["source"])]
     for record in edit["types"]:
@@ -42,6 +55,9 @@ def standalone(edit):
         if unit.get("capabilities"):
             lines += [f"    uses {', '.join(unit['capabilities'])}"]
         lines += [f"    out {unit['output']}", f"    => {unit['unit']}({', '.join(unit['inputs'])})", "end"]
+    types = [record["record"] for record in edit["types"]]
+    if "sqlite.Value" in types:
+        lines += conversions(types)
     return flatten("\n".join(lines) + "\n", edit["imports"])
 
 

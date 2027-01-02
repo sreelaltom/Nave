@@ -137,12 +137,14 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `from_code_point` | Int | Text | nothing | encoding, json |
 | `is_decimal` | Text | Bool | nothing | json, text |
 | `is_json_plain` | Text | Bool | nothing | json, http |
+| `quote_json` | Text | Text | nothing | json, `toJson` |
+| `stop` | Text | Bool | nothing | reading rows as records |
 | `parse_decimal` | Text | Decimal | nothing | text |
 | `exact_add` | Int, Int | Int | nothing | exact |
 | `exact_multiply` | Int, Int | Int | nothing | exact |
 | `exact_divide` | Int, Int, Int | Int | nothing | exact |
 
-Operations that fail give `""`, `false`, `0` or `-1`. The reason is available from `last_error` until the next operation, so read it in the following statement. The `exact_` operations stop the program instead when the result does not fit an Int. `write_file` takes the path, the text and whether to add to the end. `exact_divide(a, b, places)` gives `a * 10^places / b` with halves rounded to even. `open_stream` takes 0 to read, 1 to replace and 2 to add.
+Operations that fail give `""`, `false`, `0` or `-1`. The reason is available from `last_error` until the next operation, so read it in the following statement. `stop` ends the program with a message. The `exact_` operations stop the program instead when the result does not fit an Int. `write_file` takes the path, the text and whether to add to the end. `exact_divide(a, b, places)` gives `a * 10^places / b` with halves rounded to even. `open_stream` takes 0 to read, 1 to replace and 2 to add.
 
 Connections and listeners are numbers that are never used twice, with 0 for a failure. The last input of the receiving, sending, accepting and connecting operations is a time limit in milliseconds, and the one before it in the receiving operations is a size limit in bytes. `http_next(listener, limit)` waits for a complete request on any connection of a listener. `http_receive(connection, headless, limit, timeout)` waits for a response, where `headless` says that the request was `HEAD`. Afterwards `http_head` gives the first line and then a line `name:value` for each header, and `http_body` the decoded body. `http_respond` takes the status line and headers, each ending with a line break, and adds the length and connection headers.
 

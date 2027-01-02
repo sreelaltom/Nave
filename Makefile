@@ -21,6 +21,7 @@ test: build/nave
 	sh tests/operations.sh
 	sh tests/conditions.sh
 	sh tests/failures.sh
+	sh tests/conversions.sh
 	sh tests/edit_context.sh
 	sh tests/diagnostics.sh
 	sh tests/named_fields.sh

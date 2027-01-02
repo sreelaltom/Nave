@@ -135,7 +135,7 @@ end
 [1, 4, 9, 16]
 ```
 
-`append` returns a new list, so assign the result. An empty list needs its type, as in `List[Int]()`. To count without writing the numbers out, use `RangeInt` from the collections library.
+`append` returns a new list, so assign the result. An empty list needs its type, as in `List[Int]()`, unless it is an argument or a field. To count without writing the numbers out, use `RangeInt` from the collections library.
 
 ```nave
 import "std/collections.nave" as items
