@@ -95,6 +95,16 @@ export unit LeadingName
     => code
 end
 
+# The word that a line starts with, which can be a name such as pricing.Total.
+unit FirstWord
+    line: tokens.Line
+    out Text
+    if line.tokens[0].declared
+        => line.tokens[0].text
+    end
+    => LeadingName(line.code)
+end
+
 export unit After
     code: Text
     at: Int
@@ -202,7 +212,7 @@ unit Unknown
     line: tokens.Line
     out Text
     let code = line.code
-    let word = LeadingName(code)
+    let word = FirstWord(line)
     let rest = After(code, size(word))
     let first = text.Slice(rest, 0, 1)
     let signs = text.Slice(rest, 0, 2)
@@ -445,7 +455,7 @@ unit IsCheck
     line: tokens.Line
     out Bool
     let first = line.tokens[0]
-    let word = LeadingName(line.code)
+    let word = FirstWord(line)
     if IsOneOf(word, "end else elif elseif elsif return print println const break continue loop switch match unless until repeat try catch with do append") or Assignment(line) >= 0 or text.EndsWith(line.code, "{")
         => false
     end
@@ -517,7 +527,7 @@ unit Foreign
     out Body
     let source = scope.lines[at]
     let code = source.line.code
-    let word = LeadingName(code)
+    let word = FirstWord(source.line)
     let rest = After(code, size(word))
     let problem = Unknown(source.line)
     # Lines that end or go on with a block leave the ones after them unclear.

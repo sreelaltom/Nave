@@ -490,6 +490,19 @@ C++, Rust and Java have no JSON in their standard libraries, so those fields are
 
 These are small programs that one AI model wrote, so a specialist in each language could improve them. They say nothing about large programs, threads or how well an AI edits each language. Bytes are not tokens. `--tokens` counts those of a model with tiktoken, which downloads a table on first use, and has not been run yet.
 
+### The parser in Nave
+
+The first part of the [compiler in Nave](../docs/compiler.md#the-compiler-in-nave) reads programs and prints their trees. These are medians of 21 interleaved runs on the same machine, including process startup.
+
+| Program | Parser in Nave | `nave check` in C++ |
+| --- | --- | --- |
+| Example backend with the library | 8 ms, 10 MB | 16 ms, 9 MB |
+| 119 files with the library, 12,684 lines | 31 ms, 20 MB | 66 ms, 17 MB |
+
+The two do not do the same work. `nave check` also checks all types, and the parser prints a tree of 2,547 and 7,598 lines. The figures show that the new parser is fast enough, not that it is faster. It has 2,800 lines or 89 KB of source, builds in 53 ms and is a program of 202 KB.
+
+It read 246 programs in the repository as the C++ parser did. 34,076 statements were compared. For another 19,875, the C++ compiler had no tree to compare with, because older trial programs import files that are no longer there. Of the last 8,000 programs with random damage, all but 2 gave the same trees and messages. In those 2, other words stood inside a type or the name of an import. The comparison also found a crash of the C++ compiler, which is fixed.
+
 ### Error messages
 
 `python3 benchmarks/error_messages.py` makes the same six mistakes in a small program in Nave, C and Python, and measures what each prints. `-v` shows the texts. The results are in [error-messages-results.json](error-messages-results.json).

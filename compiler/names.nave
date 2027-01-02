@@ -301,7 +301,7 @@ unit ResolveTokens
         var next = at + 1
         var whole = token
         if token.kind == "name" and not (at > 0 and given[at - 1].text == "." and given[at - 1].at == token.at - 1)
-            let imported = token.after == "." and (has(file.imports, token.text) or has(file.failed, token.text))
+            let imported = token.after == "." and given[next].text == "." and (has(file.imports, token.text) or has(file.failed, token.text))
             if (token.text == "List" or token.text == "Map") and token.after == "["
                 let stop = Closing(given, next)
                 if stop < 0
@@ -361,13 +361,18 @@ export unit ResolveLines
         if text.StartsWith(line.code, "test \"") or (word == "unit" or word == "record") and statements.Starts(line, word)
             # Its name was read with the file.
         else if IsTyped(line) or statements.Starts(line, "out")
-            var from = 4
+            var start = "out "
+            var written = statements.After(line.code, 4)
             if IsTyped(line)
-                set from = line.tokens[1].at + 1
+                set start = word + ": "
+                set written = statements.After(line.code, line.tokens[1].at + 1)
             end
-            let type = TypeName(program, id, statements.After(line.code, from), library, source.number)
+            let type = TypeName(program, id, written, library, source.number)
             set problems = items.Concat(problems, type.problems)
             set now = statements.Source(source, type: type.full)
+            if line.code != start + written
+                set now = statements.Source(now, line: tokens.ReadLine(start + written))
+            end
         else
             let read = ResolveTokens(program, id, line, library, source.number)
             set problems = items.Concat(problems, read.problems)

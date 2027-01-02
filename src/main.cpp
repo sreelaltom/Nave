@@ -376,6 +376,7 @@ int operation_part(const Unit &u) {
 }
 #include "modules.hpp"
 struct Program;
+std::function<void(const Program &)> parsed; // Called when all lines are read, for nave syntax.
 string empty_value(const string &type, const Program &p);
 struct Program {
     vector<string> source;
@@ -901,6 +902,7 @@ struct Program {
                 } else last.clear();
             }
         }
+        if (parsed) parsed(*this);
         if (order.empty()) {
             if (!problems.empty()) fail_with_problems();
             fail(1,"expected at least one unit");
@@ -1232,6 +1234,14 @@ bool has_field(const Program &p, const string &type, const string &name, const s
         if (field.first == name && (wanted.empty() || field.second == wanted)) return true;
     return false;
 }
+// What nave syntax prints, see syntax.hpp. The operations of each expression by its line and text, in the
+// order in which they happen, and the parts that a statement with try or a comparison in a test was split into.
+struct Trace {
+    bool on = false;
+    std::map<std::pair<int,string>,string> steps;
+    std::map<std::pair<int,string>,vector<string>> parts;
+};
+Trace trace;
 struct Token { string text; size_t at; }; // at is its place in the expression.
 // What an empty list or map is written as where it has no type: [] or {}, or an empty text.
 string untyped_value(const string &expr) {
@@ -1261,6 +1271,7 @@ struct Expression {
     Program &program;
     int effects = 0; // Calls to units that use a capability.
     int depth = 0;   // Of the brackets and unary operators around the current value.
+    string steps;    // For trace.
 
     Expression(const string &s, int l, const Env &e, Unit &u, Program &p)
         : text(s), line(l), env(e), unit(u), program(p) {
@@ -1476,6 +1487,13 @@ struct Expression {
         if (!call) return replaced({{{start,pos},target + "(" + value + ")"}});
         return replaced({{{start,pos+1},target + "(" + value + (tokens[pos+1].text == ")" ? "" : ", ")}});
     }
+    void note(const string &step) { if (trace.on) steps += (steps.empty() ? "" : " ") + step; }
+    void note_call(const string &name, const string &labels, size_t count) { note(name + "(" + labels + ")" + std::to_string(count)); }
+    string between(size_t first) const {
+        string out;
+        for (size_t i=first; i<pos; ++i) out += tokens[i].text;
+        return out;
+    }
     string peek() const { return tokens[pos].text; }
     bool take(const string &s) {
         if (peek() != s) return false;
@@ -1520,6 +1538,7 @@ struct Expression {
             do { args.push_back(compare()); } while (take(","));
             expect(")");
         }
+        note_call(name,string(args.empty() ? 0 : args.size() - 1,','),args.size());
         static const std::map<string,string> forms = {{"put","put(map, key, value)"},{"get","get(map, key, fallback)"},
             {"has","has(map, key)"},{"remove","remove(map, key)"},{"keys","keys(map)"}};
         const string &form = forms.at(name);
@@ -1594,7 +1613,8 @@ struct Expression {
     struct Argument { string name; Value value; string shown; Span span; };
     vector<Argument> arguments() {
         vector<Argument> result;
-        if (take(")")) return result;
+        const string called = tokens[pos-2].text;
+        if (take(")")) { note_call(called,"",0); return result; }
         do {
             Argument argument;
             if (identifier(peek()) && tokens[pos+1].text == ":") {
@@ -1611,6 +1631,12 @@ struct Expression {
             result.push_back(std::move(argument));
         } while (take(","));
         expect(")");
+        if (trace.on) {
+            string labels;
+            for (const auto &argument : result) labels += argument.name + ",";
+            labels.pop_back();
+            note_call(called,labels,result.size());
+        }
         return result;
     }
     using Fields = vector<std::pair<string,string>>;
@@ -1793,7 +1819,10 @@ struct Expression {
         const string &output = unit.output;
         if (!has_field(program,output,"ok","Bool") || !has_field(program,output,"error","Text"))
             fail(line,"fail needs an output with ok and error, such as core.ResultText, not " + output);
+        if (program.records.at(output).broken) give_up(line);
+        const string whole = text;
         Value message = evaluate();
+        if (trace.on) trace.steps[{line,whole}] = steps + " fail1";
         if (message.type != "Text") fail(line,"fail expects Text, got " + message.type);
         vector<Value> values;
         for (const auto &field : program.records.at(output).fields) {
@@ -1943,6 +1972,7 @@ struct Expression {
                 string field = peek();
                 if (!identifier(field)) fail(line,"expected field name");
                 ++pos;
+                note("." + field);
                 auto record = program.records.find(v.type);
                 if (record == program.records.end()) {
                     static const std::set<string> sizes = {"size","length","len","count"};
@@ -1977,6 +2007,7 @@ struct Expression {
                 Value index = compare();
                 if (map_type(v.type) && peek() == "]") {
                     take("]");
+                    note("[]");
                     check_key(v.type,index);
                     program.used_types.insert(v.type);
                     unit.needs_runtime = true;
@@ -1987,6 +2018,7 @@ struct Expression {
                 }
                 if (peek() == ":") fail(line,"there are no slices, use Slice from std/collections.nave, or from std/text.nave for a Text");
                 expect("]");
+                note("[]");
                 if (!list_type(v.type) || index.type != "Int") fail(line,"indexing requires a List and Int, or a Map and one of its keys",
                     v.type == "Text" && index.type == "Int" ? replaced({{{start,pos},library("text","Slice") + "(" + written({start,bracket}) + ", " + written({bracket+1,pos-1}) + ", 1)"}}) : Fix{});
                 program.used_types.insert(v.type);
@@ -2004,9 +2036,12 @@ struct Expression {
         if (peek() == "-" || peek() == "+" || peek() == "not") {
             string op = tokens[pos++].text;
             // The smallest Int has no positive counterpart. Backends read constants without sign.
-            if (op == "-" && take("9223372036854775808"))
+            if (op == "-" && take("9223372036854775808")) {
+                note("9223372036854775808 1-");
                 return {"Int","(-9223372036854775807LL - 1)",{{"const","9223372036854775808"}}};
+            }
             Value v = primary();
+            note("1" + op);
             if (op == "not") {
                 if (v.type != "Bool") fail(line,"not requires Bool");
                 return {"Bool","(!" + v.code + ")",unary_ir(v,"not")};
@@ -2017,6 +2052,8 @@ struct Expression {
         string t = peek();
         if (t.empty()) fail(line,pos ? "expected expression after " + tokens[pos-1].text + ", a statement must fit on one line" : "expected expression");
         ++pos;
+        const bool leaf = t.front() == '"' || t == "true" || t == "false" || std::isdigit(static_cast<unsigned char>(t[0])) || (t[0] == '.' && t.size() > 1);
+        if (leaf) note(t);
         if (t.front() == '"') {
             string value = decode_text(t,line);
             unit.needs_runtime = true;
@@ -2028,6 +2065,7 @@ struct Expression {
                 do { items.push_back(compare()); } while (take(","));
                 expect("]");
             }
+            note("[" + std::to_string(items.size()) + "]");
             string elem = items.empty() ? "" : items.front().type, mixed;
             for (const auto &item : items) {
                 if ((elem == "Int" && item.type == "Decimal") || (elem == "Decimal" && item.type == "Int")) elem = "Decimal";
@@ -2043,13 +2081,16 @@ struct Expression {
         }
         if (t == "List") {
             --pos;
+            const size_t first = pos;
             string type = type_name();
+            const string given = trace.on ? between(first) : "";
             expect("(");
             vector<Value> items;
             if (!take(")")) {
                 do { items.push_back(compare()); } while (take(","));
                 expect(")");
             }
+            note(given + "[" + std::to_string(items.size()) + "]");
             const string elem = element_type(type);
             if (items.size() == 1 && list_type(items[0].type) && items[0].type != elem) {
                 const string row = element_type(items[0].type);
@@ -2060,19 +2101,24 @@ struct Expression {
         }
         if (t == "Map") {
             --pos;
+            const size_t first = pos;
             string type = type_name();
+            const string given = trace.on ? between(first) : "";
+            size_t entries = 0;
             expect("(");
             program.used_types.insert(type);
             track_type(unit,type,program);
             unit.needs_runtime = true;
             Value map{type,"(n_map){0}",{{"map-new",""}}};
-            if (take(")")) return map;
+            if (take(")")) { note(given + "[0]"); return map; }
             do {
                 Value key = compare();
                 if (!take(":")) fail(line,"write each entry as key: value, as in Map[Text, Int](\"a\": 1)");
                 map = map_put(map,key,compare());
+                entries += 2;
             } while (take(","));
             expect(")");
+            note(given + "[" + std::to_string(entries) + "]");
             return map;
         }
         if (t == "true" || t == "false") return {"Bool",t == "true" ? "1" : "0",{{"const",t == "true" ? "1" : "0"}}};
@@ -2085,6 +2131,7 @@ struct Expression {
                     expect(",");
                     Value separator = compare();
                     expect(")");
+                    note_call(t,",",2);
                     if (values.type != "List[Text]" || separator.type != "Text")
                         fail(line,"joinText requires List[Text] and Text");
                     program.used_types.insert(values.type);
@@ -2095,6 +2142,7 @@ struct Expression {
                 if (t == "size") {
                     Value value = compare();
                     expect(")");
+                    note_call(t,"",1);
                     unit.needs_runtime = true;
                     if (value.type == "Text") return {"Int","n_text_size(" + value.code + ")",post_ir(value,"size",value.type)};
                     if (map_type(value.type)) return {"Int","(" + value.code + ").length",post_ir(value,"size",value.type)};
@@ -2170,6 +2218,7 @@ struct Expression {
             }
             if (t == "fail") fail(line,"fail must follow => or else");
             if (t == "try") fail(line,"try must start the right side of let, var, set or do");
+            note(t);
             auto it = env.find(t);
             if (it == env.end()) {
                 if (!unit.reported.insert(t).second) give_up(line);
@@ -2239,6 +2288,7 @@ struct Expression {
             } while (take(","));
             expect(")");
         }
+        note_call(name,string(args.empty() ? 0 : args.size() - 1,','),args.size());
         auto is = [&](size_t i, const string &type) { return i < args.size() && args[i].type == type; };
         if (name == "toInt") {
             if (args.size() != 1 || !is(0,"Decimal")) fail(line,with_hint("toInt requires a Decimal",args.size() == 1 && is(0,"Text") ? "use ParseInt from std/text.nave for a Text" : ""),args.size() == 1 && is(0,"Int") ? replaced({{{start,pos},written(spans[0])}}) : Fix{});
@@ -2286,6 +2336,7 @@ struct Expression {
                 fail(line,whole ? "unexpected token /, / between Ints already gives an Int" : "unexpected token /, use Floor from std/math.nave around a / b",whole ? replaced({{{at,at+1},""}}) : Fix{});
             }
             Value b = primary();
+            note(op);
             if (op != "*") {
                 a = divide(a,b,op);
                 continue;
@@ -2302,6 +2353,7 @@ struct Expression {
             string op = tokens[pos++].text;
             const size_t middle = pos;
             Value b = product();
+            note(op);
             if (op == "+" && a.type == "Text" && b.type == "Text") {
                 unit.needs_runtime = true;
                 auto parts = joined(a,b);
@@ -2329,12 +2381,12 @@ struct Expression {
     }
     Value conjunction() {
         Value a = comparison();
-        while (take("and")) { Value b = comparison(); a = logical(a,b,"and"); }
+        while (take("and")) { Value b = comparison(); note("and"); a = logical(a,b,"and"); }
         return a;
     }
     Value compare() {
         Value a = conjunction();
-        while (take("or")) { Value b = conjunction(); a = logical(a,b,"or"); }
+        while (take("or")) { Value b = conjunction(); note("or"); a = logical(a,b,"or"); }
         return a;
     }
     Value comparison() {
@@ -2355,6 +2407,7 @@ struct Expression {
             string op = tokens[pos++].text;
             if (peek() == "=") fail(line,"unexpected token =, use " + op.substr(0,2),replaced({{{pos-1,pos+1},op.substr(0,2)}}));
             Value b = sum();
+            note(op);
             if (a.type == "Text" && b.type == "Text") {
                 unit.needs_runtime = true;
                 return {"Bool","(strcmp(" + a.code + ", " + b.code + ") " + op + " 0)",raw_ir(a,b,"text" + op)};
@@ -2396,6 +2449,7 @@ struct Expression {
     Value evaluate() {
         Value result = compare();
         if (!peek().empty()) fail(line,with_hint("unexpected token " + peek(),token_hint()),token_fix());
+        if (trace.on) trace.steps[{line,text}] = steps;
         if (effects > 1) fail(line,"only one call in a statement may use a capability, so that their order is clear");
         return result;
     }
@@ -2434,6 +2488,7 @@ vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
         if (otherwise.empty()) fail(s.line,"else after try needs the value to return");
     }
     if (call.empty()) fail(s.line,"try needs a call that can fail");
+    if (trace.on) trace.parts[{s.line,s.expr}] = answers ? vector<string>{call,otherwise,"try2"} : vector<string>{call,"try1"};
     string type = Expression(call,s.line,env,u,p).evaluate().type;
     string test = has_field(p,type,"ok","Bool") ? "ok" : has_field(p,type,"present","Bool") ? "present" : "";
     if (test.empty()) fail(s.line,"try needs a record with an ok or present field, got " + type);
@@ -2451,6 +2506,7 @@ vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
         if (test != "ok" || !explains) fail(s.line,"try needs else here, because " + type + " has no ok and error to pass on");
         if (!has_field(p,u.output,"ok","Bool") || !has_field(p,u.output,"error","Text"))
             fail(s.line,"try needs else here, because " + u.output + " has no ok and error to pass the failure on");
+        if (p.records.at(u.output).broken) give_up(s.line);
         string failure = result;
         if (type != u.output) {
             failure.clear();
@@ -3904,6 +3960,7 @@ vector<Focus> find_focus(const Program &p, const string &name) {
 #include "corrections.hpp"
 #include "edit.hpp"
 #include "tests.hpp"
+#include "syntax.hpp"
 // Change declarations as the text on standard input says, without checking them yet.
 void edit_program(const string &path) {
     const string text((std::istreambuf_iterator<char>(std::cin)),std::istreambuf_iterator<char>());
@@ -3928,7 +3985,7 @@ int main(int argc, char **argv) {
         }
         if (string(argv[1]) == "--version") { std::cout << "nave " << version << "\n"; return 0; }
         string command = argv[1];
-        if (command != "check" && command != "context" && command != "edit" && command != "test" && command != "run" && command != "build")
+        if (command != "check" && command != "context" && command != "edit" && command != "test" && command != "run" && command != "build" && command != "syntax")
             throw Error("unknown command " + command);
         if (argc < 3) throw Error("missing file");
         path = argv[2];
@@ -3979,6 +4036,7 @@ int main(int argc, char **argv) {
                 if (backend != "auto" && backend != "native" && backend != "c") throw Error("unknown backend " + backend);
                 return test_program(program,code,tests,wanted,all,backend,RunCache::place(),file_fingerprint(compiler_path(argv[0])),required);
             };
+            if (command == "syntax") { print_syntax(path); return 0; }
             if (command == "edit") { edit_program(path); command = test ? "test" : "check"; }
             if (command == "test") {
                 after = [&, run_all] { forget(); changed_files.clear(); Program program(path); return run_all(program); };

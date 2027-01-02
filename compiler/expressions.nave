@@ -410,6 +410,11 @@ unit Whole
     end
     let word = given[left.at].text
     if lowest <= 2 and highest == 4 and (word == "in" or word == "not" and given[left.at + 1].text == "in")
+        var right = left.at + 1
+        if word == "not"
+            set right = right + 1
+        end
+        do try Whole(given, right, 3, depth)
         => fail "unexpected token in, use has(map, key) for a map, or Contains from std/collections.nave"
     end
     => left

@@ -316,6 +316,18 @@ grep -q 'blocks are nested too deeply, move some into another unit' err
 printf '\357\273\277unit Main\n    out Text\n    => "bom"\nend\n' > main.nave
 [ "$("$nave" run main.nave)" = bom ]
 printf 'unit Main\n    out Text\n    => "\377"\nend\n' | reports 'main.nave:3: this line is not valid UTF-8, save the file as UTF-8'
+# A failure in a unit whose output is a record with a mistake.
+reports "main.nave:3: unknown type return List" << 'P'
+record Names
+    ok: Bool
+    value: return List
+    error: Text
+end
+unit Main
+    out Names
+    => fail "none"
+end
+P
 # The ends of the ranges of both number types.
 printf 'unit Main\n    out List[Text]\n    => [toText(-9223372036854775808), toText(5e-324), toText(1.7976931348623157e308), toText(0e-999)]\nend\n' > main.nave
 for backend in native c; do [ "$("$nave" run main.nave --backend $backend)" = '[-9223372036854775808, 5e-324, 1.7976931348623157e+308, 0]' ]; done

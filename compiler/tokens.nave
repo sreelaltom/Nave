@@ -193,7 +193,8 @@ export unit ReadLine
             set kind = "number"
             set stop = NumberEnd(characters, at)
             if stop < 0
-                set stop = NameEnd(characters, at)
+                # Brackets after it still count.
+                set stop = NameEnd(characters, at + 1)
                 set wrong = "invalid exponent"
             end
         else if character == "<" or character == ">" or character == "!" or character == "="

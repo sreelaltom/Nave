@@ -35,6 +35,10 @@ vector<Stmt> expand_check(const Stmt &s, const Env &env, Unit &u, Program &p) {
         const string left = trim(text.substr(0,at)), sign = text.substr(at,length);
         string right = trim(text.substr(at+length));
         if (left.empty() || right.empty()) fail(s.line,"expected expression beside " + sign);
+        if (trace.on) {
+            trace.parts[{s.line,text}] = {left,right,sign};
+            trace.steps[{s.line,"[]"}] = "[0]"; // It can become List[T]() below.
+        }
         const string type = Expression(left,s.line,env,u,p).evaluate().type;
         if (right == "[]" && list_type(type)) right = type + "()";
         const string other = Expression(right,s.line,env,u,p).evaluate().type, id = std::to_string(p.temp_id++);

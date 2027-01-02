@@ -6,7 +6,7 @@ PREFIX ?= /usr/local
 .PHONY: all test clean install uninstall
 all: build/nave
 
-build/nave: src/main.cpp src/corrections.hpp src/edit.hpp src/tests.hpp src/native_x64.hpp src/native_units.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp build/operations.inc
+build/nave: src/main.cpp src/corrections.hpp src/edit.hpp src/tests.hpp src/native_x64.hpp src/native_units.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp src/syntax.hpp build/operations.inc
 	$(CXX) $(CXXFLAGS) $< -o $@
 
 build/operations.inc: src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp src/build_operations.sh
@@ -44,6 +44,7 @@ test: build/nave
 	sh tests/std_text.sh
 	sh tests/std_math_collections.sh
 	python3 -m unittest tests.test_capabilities tests.test_corrections tests.test_fast_paths tests.test_libraries tests.test_maps tests.test_memory tests.test_network tests.test_random_loops tests.test_random_programs tests.test_sqlite
+	python3 tests/nave_parser.py
 	sh tests/docs.sh
 	sh tests/doc_examples.sh
 
