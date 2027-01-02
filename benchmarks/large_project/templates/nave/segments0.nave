@@ -1,0 +1,79 @@
+import "../core/dates.nave" as dates
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/selection.nave" as selection
+
+# Customers in the segment @Name@. The argument is the day to look back from, or empty for 2026-12-31.
+
+record Habits
+    orders: Int
+    spent: Int
+    latest: Int
+end
+
+unit HabitsOf
+    data: model.Data
+    customer: model.Customer
+    today: Int
+    out Habits
+    var orders = 0
+    var spent = 0
+    var latest = 0
+    for order in data.orders
+        if order.customer == customer.id and selection.Sold(order) and order.day <= today
+            set orders = orders + 1
+            set spent = spent + pricing.OrderTotal(order, customer)
+            if order.day > latest
+                set latest = order.day
+            end
+        end
+    end
+    => Habits(orders, spent, latest)
+end
+
+# Points for frequent, large and recent orders.
+unit Score
+    habits: Habits
+    today: Int
+    out Int
+    var score = habits.orders * @often@ + habits.spent / @money@
+    if habits.orders > 0 and today - habits.latest < @recent@
+        set score = score + @bonus@
+    end
+    => score
+end
+
+unit Belongs
+    customer: model.Customer
+    score: Int
+    out Bool
+    => score >= @least@ and score < @most@ and customer.group != "@without@"
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    var today = dates.Day("2026-12-31")
+    if argument != ""
+        set today = dates.Day(argument)
+    end
+    var rows = [layout.Title("Customers in @Name@")]
+    var members = 0
+    var spent = 0
+    for customer in data.customers
+        let habits = HabitsOf(data, customer, today)
+        let score = Score(habits, today)
+        if Belongs(customer, score)
+            set members = members + 1
+            set spent = spent + habits.spent
+            set rows = append(rows, layout.Row(customer.name + ", " + customer.city, toText(score)))
+        end
+    end
+    set rows = append(rows, layout.Row("Members", toText(members)))
+    set rows = append(rows, layout.Row("Share in percent", toText(numbers.Share(members, size(data.customers)))))
+    set rows = append(rows, layout.Row("Spent", layout.Money(spent)))
+    => layout.Page(rows)
+end

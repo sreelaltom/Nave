@@ -1,0 +1,171 @@
+import "../std/fs.nave" as fs
+import "../std/json.nave" as json
+import "dates.nave" as dates
+import "model.nave" as model
+
+record ResultCustomers
+    ok: Bool
+    value: List[model.Customer]
+    error: Text
+end
+
+record ResultProducts
+    ok: Bool
+    value: List[model.Product]
+    error: Text
+end
+
+record ResultStocks
+    ok: Bool
+    value: List[model.Stock]
+    error: Text
+end
+
+record ResultLines
+    ok: Bool
+    value: List[model.Line]
+    error: Text
+end
+
+record ResultOrders
+    ok: Bool
+    value: List[model.Order]
+    error: Text
+end
+
+record ResultSuppliers
+    ok: Bool
+    value: List[model.Supplier]
+    error: Text
+end
+
+# The paths of the items of a list in the document, such as orders.0. and orders.1.
+unit Paths
+    document: json.Document
+    path: Text
+    out List[Text]
+    let list = json.Find(document, path)
+    var paths = List[Text]()
+    if list.present
+        for item in json.Children(document, list.value)
+            set paths = append(paths, path + "." + toText(size(paths)) + ".")
+        end
+    end
+    => paths
+end
+
+unit Customers
+    document: json.Document
+    out ResultCustomers
+    var customers = List[model.Customer]()
+    for at in Paths(document, "customers")
+        let id = try json.IntAt(document, at + "id")
+        let name = try json.TextAt(document, at + "name")
+        let group = try json.TextAt(document, at + "group")
+        let country = try json.TextAt(document, at + "country")
+        let city = try json.TextAt(document, at + "city")
+        let discount = try json.IntAt(document, at + "discount")
+        let credit = try json.IntAt(document, at + "credit")
+<<||        var until = 0
+        if json.Find(document, at + "discount_until").present
+            let given = try json.TextAt(document, at + "discount_until")
+            set until = dates.Day(given)
+        end
+>>        set customers = append(customers, model.Customer(id, name, group, country, city, discount, <<||until, >>credit))
+    end
+    => customers
+end
+
+unit Products
+    document: json.Document
+    out ResultProducts
+    var products = List[model.Product]()
+    for at in Paths(document, "products")
+        let id = try json.TextAt(document, at + "id")
+        let name = try json.TextAt(document, at + "name")
+        let category = try json.TextAt(document, at + "category")
+        let price = try json.IntAt(document, at + "price")
+        let weight = try json.IntAt(document, at + "weight")
+        let supplier = try json.IntAt(document, at + "supplier")
+        set products = append(products, model.Product(id, name, category, price, weight, supplier))
+    end
+    => products
+end
+
+unit Stocks
+    document: json.Document
+    out ResultStocks
+    var stocks = List[model.Stock]()
+    for at in Paths(document, "stocks")
+        let product = try json.TextAt(document, at + "product")
+        let place = try json.TextAt(document, at + "place")
+        let count = try json.IntAt(document, at + "count")
+        let minimum = try json.IntAt(document, at + "minimum")
+<<||        var reserved = 0
+        if json.Find(document, at + "reserved").present
+            set reserved = try json.IntAt(document, at + "reserved")
+        end
+>>        set stocks = append(stocks, model.Stock(product, place, count, <<||reserved, >>minimum))
+    end
+    => stocks
+end
+
+unit Lines
+    document: json.Document
+    path: Text
+    out ResultLines
+    var lines = List[model.Line]()
+    for at in Paths(document, path)
+        let product = try json.TextAt(document, at + "product")
+        let count = try json.IntAt(document, at + "count")
+        let price = try json.IntAt(document, at + "price")
+        set lines = append(lines, model.Line(product, count, price))
+    end
+    => lines
+end
+
+unit Orders
+    document: json.Document
+    out ResultOrders
+    var orders = List[model.Order]()
+    for at in Paths(document, "orders")
+        let id = try json.IntAt(document, at + "id")
+        let customer = try json.IntAt(document, at + "customer")
+        let day = try json.TextAt(document, at + "day")
+        let status = try json.TextAt(document, at + "status")
+        let carrier = try json.TextAt(document, at + "carrier")
+        let paid = try json.IntAt(document, at + "paid")
+        let lines = try Lines(document, at + "lines")
+        set orders = append(orders, model.Order(id, customer, dates.Day(day), status, carrier, paid, lines))
+    end
+    => orders
+end
+
+unit Suppliers
+    document: json.Document
+    out ResultSuppliers
+    var suppliers = List[model.Supplier]()
+    for at in Paths(document, "suppliers")
+        let id = try json.IntAt(document, at + "id")
+        let name = try json.TextAt(document, at + "name")
+        let days = try json.IntAt(document, at + "days")
+        let pack = try json.IntAt(document, at + "pack")
+        set suppliers = append(suppliers, model.Supplier(id, name, days, pack))
+    end
+    => suppliers
+end
+
+# Reads the data file.
+export unit Load
+    path: Text
+    uses files
+    out model.ResultData
+    let content = try fs.Read(path)
+    let document = try json.Parse(content)
+    let customers = try Customers(document)
+    let products = try Products(document)
+    let stocks = try Stocks(document)
+    let orders = try Orders(document)
+    let suppliers = try Suppliers(document)
+    => model.Data(customers, products, stocks, orders, suppliers)
+end

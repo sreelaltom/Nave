@@ -1,0 +1,48 @@
+export record Entry
+    name: Text
+    amount: Int
+end
+
+unit Insert
+    entries: List[Entry]
+    entry: Entry
+    out List[Entry]
+    var result = List[Entry]()
+    var placed = false
+    for other in entries
+        if not placed and other.amount < entry.amount
+            set result = append(result, entry)
+            set placed = true
+        end
+        set result = append(result, other)
+    end
+    if not placed
+        set result = append(result, entry)
+    end
+    => result
+end
+
+# The entries with the largest amount first. Equal ones keep their order.
+export unit Sort
+    entries: List[Entry]
+    out List[Entry]
+    var sorted = List[Entry]()
+    for entry in entries
+        set sorted = Insert(sorted, entry)
+    end
+    => sorted
+end
+
+# At most count entries from the start.
+export unit Top
+    entries: List[Entry]
+    count: Int
+    out List[Entry]
+    var result = List[Entry]()
+    for entry in Sort(entries)
+        if size(result) < count
+            set result = append(result, entry)
+        end
+    end
+    => result
+end

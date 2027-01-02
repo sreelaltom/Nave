@@ -1,0 +1,80 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/selection.nave" as selection
+
+# Costs of parcels sent with @Name@. The argument is the first day to include, or empty.
+
+unit WeightOf
+    data: model.Data
+    order: model.Order
+    out Int
+    var weight = 0
+    for line in order.lines
+        set weight = weight + line.count * find.ProductOf(data, line.product).weight
+    end
+    => weight + @box@
+end
+
+# The price by weight, within Austria.
+unit BaseCost
+    weight: Int
+    out Int
+    if weight <= 2000
+        => @small@
+    else if weight <= 10000
+        => @medium@
+    end
+    => @large@ + numbers.Packs(weight - 10000, 1000) * @step@
+end
+
+# Surcharges for other countries.
+unit Surcharge
+    country: Text
+    weight: Int
+    out Int
+    if country == "Austria"
+        => 0
+    else if country == "@near@"
+        => @nearfee@
+    end
+@extra@    => @farfee@
+end
+
+unit CostOf
+    data: model.Data
+    order: model.Order
+    out Int
+    let weight = WeightOf(data, order)
+    let country = find.CustomerOf(data, order.customer).country
+    => BaseCost(weight) + Surcharge(country, weight)
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let first = dates.Day(argument)
+    var rows = [layout.Title("Parcels with @Name@")]
+    var parcels = 0
+    var weight = 0
+    var cost = 0
+    for order in data.orders
+        if order.carrier == "@name@" and selection.Shipped(order) and order.day >= first
+            let own = CostOf(data, order)
+            set parcels = parcels + 1
+            set weight = weight + WeightOf(data, order)
+            set cost = cost + own
+            set rows = append(rows, layout.Row(dates.Show(order.day) + " order " + toText(order.id), layout.Money(own)))
+        end
+    end
+    set rows = append(rows, layout.Row("Parcels", toText(parcels)))
+    set rows = append(rows, layout.Row("Weight in kg", toText(numbers.Packs(weight, 1000))))
+    set rows = append(rows, layout.Row("Cost", layout.Money(cost)))
+    if parcels > @bulk@
+        set rows = append(rows, layout.Row("Bulk discount", layout.Money(0 - cost * @percent@ / 100)))
+    end
+    => layout.Page(rows)
+end

@@ -1,0 +1,74 @@
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/ranking.nave" as ranking
+
+# The warehouse in @City@. The argument is a category, or empty for all.
+
+unit Here
+    data: model.Data
+    category: Text
+    out List[model.Stock]
+    var stocks = List[model.Stock]()
+    for stock in data.stocks
+        if stock.place == "@City@" and (category == "" or category == find.ProductOf(data, stock.product).category)
+            set stocks = append(stocks, stock)
+        end
+    end
+    => stocks
+end
+
+# Old goods lose value: above @many@ pieces, each further piece counts @rest@ percent.
+unit ValueOf
+    data: model.Data
+    stock: model.Stock
+    out Int
+    let price = find.ProductOf(data, stock.product).price
+    if stock.count <= @many@
+        => stock.count * price
+    end
+    => @many@ * price + (stock.count - @many@) * price * @rest@ / 100
+end
+
+unit Low
+    stock: model.Stock
+    out Bool
+    => <<stock.count||stock.count - stock.reserved>> < stock.minimum
+end
+
+# Shelves hold @shelf@ grams.
+unit Shelves
+    data: model.Data
+    stocks: List[model.Stock]
+    out Int
+    var weight = 0
+    for stock in stocks
+        set weight = weight + stock.count * find.ProductOf(data, stock.product).weight
+    end
+    => numbers.Packs(weight, @shelf@)
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let stocks = Here(data, argument)
+    var rows = [layout.Title("Warehouse @City@")]
+    var entries = List[ranking.Entry]()
+    var value = 0
+    for stock in stocks
+        let own = ValueOf(data, stock)
+        set value = value + own
+        set entries = append(entries, ranking.Entry(find.ProductOf(data, stock.product).name, own))
+        if Low(stock)
+            set rows = append(rows, layout.Row("Low: " + find.ProductOf(data, stock.product).name, toText(stock.count) + " of " + toText(stock.minimum)))
+        end
+    end
+    for entry in ranking.Top(entries, @top@)
+        set rows = append(rows, layout.Row("Valuable: " + entry.name, layout.Money(entry.amount)))
+    end
+    set rows = append(rows, layout.Row("Value", layout.Money(value)))
+    set rows = append(rows, layout.Row("Shelves", toText(Shelves(data, stocks))))
+    => layout.Page(rows)
+end

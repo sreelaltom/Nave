@@ -1,0 +1,15 @@
+import "model.nave" as model
+
+# Orders that count as sales.
+export unit Sold
+    order: model.Order
+    out Bool
+    => order.status != "cancelled"<<|| and order.status != "returned">>
+end
+
+# Orders that left the warehouse.
+export unit Shipped
+    order: model.Order
+    out Bool
+    => order.status == "sent"<<|| or order.status == "returned">>
+end

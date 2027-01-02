@@ -1,0 +1,91 @@
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/selection.nave" as selection
+
+# Sales to customers in @Country@, where some goods have a reduced tax. The argument is a city, or empty for all.
+
+unit RateOf
+    product: model.Product
+    out Int
+    if product.category == "@category@"
+        => @reduced@
+    end
+    => @tax@
+end
+
+# Net amount and tax of one line.
+record Amounts
+    net: Int
+    tax: Int
+end
+
+unit LineAmounts
+    data: model.Data
+    line: model.Line
+    customer: model.Customer
+<<||    day: Int
+>>    out Amounts
+    let net = pricing.LineTotal(line, customer<<||, day>>)
+    let rate = RateOf(find.ProductOf(data, line.product))
+    => Amounts(net, pricing.TaxOf(net, rate))
+end
+
+unit SumOf
+    data: model.Data
+    lines: List[model.Line]
+    customer: model.Customer
+<<||    day: Int
+>>    out Amounts
+    var net = 0
+    var tax = 0
+    for line in lines
+        let amounts = LineAmounts(data, line, customer<<||, day>>)
+        set net = net + amounts.net
+        set tax = tax + amounts.tax
+    end
+    => Amounts(net, tax)
+end
+
+unit Wanted
+    customer: model.Customer
+    city: Text
+    out Bool
+    => customer.country == "@Country@" and (city == "" or customer.city == city)
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    var rows = [layout.Title("Sales in @Country@ by customer")]
+    var net = 0
+    var tax = 0
+    var buyers = 0
+    for customer in data.customers
+        if Wanted(customer, argument)
+            var own = Amounts(0, 0)
+            var count = 0
+            for order in data.orders
+                if order.customer == customer.id and selection.Sold(order)
+                    let sum = SumOf(data, order.lines, customer<<||, order.day>>)
+                    set own = Amounts(own.net + sum.net, own.tax + sum.tax)
+                    set count = count + 1
+                end
+            end
+            if count > 0
+                set rows = append(rows, layout.Row(customer.name + " (" + toText(count) + ")", layout.Money(own.net)))
+                set buyers = buyers + 1
+            end
+            set net = net + own.net
+            set tax = tax + own.tax
+        end
+    end
+    set rows = append(rows, layout.Row("Buyers", toText(buyers)))
+    set rows = append(rows, layout.Row("Net", layout.Money(net)))
+    set rows = append(rows, layout.Row("Tax", layout.Money(tax)))
+    set rows = append(rows, layout.Row("Tax share in percent", toText(numbers.Share(tax, net))))
+    => layout.Page(rows)
+end

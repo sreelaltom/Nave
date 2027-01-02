@@ -1,0 +1,71 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/selection.nave" as selection
+
+# Sales in @Month@ against a target. The argument is a customer group, or empty for all.
+
+unit InMonth
+    order: model.Order
+    out Bool
+    => selection.Sold(order) and dates.Between(order.day, dates.Day("@first@"), dates.Day("@last@"))
+end
+
+unit Largest
+    data: model.Data
+    orders: List[model.Order]
+    out Int
+    var largest = 0
+    for order in orders
+        let total = pricing.OrderTotal(order, find.CustomerOf(data, order.customer))
+        if total > largest
+            set largest = total
+        end
+    end
+    => largest
+end
+
+# Orders above @big@ cents count @weight@ times towards the target.
+unit Points
+    total: Int
+    out Int
+    if total > @big@
+        => total * @weight@
+    end
+    => total
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    var orders = List[model.Order]()
+    var sales = 0
+    var points = 0
+    var open = 0
+    for order in data.orders
+        let customer = find.CustomerOf(data, order.customer)
+        if InMonth(order) and (argument == "" or argument == customer.group)
+            let total = pricing.OrderTotal(order, customer)
+            set orders = append(orders, order)
+            set sales = sales + total
+            set points = points + Points(total)
+            if order.status == "open"
+                set open = open + 1
+            end
+        end
+    end
+    var rows = [layout.Title("Sales in @Month@")]
+    set rows = append(rows, layout.Row("Orders", toText(size(orders))))
+    set rows = append(rows, layout.Row("Still open", toText(open)))
+    set rows = append(rows, layout.Row("Sales", layout.Money(sales)))
+    set rows = append(rows, layout.Row("Largest order", layout.Money(Largest(data, orders))))
+    if size(orders) > 0
+        set rows = append(rows, layout.Row("Average", layout.Money(sales / size(orders))))
+    end
+    set rows = append(rows, layout.Row("Target in percent", toText(numbers.Share(points, @target@))))
+    => layout.Page(rows)
+end

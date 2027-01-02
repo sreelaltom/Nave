@@ -1,0 +1,75 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/selection.nave" as selection
+
+# Sales of @category@ and the commission of its manager. The argument is the last day to include, or empty.
+
+# The manager gets more for lines with at least @many@ pieces.
+unit Commission
+    line: model.Line
+    customer: model.Customer
+<<||    day: Int
+>>    out Int
+    let amount = pricing.LineTotal(line, customer<<||, day>>)
+    if line.count >= @many@
+        => amount * @high@ / 100
+    end
+    => amount * @low@ / 100
+end
+
+# Lines of an order with goods of this category.
+unit Matching
+    data: model.Data
+    order: model.Order
+    out List[model.Line]
+    var lines = List[model.Line]()
+    for line in order.lines
+        if find.ProductOf(data, line.product).category == "@category@"
+            set lines = append(lines, line)
+        end
+    end
+    => lines
+end
+
+unit Commissions
+    lines: List[model.Line]
+    customer: model.Customer
+<<||    day: Int
+>>    out Int
+    var sum = 0
+    for line in lines
+        set sum = sum + Commission(line, customer<<||, day>>)
+    end
+    => sum
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let last = dates.Day(argument)
+    var rows = [layout.Title("Sales of @category@ with commission")]
+    var sales = 0
+    var commission = 0
+    var count = 0
+    for order in data.orders
+        if selection.Sold(order) and (last == 0 or order.day <= last)
+            let customer = find.CustomerOf(data, order.customer)
+            let lines = Matching(data, order)
+            for line in lines
+                set sales = sales + pricing.LineTotal(line, customer<<||, order.day>>)
+            end
+            set count = count + size(lines)
+            set commission = commission + Commissions(lines, customer<<||, order.day>>)
+        end
+    end
+    set rows = append(rows, layout.Row("Lines", toText(count)))
+    set rows = append(rows, layout.Row("Sales", layout.Money(sales)))
+    set rows = append(rows, layout.Row("Commission", layout.Money(commission)))
+    set rows = append(rows, layout.Row("Commission in percent", toText(numbers.Share(commission, sales))))
+    => layout.Page(rows)
+end

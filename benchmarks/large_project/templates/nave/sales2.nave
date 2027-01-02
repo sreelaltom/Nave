@@ -1,0 +1,81 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+
+# Sales to customers in @Country@ by product category. The argument is the first day to include, or empty.
+
+record Sale
+    line: model.Line
+    buyer: model.Customer
+<<||    day: Int
+>>end
+
+# All lines sold to this country since a day.
+unit Sales
+    data: model.Data
+    first: Int
+    out List[Sale]
+    var sales = List[Sale]()
+    for order in data.orders
+        let buyer = find.CustomerOf(data, order.customer)
+        if order.status != "cancelled" and <<||order.status != "returned" and >>buyer.country == "@Country@" and order.day >= first
+            for line in order.lines
+                set sales = append(sales, Sale(line, buyer<<||, order.day>>))
+            end
+        end
+    end
+    => sales
+end
+
+unit AmountIn
+    data: model.Data
+    sales: List[Sale]
+    category: Text
+    out Int
+    var amount = 0
+    for sale in sales
+        if find.ProductOf(data, sale.line.product).category == category
+            set amount = amount + pricing.LineTotal(sale.line, sale.buyer<<||, sale.day>>)
+        end
+    end
+    => amount
+end
+
+# Deliveries here cost @fee@ cents for each line with more than @many@ pieces.
+unit Fees
+    sales: List[Sale]
+    out Int
+    var fees = 0
+    for sale in sales
+        if sale.line.count > @many@
+            set fees = fees + @fee@
+        end
+    end
+    => fees
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let sales = Sales(data, dates.Day(argument))
+    var rows = [layout.Title("Sales in @Country@ by category")]
+    var total = 0
+    for category in ["tools", "garden", "kitchen", "office", "toys"]
+        let amount = AmountIn(data, sales, category)
+        if amount > 0
+            set rows = append(rows, layout.Row(category, layout.Money(amount)))
+        end
+        set total = total + amount
+    end
+    let fees = Fees(sales)
+    set rows = append(rows, layout.Row("Lines", toText(size(sales))))
+    set rows = append(rows, layout.Row("Total", layout.Money(total)))
+    set rows = append(rows, layout.Row("Fees", layout.Money(fees)))
+    set rows = append(rows, layout.Row("Fees in percent", toText(numbers.Share(fees, total))))
+    set rows = append(rows, layout.Row("Tax", layout.Money(pricing.TaxOf(total + fees, @tax@))))
+    => layout.Page(rows)
+end

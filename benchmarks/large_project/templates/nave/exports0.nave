@@ -1,0 +1,45 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+
+# The @title@ as text with separators. The argument is the largest number of rows, or empty for all.
+
+unit Header
+    out Text
+    => "@header@"
+end
+
+# Quotes a text that holds the separator.
+unit Cell
+    value: Text
+    out Text
+    for character in splitText(value, "")
+        if character == ";" or character == "\""
+            => "\"" + joinText(splitText(value, "\""), "\"\"") + "\""
+        end
+    end
+    => value
+end
+
+unit RowOf
+    data: model.Data
+    item: model.@Record@
+    out Text
+@naverow@
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let limit = numbers.IntOr(argument, size(data.@list@))
+    var rows = [Header()]
+    for item in data.@list@
+        if size(rows) <= limit
+            set rows = append(rows, RowOf(data, item))
+        end
+    end
+    => joinText(rows, "\n")
+end

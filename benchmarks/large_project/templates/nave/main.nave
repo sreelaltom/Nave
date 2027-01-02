@@ -1,0 +1,16 @@
+import "core/load.nave" as load
+import "std/text.nave" as text
+@imports@
+
+# nave run main.nave DATA COMMAND ARGUMENT
+unit Main
+    path: Text
+    command: Text
+    argument: Text
+    uses files
+    out Text
+    let data = try load.Load(path) else "cannot read the data: " + error
+@branches@
+    end
+    => "unknown command " + command
+end

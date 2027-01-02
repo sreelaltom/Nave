@@ -1,0 +1,60 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/selection.nave" as selection
+
+# @Purpose@ The argument is the first order number to check.
+
+unit WeightOf
+    data: model.Data
+    order: model.Order
+    out Int
+    var weight = 0
+    for line in order.lines
+        set weight = weight + line.count * find.ProductOf(data, line.product).weight
+    end
+    => weight
+end
+
+unit Suspect
+    data: model.Data
+    order: model.Order
+    customer: model.Customer
+    out Bool
+@navecheck@
+end
+
+unit Note
+    data: model.Data
+    order: model.Order
+    customer: model.Customer
+    out Text
+    let amount = layout.Money(pricing.OrderTotal(order, customer))
+    => customer.name + ", " + toText(WeightOf(data, order)) + " g, " + amount
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let first = numbers.IntOr(argument, 0)
+    var rows = [layout.Title("Check: @title@")]
+    var found = 0
+    var checked = 0
+    for order in data.orders
+        if order.id >= first
+            let customer = find.CustomerOf(data, order.customer)
+            set checked = checked + 1
+            if Suspect(data, order, customer)
+                set found = found + 1
+                set rows = append(rows, dates.Show(order.day) + " " + toText(order.id) + " " + Note(data, order, customer))
+            end
+        end
+    end
+    set rows = append(rows, layout.Row("Checked", toText(checked)))
+    set rows = append(rows, layout.Row("Found", toText(found)))
+    => layout.Page(rows)
+end

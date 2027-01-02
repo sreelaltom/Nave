@@ -174,4 +174,4 @@ nave context FILE
 nave context FILE --unit NAME --edit
 ```
 
-`context FILE` lists every unit, including imported ones, with its inputs and output. `context --edit` prints one unit or record with the contracts it uses and the lines that use it. Select an imported one with `alias.Name`, or a private one with `path/file.nave::Name`. It works while the program has errors. Run `check` after every edit. It reports the first error in each unit as `file:line: message`.
+`FILE` is the entry file of the program. `context FILE` lists every unit by file with its inputs and output, without `std`. `context --edit` prints one unit or record with the contracts it uses and every line in the program that uses it. `NAME` is `Total`, or `pricing.Total` or `path/pricing.nave::Total` when several files have one. It works while the program has errors. Run `check` after every edit. It reports the first error in each unit as `file:line: message`.

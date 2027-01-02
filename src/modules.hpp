@@ -263,11 +263,15 @@ struct Modules {
         auto symbol = files[id].symbols.find(member);
         return symbol == files[id].symbols.end() ? "" : symbol->second;
     }
-    // Displayed names of declarations called name in imported files.
-    string elsewhere(const string &name) const {
-        string found;
+    // Displayed names of declarations called name in imported files. A name such as
+    // pricing.Total only matches files called pricing.nave.
+    vector<string> elsewhere(const string &name) const {
+        vector<string> found;
+        auto dot = name.find('.');
+        string file = dot == string::npos ? "" : name.substr(0,dot), member = dot == string::npos ? name : name.substr(dot+1);
         for (size_t i=1; i<files.size(); ++i)
-            if (files[i].symbols.count(name)) found += (found.empty() ? "" : " or ") + files[i].display + "::" + name;
+            if (files[i].symbols.count(member) && (file.empty() || files[i].path.stem().string() == file))
+                found.push_back(files[i].display + "::" + member);
         return found;
     }
     string resolve_root(const string &name) const {

@@ -1,0 +1,13 @@
+@imports@
+import "../core/model.nave" as model
+
+# The @group@ commands.
+export unit Run
+    data: model.Data
+    command: Text
+    argument: Text
+    out Text
+@branches@
+    end
+    => "unknown command " + command
+end

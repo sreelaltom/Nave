@@ -1,0 +1,32 @@
+import "../std/text.nave" as text
+
+# The number in an argument of the command line, or the fallback when it is empty or not a number.
+export unit IntOr
+    value: Text
+    fallback: Int
+    out Int
+    let number = text.ParseInt(value)
+    if number.ok
+        => number.value
+    end
+    => fallback
+end
+
+# part as a percentage of whole, rounded down. 0 when whole is 0.
+export unit Share
+    part: Int
+    whole: Int
+    out Int
+    if whole == 0
+        => 0
+    end
+    => part * 100 / whole
+end
+
+# a / b for positive numbers, rounded up.
+export unit Packs
+    amount: Int
+    pack: Int
+    out Int
+    => (amount + pack - 1) / pack
+end

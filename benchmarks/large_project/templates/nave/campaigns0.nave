@@ -1,0 +1,72 @@
+import "../core/dates.nave" as dates
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/selection.nave" as selection
+
+# The campaign @Name@ for @category@. The argument is its cost in cents.
+
+unit Running
+    day: Int
+    out Bool
+    => dates.Between(day, dates.Day("@first@"), dates.Day("@last@"))
+end
+
+# Lines that the campaign can have caused.
+unit Counts
+    data: model.Data
+    line: model.Line
+    customer: model.Customer
+<<||    day: Int
+>>    out Bool
+    if find.ProductOf(data, line.product).category != "@category@"
+        => false
+    end
+    => pricing.LineTotal(line, customer<<||, day>>) >= @least@ and customer.group != "@without@"
+end
+
+unit Won
+    data: model.Data
+    order: model.Order
+    out Int
+    let customer = find.CustomerOf(data, order.customer)
+    var won = 0
+    for line in order.lines
+        if Counts(data, line, customer<<||, order.day>>)
+            set won = won + pricing.LineTotal(line, customer<<||, order.day>>)
+        end
+    end
+    => won
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let cost = numbers.IntOr(argument, @cost@)
+    var rows = [layout.Title("Campaign @Name@")]
+    var orders = 0
+    var during = 0
+    var before = 0
+    for order in data.orders
+        if selection.Sold(order)
+            let won = Won(data, order)
+            if Running(order.day)
+                set during = during + won
+                if won > 0
+                    set orders = orders + 1
+                    set rows = append(rows, layout.Row(dates.Show(order.day) + " order " + toText(order.id), layout.Money(won)))
+                end
+            else if Running(order.day + 28)
+                set before = before + won
+            end
+        end
+    end
+    set rows = append(rows, layout.Row("Orders", toText(orders)))
+    set rows = append(rows, layout.Row("Sales", layout.Money(during)))
+    set rows = append(rows, layout.Row("Sales 4 weeks earlier", layout.Money(before)))
+    set rows = append(rows, layout.Row("Margin after cost", layout.Money(during * @margin@ / 100 - cost)))
+    => layout.Page(rows)
+end

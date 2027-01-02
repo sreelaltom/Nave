@@ -1,0 +1,45 @@
+import "model.nave" as model
+
+# What a customer pays for a line, after the discount of the customer.
+export unit LineTotal
+    line: model.Line
+    customer: model.Customer
+<<||    day: Int
+>>    out Int
+    let gross = line.count * line.price
+<<||    if customer.discount_until != 0 and day > customer.discount_until
+        => gross
+    end
+>>    => gross - gross * customer.discount / 100
+end
+
+# What a customer pays for an order.
+export unit OrderTotal
+    order: model.Order
+    customer: model.Customer
+    out Int
+    var total = 0
+    for line in order.lines
+        set total = total + LineTotal(line, customer<<||, order.day>>)
+    end
+    => total
+end
+
+# An order at list prices, without any discount.
+export unit Gross
+    order: model.Order
+    out Int
+    var total = 0
+    for line in order.lines
+        set total = total + line.count * line.price
+    end
+    => total
+end
+
+# Tax on an amount, rounded to the nearest cent.
+export unit TaxOf
+    amount: Int
+    percent: Int
+    out Int
+    => (amount * percent + 50) / 100
+end

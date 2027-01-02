@@ -102,7 +102,37 @@ rejected() {
 rejected '--edit requires --unit' --edit
 rejected '--edit requires --unit' --unit Main --edit --deps
 rejected 'unknown unit or record Missing' --unit Missing --edit
-rejected 'unknown unit or record Base, use shop.nave::Base' --unit Base --edit
+# A name that one imported file declares needs no path. main.nave does not import tax.nave.
+"$nave" context "$tmp/main.nave" --unit Base --edit | grep -q '^shop.nave:21 Total: '
+"$nave" context "$tmp/main.nave" --unit tax.Rate --edit | grep -q '^# edit tax.nave:2$'
+rejected 'unknown unit or record other.Rate$' --unit other.Rate --edit
+# A name in several files needs one. The overview lists units by file, without the standard library.
+mkdir "$tmp/many" "$tmp/many/std"
+for file in a b std/c; do printf 'export unit Same\n    value: Int\n    out Int\n    => value\nend\n' > "$tmp/many/$file.nave"; done
+cat > "$tmp/many/main.nave" <<'PROGRAM'
+import "a.nave" as a
+import "b.nave" as b
+import "std/c.nave" as c
+
+unit Main
+    out Int
+    => a.Same(1) + b.Same(2) + c.Same(3)
+end
+PROGRAM
+if "$nave" context "$tmp/many/main.nave" --unit Same --edit 2> "$tmp/err"; then exit 1; fi
+grep -q 'unknown unit or record Same, use a.nave::Same or b.nave::Same or std/c.nave::Same$' "$tmp/err"
+"$nave" context "$tmp/many/main.nave" > "$tmp/actual"
+cat > "$tmp/expected" <<'EXPECTED'
+# main.nave
+Main() out Int
+
+# a.nave
+Same(value: Int) out Int
+
+# b.nave
+Same(value: Int) out Int
+EXPECTED
+cmp "$tmp/expected" "$tmp/actual"
 rejected '--also requires --edit' --unit Main --also "$tmp/tax.nave"
 
 # A record shows its field types and every line that uses it.

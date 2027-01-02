@@ -1,0 +1,81 @@
+import "../core/find.nave" as find
+import "../core/layout.nave" as layout
+import "../core/model.nave" as model
+import "../core/numbers.nave" as numbers
+import "../core/pricing.nave" as pricing
+import "../core/ranking.nave" as ranking
+import "../core/selection.nave" as selection
+
+# The best @group@ customers and products for @category@. The argument is the number of products to list.
+
+# What customers of this group paid for a product.
+unit Earned
+    data: model.Data
+    product: model.Product
+    out Int
+    var earned = 0
+    for order in data.orders
+        let customer = find.CustomerOf(data, order.customer)
+        if selection.Sold(order) and customer.group == "@group@"
+            for line in order.lines
+                if line.product == product.id
+                    set earned = earned + pricing.LineTotal(line, customer<<||, order.day>>)
+                end
+            end
+        end
+    end
+    => earned
+end
+
+unit PiecesSold
+    data: model.Data
+    product: model.Product
+    out Int
+    var pieces = 0
+    for order in data.orders
+        if selection.Sold(order) and find.CustomerOf(data, order.customer).group == "@group@"
+            for line in order.lines
+                if line.product == product.id
+                    set pieces = pieces + line.count
+                end
+            end
+        end
+    end
+    => pieces
+end
+
+# Products that sold fewer than @few@ pieces are slow.
+unit Mark
+    pieces: Int
+    out Text
+    if pieces == 0
+        => " (unsold)"
+    else if pieces < @few@
+        => " (slow)"
+    end
+    => ""
+end
+
+export unit Report
+    data: model.Data
+    argument: Text
+    out Text
+    let count = numbers.IntOr(argument, @shown@)
+    var entries = List[ranking.Entry]()
+    var total = 0
+    for product in data.products
+        if product.category == "@category@"
+            let earned = Earned(data, product)
+            let label = product.name + Mark(PiecesSold(data, product))
+            set entries = append(entries, ranking.Entry(label, earned))
+            set total = total + earned
+        end
+    end
+    var rows = [layout.Title("Products for @category@, @group@ customers")]
+    for entry in ranking.Top(entries, count)
+        set rows = append(rows, layout.Row(entry.name, layout.Money(entry.amount)))
+    end
+    set rows = append(rows, layout.Row("Products", toText(size(entries))))
+    set rows = append(rows, layout.Row("All products", layout.Money(total)))
+    => layout.Page(rows)
+end
