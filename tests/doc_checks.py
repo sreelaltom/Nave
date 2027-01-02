@@ -17,7 +17,7 @@ def anchors(path):
     return {re.sub(r"[^\w\- ]", "", title.lower()).strip().replace(" ", "-") for title in re.findall(r"^#+ (.+)$", text, re.M)}
 
 
-pages = [root / "README.md", root / "AGENTS.md", *(root / "docs").glob("*.md"), *(root / "examples").rglob("*.md"), root / "benchmarks/README.md"]
+pages = [root / "README.md", root / "AGENTS.md", root / "CONTRIBUTING.md", *(root / "docs").glob("*.md"), *(root / "examples").rglob("*.md"), root / "benchmarks/README.md"]
 links = 0
 for page in pages:
     for link in re.findall(r"\]\(([^)\s]+)\)", prose(page)):
