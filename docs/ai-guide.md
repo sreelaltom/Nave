@@ -39,7 +39,7 @@ end
 - Types: `Int` (64-bit, wraps), `Decimal` (binary float), `Bool` (`true`, `false`), `Text`, `List[T]`, records. No null, generics, lambdas, methods or classes.
 - `let` is immutable. `var` is changed with `set`. Types are inferred. A name cannot be declared again while it is in scope, including as a loop variable. Separate blocks and loop passes can reuse names.
 - Declarations can be in any order.
-- Name all arguments of a call, in any order, or none: `Item(price: 4, name: "Jam")`. `Item("Jam", price: 4)` is an error. Name them when neighbours share a type. Swapped names such as `Size(height, width)` are an error.
+- Arguments can be named, in any order: `Item(price: 4, name: "Jam")`. Unnamed ones come first: `Item("Jam", price: 4)`. Name them when neighbours share a type. Swapped names such as `Size(height, width)` are an error.
 - Records and list elements cannot be modified. Copy a record with changes: `Item(item, price: 5)`.
 - Reserved names: the keywords and types shown here, plus `try`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
 - Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.

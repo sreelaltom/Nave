@@ -32,8 +32,7 @@ product    := primary (("*" | "/" | "%") primary)*
 primary    := ("+" | "-" | "not") primary | atom postfix*
 atom       := literal | name | call | list | "(" expression ")"
 call       := name "(" (expression ("," expression)*)? ")"
-            | name "(" argument ("," argument)* ")"
-            | record-name "(" expression ("," argument)+ ")"
+            | name "(" (expression ",")* argument ("," argument)* ")"
 argument   := name ":" expression
 list       := "[" expression ("," expression)* "]"
             | type-list "(" (expression ("," expression)*)? ")"
@@ -45,7 +44,7 @@ Names begin with a letter or underscore and continue with letters, digits or und
 
 Unary operators bind most tightly, followed by multiplication, division and remainder, then addition and subtraction, comparisons, `and`, and finally `or`. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
 
-The second form of `call` names every input or field. The third copies a record with changes, so its first expression must have that record type. Built-in operations accept the first form only.
+The second form of `call` names inputs or fields. Those without a name come first and fill the first positions. When the only expression before the names has the type of the record that is called, the call copies that record with changes. Built-in operations accept the first form only.
 
 An `attempt` returns from the unit when its first expression is a failure. That expression must have a record type with an `ok` or `present` field of type Bool. See [Failures](language.md#failures).
 
