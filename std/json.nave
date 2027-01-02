@@ -12,9 +12,11 @@ export record Node
     parent: Int
 end
 
-# Nodes in the order they appear. The root is at position 0.
+# Nodes in the order they appear. The root is at position 0. places holds the
+# index of each node in its parent, which makes lookups in long arrays fast.
 export record Document
     nodes: List[Node]
+    places: List[Int]
 end
 
 export record ResultDocument
@@ -280,7 +282,7 @@ end
 unit Failed
     message: Text
     out ResultDocument
-    => ResultDocument(false, Document(List[Node]()), message)
+    => ResultDocument(false, Document(List[Node](), List[Int]()), message)
 end
 
 # Reads one JSON value. Errors name the character position, counted from 1.
@@ -293,6 +295,8 @@ export unit Parse
     end
     var nodes = List[Node]()
     var current = -1
+    var places = List[Int]()
+    var index = 0
     var expect = "value"
     var key = ""
     for token in scanned.values
@@ -302,6 +306,7 @@ export unit Parse
         var kind = token.kind
         if wantsValue and (kind == "{" or kind == "[")
             let position = size(nodes)
+            set places = append(places, index)
             if kind == "{"
                 set nodes = append(nodes, Node("object", key, "", current))
                 set expect = "first key"
@@ -310,6 +315,7 @@ export unit Parse
                 set expect = "first value"
             end
             set current = position
+            set index = 0
             set key = ""
         else if wantsValue and kind == "text"
             set added = "text"
@@ -342,9 +348,12 @@ export unit Parse
         end
         if added != ""
             set nodes = append(nodes, Node(added, key, token.value, current))
+            set places = append(places, index)
+            set index = index + 1
             set key = ""
         end
         if closes
+            set index = places[current] + 1
             set current = nodes[current].parent
         end
         if closes or added != ""
@@ -357,7 +366,7 @@ export unit Parse
     if expect != "end"
         => Failed("unexpected end of JSON")
     end
-    => ResultDocument(true, Document(nodes), "")
+    => ResultDocument(true, Document(nodes, places), "")
 end
 
 unit Collect
@@ -382,23 +391,95 @@ export unit Children
     => Collect(document.nodes, position, position + 1, List[Int]())
 end
 
+# The value directly in parent that position belongs to, or -1 if it is outside.
+# position comes after parent.
+unit Under
+    nodes: List[Node]
+    parent: Int
+    position: Int
+    out Int
+    let above = nodes[position].parent
+    if above == parent
+        => position
+    else if above < parent
+        => -1
+    end
+    => Under(nodes, parent, above)
+end
+
+# The value with an index in parent, or -1. It is searched from low, in growing
+# steps until one is too far and then by halves, so long arrays stay fast.
+unit Seek
+    document: Document
+    parent: Int
+    index: Int
+    low: Int
+    high: Int
+    step: Int
+    out Int
+    if low >= high
+        => -1
+    end
+    var at = low + (high - low) / 2
+    if low + step < at
+        set at = low + step
+    end
+    let child = Under(document.nodes, parent, at)
+    if child < 0
+        => Seek(document, parent, index, low, at, step)
+    else if document.places[child] == index
+        => child
+    else if document.places[child] < index
+        => Seek(document, parent, index, at + 1, high, step * 2 + 1)
+    end
+    => Seek(document, parent, index, low, child, step)
+end
+
 # The position of a named value in an object. The last one counts when a name repeats.
 export unit Member
     document: Document
     position: Int
     name: Text
     out core.MaybeInt
-    var found = core.NoneInt()
     if position >= size(document.nodes)
-        => found
-    else if document.nodes[position].kind == "object"
-        for child in Children(document, position)
-            if document.nodes[child].key == name
-                set found = core.SomeInt(child)
-            end
-        end
+        => core.NoneInt()
+    else if document.nodes[position].kind != "object"
+        => core.NoneInt()
     end
-    => found
+    let found = Named(document, position, name, 0, position + 1, 0, -1)
+    if found < 0
+        => core.NoneInt()
+    end
+    => core.SomeInt(found)
+end
+
+# The last value called name in the object parent, or before. Goes on from position
+# to the value with the index. Steps over short values and searches past long ones.
+unit Named
+    document: Document
+    parent: Int
+    name: Text
+    index: Int
+    position: Int
+    passed: Int
+    before: Int
+    out Int
+    if position >= size(document.nodes) or document.nodes[position].parent < parent
+        => before
+    else if document.nodes[position].parent == parent
+        var found = before
+        if document.nodes[position].key == name
+            set found = position
+        end
+        => Named(document, parent, name, index + 1, position + 1, 0, found)
+    else if passed < 8
+        => Named(document, parent, name, index, position + 1, passed + 1, before)
+    end
+    let next = Seek(document, parent, index, position, size(document.nodes), 0)
+    if next < 0
+        => before
+    end
+    => Named(document, parent, name, index, next, 0, before)
 end
 
 # Follows names and array indexes separated by dots, such as "items.0.price".
@@ -416,11 +497,15 @@ export unit Find
     for part in splitText(path, ".")
         if document.nodes[current.value].kind == "array"
             let index = text.ParseInt(part)
-            let children = Children(document, current.value)
-            if not index.ok or index.value < 0 or index.value >= size(children)
+            if not index.ok or index.value < 0 or index.value >= size(document.nodes)
                 => core.NoneInt()
             end
-            set current = core.SomeInt(children[index.value])
+            # At least one value stands before the item for each lower index.
+            let item = Seek(document, current.value, index.value, current.value + 1 + index.value, size(document.nodes), 0)
+            if item < 0
+                => core.NoneInt()
+            end
+            set current = core.SomeInt(item)
         else
             set current = Member(document, current.value, part)
             if not current.present

@@ -484,7 +484,7 @@ To add time to a moment, add a duration, as in `moment + time.Days(7)`. Time zon
 
 ## JSON
 
-`Parse` gives a `ResultDocument`, whose `value` is a `Document`. A Document holds `nodes`, a list of `Node` records in the order they appear, starting with the root at position 0. A Node has these fields.
+`Parse` gives a `ResultDocument`, whose `value` is a `Document`. A Document holds `nodes`, a list of `Node` records in the order they appear, starting with the root at position 0. Its other field, `places`, holds the index of each node in the object or array around it, counted from 0. A Node has these fields.
 
 | Field | Meaning |
 | --- | --- |
@@ -497,7 +497,7 @@ In the examples, `document` is the parsed value of `{"a": {"b": [1, 2.5, true, "
 
 | Unit | Behavior | Example | Result |
 | --- | --- | --- | --- |
-| `Parse(source)` | Reads one JSON value. Errors give the character position, counted from 1 | `json.Parse("[1, ]")` | `{ok: false, value: {nodes: []}, error: unexpected ] at character 5}` |
+| `Parse(source)` | Reads one JSON value. Errors give the character position, counted from 1 | `json.Parse("[1, ]")` | `{ok: false, value: {nodes: [], places: []}, error: unexpected ] at character 5}` |
 | `TextAt(document, path)` | The text at a path of names and array indexes | `json.TextAt(document, "a.b.3")` | `{ok: true, value: x, error: }` |
 | `IntAt(document, path)` | A number without a fraction or exponent | `json.IntAt(document, "a.b.0")` | `{ok: true, value: 1, error: }` |
 | `DecimalAt(document, path)` | A number as a binary Decimal | `json.DecimalAt(document, "a.b.1")` | `{ok: true, value: 2.5, error: }` |
@@ -515,7 +515,7 @@ In the examples, `document` is the parsed value of `{"a": {"b": [1, 2.5, true, "
 
 To write JSON, use [`toJson`](language.md#records-as-json). `Object` and `Array` are for names that are only known while the program runs.
 
-Names that contain a dot cannot be used in a path, so use `Member` for them. Each lookup searches the document, so visit long arrays with `Children`. After a failed `Parse`, lookups find nothing. Keep amounts of money as JSON texts, or read the number as written from the node's `value` and pass it to `exact.Parse`. A null character, written `\u0000`, is an error because Text cannot hold it.
+Names that contain a dot cannot be used in a path, so use `Member` for them. An index in a path, such as `orders.200.day`, is found quickly in an array of any length. A name is compared with each name of its object, so visit an object with very many names with `Children`. After a failed `Parse`, lookups find nothing. Keep amounts of money as JSON texts, or read the number as written from the node's `value` and pass it to `exact.Parse`. A null character, written `\u0000`, is an error because Text cannot hold it.
 
 ```nave
 import "std/json.nave" as json
