@@ -161,6 +161,10 @@ Direct executables contain the network and database operations only when they us
 
 A [program in Nave](../docs/standard-library.md#http) and one with Python's `urllib` requested 5 KB over `https://` from a server on the same computer, with a new connection each time. One request takes 7 ms with Nave and 54 ms with Python, both with the start of the program. 200 requests take 277 and 367 ms. These are medians of 21 and 7 interleaved runs on one machine. Both use OpenSSL, and `urllib` loads the certificates again for each request, which a program can avoid. Peak memory is 9 MB for one request and stays at 15 MB from 1,000 to 8,000 requests. A program that uses HTTP grew from 92 to 100 KB, whether it uses `https://` or not.
 
+### HTTPS server
+
+One client asked a small [server](../docs/standard-library.md#serve-https) on the same computer, which kept the connection open. A request takes 37 µs over HTTPS and 24 µs over HTTP. With a new connection for each request it takes 1.13 ms and 0.09 ms, because the client and server first agree on a key. These times include the client, which is written in Python, and the key of the certificate has the type P-256. An RSA key makes new connections slower. An idle connection keeps 58 KB with HTTPS and 4 KB with HTTP, so 1,000 of them need about 58 MB. Letting OpenSSL release its buffers reduced this from 69 KB. All numbers are from single runs on one machine, with the native backend.
+
 ### SQLite library
 
 `python3 benchmarks/sqlite_library.py` runs the same statements with `std.sqlite` and with Python's `sqlite3` module: 100,000 inserts in one transaction, 100,000 single lookups and one query for all rows. These are medians of 5 interleaved runs with the database in memory, including process startup.

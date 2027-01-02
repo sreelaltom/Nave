@@ -78,6 +78,25 @@ unit Main
 end
 """
 
+# The same server with HTTPS.
+SAFE = ECHO[:ECHO.index("unit Main")].replace('import "std/http.nave"', 'import "std/fs.nave" as fs\nimport "std/http.nave"') + """
+unit Main
+    certificate: Text
+    key: Text
+    limit: Int
+    uses console, files, network
+    out Text
+    let first = fs.Read(certificate)
+    let second = fs.Read(key)
+    let server = http.ListenSecure("127.0.0.1", 0, first.value, second.value)
+    if not server.ok
+        => "error: 0\\n" + server.error
+    end
+    do io.WriteLine(toText(server.value.port))
+    => Serve(http.Server(server.value, limit: limit), 0)
+end
+"""
+
 FETCH = """
 import "std/http.nave" as http
 
@@ -172,16 +191,21 @@ end
 """
 
 BUILD = Path()
+CERTIFICATES = Path()
 
 
 def setUpModule():
     """Build every program once with each backend."""
-    global BUILD
+    global BUILD, CERTIFICATES
     directory = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(directory.cleanup)
     BUILD = Path(directory.name)
     (BUILD / "std").symlink_to(root / "std")
-    sources = {"echo": ECHO, "fetch": FETCH, "lines": LINES, "tls": TLS}
+    if shutil.which("openssl"):
+        CERTIFICATES = BUILD / "certificates"
+        CERTIFICATES.mkdir()
+        make_certificates(CERTIFICATES)
+    sources = {"echo": ECHO, "safe": SAFE, "fetch": FETCH, "lines": LINES, "tls": TLS}
     jobs = []
     for name, source in sources.items():
         (BUILD / f"{name}.nave").write_text(source)
@@ -195,15 +219,41 @@ def setUpModule():
             raise AssertionError(job.args)
 
 
+def make_certificates(place):
+    """An authority that only these tests trust, another one, and certificates from both for one key."""
+    def openssl(*arguments):
+        subprocess.run(["openssl", *map(str, arguments)], check=True, capture_output=True, cwd=place)
+    for name in ("ca", "other"):
+        openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", 2, "-subj", f"/CN={name}",
+                "-keyout", f"{name}.key", "-out", f"{name}.pem")
+    openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=localhost", "-keyout", "key.pem", "-out", "request.pem")
+    for name, authority, names, days in (("good", "ca", "DNS:localhost,IP:127.0.0.1", ["-days", 2]), ("unknown", "other", "DNS:localhost", ["-days", 2]),
+                                         ("name", "ca", "DNS:a.localhost,DNS:*.example.com", ["-days", 2]),
+                                         ("old", "ca", "DNS:localhost", ["-not_before", "20200101000000Z", "-not_after", "20200201000000Z"])):
+        (place / "names").write_text(f"subjectAltName={names}\n")
+        openssl("x509", "-req", "-in", "request.pem", "-CA", f"{authority}.pem", "-CAkey", f"{authority}.key", "-out", f"{name}.pem", "-extfile", "names", *days)
+
+
 class Running:
     """A Nave server process. The first line it prints ends with its port."""
     def __init__(self, name, backend, *arguments, **environment):
+        self.secure = None
+        if name == "safe":
+            arguments = [CERTIFICATES / "good.pem", CERTIFICATES / "key.pem", *arguments]
+            self.secure = ssl.create_default_context(cafile=CERTIFICATES / "ca.pem")
+            self.secure.verify_flags &= ~ssl.VERIFY_X509_STRICT  # The test authority states no uses.
         self.process = subprocess.Popen([BUILD / f"{name}.{backend}", *map(str, arguments)], stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, text=True, env={**os.environ, **environment})
         self.port = int(self.process.stdout.readline().strip().split(":")[-1])
 
     def connect(self, timeout=10):
-        return socket.create_connection(("127.0.0.1", self.port), timeout)
+        plain = socket.create_connection(("127.0.0.1", self.port), timeout)
+        return self.secure.wrap_socket(plain, server_hostname="localhost", suppress_ragged_eofs=False) if self.secure else plain
+
+    def client(self, timeout):
+        if self.secure:
+            return http.client.HTTPSConnection("localhost", self.port, timeout=timeout, context=self.secure)
+        return http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
 
     def ask(self, data):
         """Send bytes, and read until the server closes."""
@@ -254,10 +304,12 @@ LAST = b"Host: x\r\nConnection: close\r\n\r\n"
 
 @unittest.skipUnless(nave.exists(), "build the compiler with make first")
 class ServerTests(unittest.TestCase):
+    program = "echo"
+
     @both
     def test_connection_reuse_and_answers(self, backend):
-        with Running("echo", backend, 100000) as server:
-            client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        with Running(self.program, backend, 100000) as server:
+            client = server.client(10)
             for i in range(50):
                 client.request("PUT", f"/a%20b/{i}//?x=1?2&y", "caf\u00e9 \U0001f600".encode() * i, {"X-Long": "v:" * i})
                 answer = client.getresponse()
@@ -288,7 +340,7 @@ class ServerTests(unittest.TestCase):
 
     @both
     def test_old_and_closing_clients(self, backend):
-        with Running("echo", backend, 1000) as server:
+        with Running(self.program, backend, 1000) as server:
             self.assertIn(b"Connection: close\r\n", server.ask(b"GET /count HTTP/1.0\r\n\r\n"))
             self.assertIn(b"Connection: close\r\n", server.ask(b"GET /count HTTP/1.1\r\nHOST:x\r\nconnection: foo , CLOSE\r\n\r\n"))
             with server.connect() as client:
@@ -303,7 +355,7 @@ class ServerTests(unittest.TestCase):
     def test_split_and_pipelined(self, backend):
         """Requests that arrive in random pieces and several at once are answered in order."""
         draw = random.Random(3)
-        with Running("echo", backend, 100000) as server:
+        with Running(self.program, backend, 100000) as server:
             for _ in range(60):
                 expected, data = [], b""
                 for i in range(draw.randint(1, 6)):
@@ -336,7 +388,7 @@ class ServerTests(unittest.TestCase):
     @both
     def test_precondition(self, backend):
         """Header values arrive without surrounding spaces, and 412 has its own reason text."""
-        with Running("echo", backend, 1000) as server:
+        with Running(self.program, backend, 1000) as server:
             with server.connect() as client:
                 client.sendall(b'GET /stale HTTP/1.1\r\nHost: x\r\nIf-Match: \t "1 2"  \r\n\r\n')
                 status, _, body = read_response(client.makefile("rb"))
@@ -370,7 +422,7 @@ class ServerTests(unittest.TestCase):
             (400, post + b"Content-Length: 2\r\n\r\n\xc3\x28"), (400, post + b"Content-Length: 1\r\n\r\n\x00"),
             (431, get + b"A: " + b"b" * 40000 + b"\r\n\r\n"), (431, b"GET /" + b"a" * 100000),
         ]
-        with Running("echo", backend, 1000) as server:
+        with Running(self.program, backend, 1000) as server:
             for status, data in cases:
                 answer = server.ask(data)
                 self.assertEqual(answer[:12], b"HTTP/1.1 %d" % status, data[:200])
@@ -386,7 +438,7 @@ class ServerTests(unittest.TestCase):
         """Changed bytes give an answer or a closed connection, and the server goes on."""
         draw = random.Random(5)
         base = b"POST /a?b HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nA: b\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
-        with Running("echo", backend, 1000) as server:
+        with Running(self.program, backend, 1000) as server:
             for _ in range(500):
                 data = bytearray(base)
                 for _ in range(draw.randint(1, 3)):
@@ -394,7 +446,7 @@ class ServerTests(unittest.TestCase):
                     data[at:at+draw.randint(0, 2)] = bytes(draw.choice(b"\x00\r\n: 0aZ;\xff\xc3\x80") for _ in range(draw.randint(0, 2)))
                 with server.connect() as client:
                     client.sendall(data)
-                    client.shutdown(socket.SHUT_WR)
+                    socket.socket.shutdown(client, socket.SHUT_WR)  # That of ssl would end the encryption.
                     answer = read_all(client)
                 self.assertTrue(answer == b"" or answer.startswith(b"HTTP/1.1 "), data)
             self.assertIn(b" 200 ", server.ask(b"GET /count HTTP/1.1\r\n" + LAST))
@@ -402,7 +454,7 @@ class ServerTests(unittest.TestCase):
 
     @both
     def test_expect_continue(self, backend):
-        with Running("echo", backend, 1000) as server, server.connect() as client:
+        with Running(self.program, backend, 1000) as server, server.connect() as client:
             stream = client.makefile("rb")
             client.sendall(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nExpect: 100-Continue\r\n\r\n")
             self.assertEqual(stream.readline() + stream.readline(), b"HTTP/1.1 100 Continue\r\n\r\n")
@@ -415,7 +467,7 @@ class ServerTests(unittest.TestCase):
     def test_slow_clients_do_not_block(self, backend):
         """Silent, unfinished and unread connections leave the others served."""
         body = b"z" * 8_000_000
-        with Running("echo", backend, 10_000_000) as server:
+        with Running(self.program, backend, 10_000_000) as server:
             held = [server.connect() for _ in range(200)]
             for i, client in enumerate(held):
                 if i % 2:
@@ -435,7 +487,7 @@ class ServerTests(unittest.TestCase):
     @both
     def test_more_clients_than_places(self, backend):
         """Idle connections make room for new ones."""
-        with Running("echo", backend, 1000) as server:
+        with Running(self.program, backend, 1000) as server:
             held = []
             try:
                 for _ in range(900):
@@ -447,9 +499,16 @@ class ServerTests(unittest.TestCase):
                     client.close()
                 held = held[300:] + [server.connect() for _ in range(300)]
             extra = [server.connect() for _ in range(100)]
+            secure = f"""
+import ssl
+context = ssl.create_default_context(cafile={str(CERTIFICATES / "ca.pem")!r})
+context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+held[-1] = context.wrap_socket(held[-1], server_hostname="localhost")
+""" if server.secure else ""
             others = subprocess.Popen(["python3", "-c", f"""
 import socket
 held = [socket.create_connection(("127.0.0.1", {server.port})) for _ in range(200)]
+{secure}
 held[-1].sendall(b"GET /count HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
 print(held[-1].recv(100)[:12].decode())
 """], stdout=subprocess.PIPE, text=True)
@@ -460,7 +519,7 @@ print(held[-1].recv(100)[:12].decode())
 
     @both
     def test_clients_that_leave(self, backend):
-        with Running("echo", backend, 10_000_000) as server:
+        with Running(self.program, backend, 10_000_000) as server:
             for i in range(200):
                 client = server.connect()
                 client.sendall(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 300000\r\n\r\n" + b"a" * (300000 if i % 2 else 5))
@@ -472,13 +531,76 @@ print(held[-1].recv(100)[:12].decode())
     @both
     def test_collection_under_stress(self, backend):
         """Values stay whole when freed memory is overwritten at once."""
-        with Running("echo", backend, 100000, NAVE_GC_STRESS="3") as server:
-            client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=20)
+        with Running(self.program, backend, 100000, NAVE_GC_STRESS="3") as server:
+            client = server.client(20)
             for i in range(20):
                 client.request("POST", f"/p{i}/caf%C3%A9?q={i}", f"body {i} " * 20)
                 answer = client.getresponse().read().decode()
                 self.assertTrue(answer.startswith(f"POST\np{i}|caf\u00e9\n?q={i}\n"), answer)
                 self.assertTrue(answer.endswith("\n\n" + f"body {i} " * 20))
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs the openssl command for certificates")
+class SecureServerTests(ServerTests):
+    """Everything that holds for HTTP also holds for HTTPS."""
+    program = "safe"
+
+    @both
+    def test_versions_and_trust(self, backend):
+        with Running("safe", backend, 1000) as server:
+            for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+                server.secure.minimum_version = server.secure.maximum_version = version
+                with server.connect() as client:
+                    self.assertEqual(client.version(), version.name.replace("_", "."))
+                    client.sendall(b"GET /count HTTP/1.1\r\nHost: x\r\n\r\n")
+                    self.assertEqual(read_response(client.makefile("rb"))[0], "HTTP/1.1 200 OK")
+            server.secure = ssl.create_default_context()
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                server.connect()
+            old = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            old.check_hostname, old.verify_mode = False, ssl.CERT_NONE
+            old.set_ciphers("ALL:@SECLEVEL=0")
+            old.minimum_version, old.maximum_version = ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1
+            server.secure = old
+            with self.assertRaises(OSError):
+                server.connect()
+
+    @both
+    def test_clients_without_encryption(self, backend):
+        """Silent clients, plain HTTP and damaged handshakes end alone."""
+        with Running("safe", backend, 1000) as server:
+            plain = [socket.create_connection(("127.0.0.1", server.port), 10) for _ in range(300)]
+            chance = random.Random(7)
+            for i, client in enumerate(plain):
+                if i % 3 == 1:
+                    client.sendall(b"GET /count HTTP/1.1\r\nHost: x\r\n\r\n")
+                elif i % 3 == 2:
+                    client.sendall(b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03" + chance.randbytes(chance.randrange(600)))
+            start = time.monotonic()
+            for _ in range(20):
+                self.assertIn(b" 200 ", server.ask(b"GET /count HTTP/1.1\r\n" + LAST))
+            self.assertLess(time.monotonic() - start, 5)
+            self.assertNotIn(b"200", plain[1].recv(100))
+            for client in plain:
+                client.close()
+            self.assertEqual(server.ask(b"GET /count HTTP/1.1\r\n" + LAST)[-2:], b"20")
+
+    @both
+    def test_wrong_certificates(self, backend):
+        place = CERTIFICATES
+        (place / "chain.pem").write_text((place / "good.pem").read_text() + (place / "ca.pem").read_text())
+        subprocess.run(["openssl", "ec", "-aes256", "-passout", "pass:secret", "-in", place / "key.pem", "-out", place / "locked.pem"], check=True, capture_output=True)
+        for certificate, key, error in (("names", "key.pem", "the certificate is not a PEM certificate"), ("good.pem", "names", "the key is not a PEM private key"),
+                                        ("good.pem", "ca.key", "TLS failed: "), ("good.pem", "locked.pem", "without a password"), ("good.pem", "good.pem", "the key is not")):
+            done = subprocess.run([BUILD / f"safe.{backend}", place / certificate, place / key, "1000"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+            self.assertIn(error, done.stdout, (certificate, key))
+
+    @both
+    def test_nave_client(self, backend):
+        with Running("safe", backend, 1000) as server:
+            done = subprocess.run([BUILD / f"fetch.{backend}", "GET", f"https://localhost:{server.port}/count", "", "5000"], capture_output=True, text=True,
+                                  env={**os.environ, "SSL_CERT_FILE": str(CERTIFICATES / "ca.pem")}, timeout=20)
+            self.assertTrue(done.stdout.startswith("200;") and done.stdout.strip().endswith("|0"), done.stdout)
 
 
 @unittest.skipUnless(nave.exists(), "build the compiler with make first")
@@ -612,21 +734,7 @@ class SecureTests(unittest.TestCase):
     """Servers with certificates of an authority that only these tests trust."""
     @classmethod
     def setUpClass(cls):
-        directory = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(directory.cleanup)
-        cls.place = place = Path(directory.name)
-
-        def openssl(*arguments):
-            subprocess.run(["openssl", *map(str, arguments)], check=True, capture_output=True, cwd=place)
-        for name in ("ca", "other"):
-            openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", 2, "-subj", f"/CN={name}",
-                    "-keyout", f"{name}.key", "-out", f"{name}.pem")
-        openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=localhost", "-keyout", "key.pem", "-out", "request.pem")
-        for name, authority, names, days in (("good", "ca", "DNS:localhost,IP:127.0.0.1", ["-days", 2]), ("unknown", "other", "DNS:localhost", ["-days", 2]),
-                                             ("name", "ca", "DNS:a.localhost,DNS:*.example.com", ["-days", 2]),
-                                             ("old", "ca", "DNS:localhost", ["-not_before", "20200101000000Z", "-not_after", "20200201000000Z"])):
-            (place / "names").write_text(f"subjectAltName={names}\n")
-            openssl("x509", "-req", "-in", "request.pem", "-CA", f"{authority}.pem", "-CAkey", f"{authority}.key", "-out", f"{name}.pem", "-extfile", "names", *days)
+        cls.place = CERTIFICATES
 
     def serve(self, certificate, work, before=None, version=None):
         """Accept one client, and do the work on the encrypted connection. Gives the port and what went wrong."""
