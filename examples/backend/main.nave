@@ -21,8 +21,10 @@ unit Main
     path: Text
     uses console, files, network
     out Text
-    let database = try store.Open(path) else error
     let server = try http.Listen("127.0.0.1", port) else error
     do io.WriteLine("Listening on http://127.0.0.1:" + toText(server.port))
+    # What follows runs in four processes, each with its own connection to the database.
+    do try http.Workers(server, 4) else error
+    let database = try store.Open(path) else error
     => Serve(server, database)
 end

@@ -1,4 +1,5 @@
 """Sockets, the HTTP library and the example backend with real, slow and hostile clients, on both backends."""
+import concurrent.futures
 import contextlib
 import http.client
 import json
@@ -6,6 +7,7 @@ import os
 from pathlib import Path
 import random
 import shutil
+import signal
 import socket
 import sqlite3
 import ssl
@@ -94,6 +96,88 @@ unit Main
     end
     do io.WriteLine(toText(server.value.port))
     => Serve(http.Server(server.value, limit: limit), 0)
+end
+"""
+
+# /slow waits, /fail stops the worker, /end stops the server. The others give how often this worker answered.
+WORKERS = """
+import "std/core.nave" as core
+import "std/fs.nave" as fs
+import "std/http.nave" as http
+import "std/io.nave" as io
+import "std/sqlite.nave" as sqlite
+import "std/time.nave" as time
+
+unit Route
+    request: http.Request
+    count: Int
+    uses clock
+    out http.Response
+    if request.path == "/slow"
+        do time.Sleep(500)
+    else if request.path == "/fail"
+        => http.Reply(200, toText(1 / (count - count)))
+    end
+    => http.Reply(200, toText(count))
+end
+
+unit Serve
+    server: http.Server
+    count: Int
+    uses network, clock
+    out Text
+    let request = try http.Next(server) else error
+    let response = Route(request, count)
+    do http.Respond(request, response)
+    if request.path == "/end"
+        => "ended"
+    end
+    => Serve(server, count + 1)
+end
+
+unit Listen
+    place: Text
+    uses files, network
+    out http.ResultServer
+    if place == ""
+        => http.Listen("127.0.0.1", 0)
+    end
+    let certificate = try fs.Read(place + "/good.pem")
+    let key = try fs.Read(place + "/key.pem")
+    => http.ListenSecure("127.0.0.1", 0, certificate, key)
+end
+
+unit Refused
+    server: http.Server
+    uses files, network
+    out Text
+    let database = try sqlite.Open(":memory:") else error
+    let early = http.Workers(server, 2)
+    do sqlite.Close(database)
+    let many = http.Workers(server, 257)
+    let none = http.Workers(http.Server(server, id: 5), 2)
+    => early.error + ";" + many.error + ";" + none.error
+end
+
+unit Main
+    workers: Int
+    place: Text
+    mode: Text
+    uses files, network, console, clock
+    out Text
+    let server = try Listen(place) else error
+    if mode == "refused"
+        => Refused(server)
+    end
+    do io.WriteLine(toText(server.port))
+    do try http.Workers(server, workers) else error
+    let again = http.Workers(server, workers)
+    if again.ok or mode == "stop"
+        => "stopped: " + again.error
+    else if mode == "crash"
+        => toText(1 / (server.limit - server.limit))
+    end
+    => Serve(server, 0)
 end
 """
 
@@ -205,7 +289,7 @@ def setUpModule():
         CERTIFICATES = BUILD / "certificates"
         CERTIFICATES.mkdir()
         make_certificates(CERTIFICATES)
-    sources = {"echo": ECHO, "safe": SAFE, "fetch": FETCH, "lines": LINES, "tls": TLS}
+    sources = {"echo": ECHO, "safe": SAFE, "workers": WORKERS, "fetch": FETCH, "lines": LINES, "tls": TLS}
     jobs = []
     for name, source in sources.items():
         (BUILD / f"{name}.nave").write_text(source)
@@ -234,14 +318,20 @@ def make_certificates(place):
         openssl("x509", "-req", "-in", "request.pem", "-CA", f"{authority}.pem", "-CAkey", f"{authority}.key", "-out", f"{name}.pem", "-extfile", "names", *days)
 
 
+def trust():
+    """Settings of a client that trusts the test authority."""
+    context = ssl.create_default_context(cafile=CERTIFICATES / "ca.pem")
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT  # The authority states no uses.
+    return context
+
+
 class Running:
     """A Nave server process. The first line it prints ends with its port."""
     def __init__(self, name, backend, *arguments, **environment):
         self.secure = None
         if name == "safe":
             arguments = [CERTIFICATES / "good.pem", CERTIFICATES / "key.pem", *arguments]
-            self.secure = ssl.create_default_context(cafile=CERTIFICATES / "ca.pem")
-            self.secure.verify_flags &= ~ssl.VERIFY_X509_STRICT  # The test authority states no uses.
+            self.secure = trust()
         self.process = subprocess.Popen([BUILD / f"{name}.{backend}", *map(str, arguments)], stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, text=True, env={**os.environ, **environment})
         self.port = int(self.process.stdout.readline().strip().split(":")[-1])
@@ -604,6 +694,83 @@ class SecureServerTests(ServerTests):
 
 
 @unittest.skipUnless(nave.exists(), "build the compiler with make first")
+class WorkerTests(unittest.TestCase):
+    """Several processes that answer for one address."""
+    def ask(self, server, path):
+        try:
+            return server.ask(b"GET %s HTTP/1.1\r\n" % path.encode() + LAST).decode()
+        except OSError:
+            return ""
+
+    def together(self, server, paths):
+        with concurrent.futures.ThreadPoolExecutor(len(paths)) as pool:
+            return list(pool.map(lambda path: self.ask(server, path), paths))
+
+    def workers(self, server):
+        return Path(f"/proc/{server.process.pid}/task/{server.process.pid}/children").read_text().split()
+
+    def wait(self, condition):
+        end = time.monotonic() + 10
+        while not condition():
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.01)
+
+    @both
+    def test_workers(self, backend):
+        for place in ("", CERTIFICATES) if shutil.which("openssl") else ("",):
+            with self.subTest(place=place), Running("workers", backend, 4, place, "") as server:
+                if place:
+                    server.secure = trust()
+                self.assertIn(" 200 ", self.ask(server, "/"))
+                self.wait(lambda: len(self.workers(server)) == 4)
+                time.sleep(0.1)
+                start = time.monotonic()
+                self.assertEqual([answer[9:12] for answer in self.together(server, ["/slow"] * 4)], ["200"] * 4)
+                # One process would take 2 seconds, and a handshake can put two requests on one worker.
+                self.assertLess(time.monotonic() - start, 1.8 if place else 0.95)
+                # A failing request only costs its own worker, which is replaced.
+                first = self.workers(server)
+                for _ in range(4):
+                    self.assertEqual(self.ask(server, "/fail"), "")
+                self.wait(lambda: len(self.workers(server)) == 4 and first != self.workers(server))
+                os.kill(int(self.workers(server)[0]), signal.SIGKILL)
+                self.wait(lambda: len(self.workers(server)) == 4)
+                self.assertEqual([answer[9:12] for answer in self.together(server, ["/"] * 40)], ["200"] * 40)
+                self.assertIn(" 200 ", self.ask(server, "/end"))
+                code, out, error = server.finish()
+                self.assertEqual((code, out), (0, "ended\n"))
+                self.assertEqual((error.count("division by zero"), error.count("a worker was ended by signal 9")), (4, 1))
+
+    @both
+    def test_starts_and_ends(self, backend):
+        # Mistakes before the first request end the program, once.
+        with Running("workers", backend, 3, "", "stop") as server:
+            self.assertEqual(server.finish(), (0, "stopped: this is a worker already\n", ""))
+        with Running("workers", backend, 3, "", "crash") as server:
+            code, out, error = server.finish()
+            self.assertEqual((code, out, error.count("division by zero")), (1, "", 1))
+        done = subprocess.run([BUILD / f"workers.{backend}", "1", "", "refused"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(done.stdout, "open databases after starting workers;the number of workers is not from 0 to 256;connection is not open\n")
+        # Workers end with the program, however it is stopped.
+        for sign in (signal.SIGTERM, signal.SIGKILL):
+            with Running("workers", backend, 0, "", "") as server:
+                self.wait(lambda: len(self.workers(server)) == os.cpu_count())
+                workers = self.workers(server)
+                server.process.send_signal(sign)
+                server.finish()
+                self.wait(lambda: not any(Path(f"/proc/{worker}").exists() for worker in workers))
+
+    @both
+    def test_late_request(self, backend):
+        """A client that connects and says nothing for a while is still served."""
+        with Running("workers", backend, 2, "", "") as server, server.connect() as client:
+            time.sleep(1.5)
+            self.assertIn(" 200 ", self.ask(server, "/"))
+            client.sendall(b"GET / HTTP/1.1\r\n" + LAST)
+            self.assertIn(b" 200 ", read_all(client))
+
+
+@unittest.skipUnless(nave.exists(), "build the compiler with make first")
 class ClientTests(unittest.TestCase):
     def fetch(self, backend, url, method="GET", body="", timeout=5000):
         done = subprocess.run([BUILD / f"fetch.{backend}", method, url, body, str(timeout)], capture_output=True, text=True, timeout=30)
@@ -905,6 +1072,10 @@ class BackendTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.file = Path(directory.name) / "tasks.db"
 
+    def remove(self):
+        for file in self.file.parent.glob("tasks.db*"):
+            file.unlink()
+
     def call(self, server, method, path, body=None):
         client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
         client.request(method, path, body if body is None or isinstance(body, str) else json.dumps(body))
@@ -915,7 +1086,7 @@ class BackendTests(unittest.TestCase):
 
     @both
     def test_tasks(self, backend):
-        self.file.unlink(missing_ok=True)
+        self.remove()
         with Running("backend", backend, 0, self.file) as server:
             call = lambda *arguments: self.call(server, *arguments)[:2]
             self.assertEqual(call("GET", "/tasks"), (200, []))
@@ -950,13 +1121,14 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(self.call(server, "POST", "/tasks", {"title": "d"})[:2], (500, {"error": "the database does not work"}))
                 other.execute("DROP TRIGGER refuse")
                 self.assertEqual(other.execute("SELECT * FROM tasks").fetchall(), [(2, "Jams", 1), (4, "c", 0)])
+        self.remove()
         self.file.write_text("not a database " * 100)
         done = subprocess.run([BUILD / f"backend.{backend}", "0", self.file], capture_output=True, text=True, timeout=10)
-        self.assertEqual(done.stdout, f"{self.file}: file is not a database\n")
+        self.assertRegex(done.stdout, f"^Listening on .*\n{self.file}: file is not a database\n$")
 
     @both
     def test_concurrent_clients(self, backend):
-        self.file.unlink(missing_ok=True)
+        self.remove()
         with Running("backend", backend, 0, self.file) as server:
             failures = []
 

@@ -110,6 +110,7 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `net_close` | Int | Bool | network | net, http |
 | `net_secure` | Int, Text, Int | Bool | network | net, http |
 | `http_secure` | Int, Text, Text | Bool | network | http |
+| `http_workers` | Int, Int | Bool | network | http |
 | `http_next` | Int, Int | Int | network | http |
 | `http_respond` | Int, Text, Text | Bool | network | http |
 | `http_receive` | Int, Bool, Int, Int | Bool | network | http |

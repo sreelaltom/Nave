@@ -8,6 +8,7 @@ import urllib.parse
 
 lock = threading.Lock()
 database = sqlite3.connect(sys.argv[2], isolation_level=None, check_same_thread=False)
+database.execute("PRAGMA journal_mode = WAL")
 database.execute("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")
 
 
