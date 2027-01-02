@@ -532,6 +532,14 @@ export unit WithHeader
     => Response(response, headers: append(response.headers, Header(name, value)))
 end
 
+# Text from outside as a part of an HTML page, where it cannot add tags or end an attribute in quotes.
+export unit EscapeHtml
+    value: Text
+    out Text
+    let first = text.Replace(text.Replace(value, "&", "&amp;"), "<", "&lt;")
+    => text.Replace(text.Replace(text.Replace(first, ">", "&gt;"), "\"", "&quot;"), "'", "&#39;")
+end
+
 # A request without headers or body, a timeout of 30 seconds and a limit of 10 MB.
 # Change it with Call(request, body: "x").
 export unit NewCall

@@ -57,7 +57,7 @@ Int and Decimal arguments may have leading whitespace and a sign. Trailing chara
 | Status | Meaning |
 | --- | --- |
 | 0 | The command worked. For `run` and built programs, `Main` returned, also when the text it returned describes a failure |
-| 1 | The program has mistakes, a test failed, there are no tests, or the program stopped, for example with a division by zero |
+| 1 | The program has mistakes, a test failed, there are no tests, or the program stopped, for example with a division by zero or because its output could not be written |
 | 2 | The arguments of the program do not fit the inputs of `Main` |
 
 `run` gives the status of the program. On Linux it becomes the program, so stopping `nave run` stops the program too. A program cannot choose its status. `check`, `build` and `test` write mistakes to standard error.

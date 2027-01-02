@@ -258,7 +258,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 #### Interoperability work
 
 - [x] Specify external operations and explicit capabilities.
-- [x] Add runtime support for external operations and evaluate its behavior independently.
+- [x] Add runtime support for external operations and test it on its own.
 - [x] Add bindings to existing libraries: the C mathematics library in `std.math` and zlib as an example.
 - [x] Document the interoperability model.
 
@@ -301,6 +301,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Show each mistake as a small diff with a correction that passed a check, and write the corrections with `check --fix`.
 - [x] Keep values in registers, inline small units and change unshared lists and maps in place, and compare thirteen common tasks with C and Python.
 - [x] Repeat with `while`.
+- [x] Report a failure when a program cannot write its output, such as on a full disk.
 - [x] Change units and records by name with `nave edit`, as whole declarations or single lines.
 - [x] Write one unit for every type, as in `Contains(values: List[T], item: T)`.
 - [x] Compare the run time, build time, memory and source size of sixteen tasks with [C++, Go, Rust and Java](benchmarks/README.md#other-languages).
@@ -356,7 +357,6 @@ These are all the open steps, in the order in which they help most. Each is smal
 - [ ] Finish the open requests when a server is stopped.
 - [ ] Add WebSockets, for pages that update by themselves.
 - [ ] Let a program choose its exit status.
-- [ ] Report a failure when a program cannot write its output, such as on a full disk.
 - [ ] Start other programs.
 - [ ] Add time zones.
 - [ ] Measure complete servers on several machines, next to other languages.

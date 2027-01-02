@@ -3629,18 +3629,21 @@ int process_id() {
 struct TempDir {
     fs::path path;
     TempDir() {
-        auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
-#ifdef _WIN32
-        auto pid = _getpid();
+#ifndef _WIN32
+        // Only this user may look into it.
+        string pattern = (fs::temp_directory_path() / "nave-XXXXXX").string();
+        if (!mkdtemp(pattern.data())) throw Error("cannot create temporary directory");
+        path = pattern;
 #else
-        auto pid = getpid();
-#endif
+        auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+        auto pid = _getpid();
         for (int i = 0; i < 100; ++i) {
             path = fs::temp_directory_path() / ("nave-" + std::to_string(pid) + "-" +
                    std::to_string(tick) + "-" + std::to_string(i));
             if (fs::create_directory(path)) return;
         }
         throw Error("cannot create temporary directory");
+#endif
     }
     ~TempDir() { std::error_code ec; fs::remove_all(path,ec); }
 };
@@ -3871,7 +3874,7 @@ string executable_source(const string &code, const Unit &entry) {
         }
     }
     s += ctype(entry.output) + " result = u_" + entry.name + "(" + args + ");\n";
-    s += "n_print_" + mangle(entry.output) + "(result); putchar(10);\n";
+    s += "n_print_" + mangle(entry.output) + "(result); putchar(10);\nn_op_finish(&n_runtime);\n";
     return s + "return 0;\n}\n";
 }
 void build_via_c(const Program &p, const string &source, const fs::path &output, const fs::path &tmp) {

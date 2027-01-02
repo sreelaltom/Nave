@@ -918,7 +918,7 @@ Some mistakes only appear while the program runs. It then prints a message on st
 | `toInt(1e30)` | `Decimal outside Int range` |
 | `size(toText(1.5, 200))` | `decimal places must be 0 to 100` |
 
-Running out of stack prints `nave: stack overflow` on the direct Linux backend. Invalid command-line arguments exit with status 2, as described in the [compiler guide](compiler.md#commands).
+Running out of stack prints `nave: stack overflow` on the direct Linux backend. When the output cannot be written, for example to a full disk, a program prints `nave: cannot write the output`. Invalid command-line arguments exit with status 2, as described in the [compiler guide](compiler.md#commands).
 
 ## Reserved names
 

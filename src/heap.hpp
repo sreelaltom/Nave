@@ -190,6 +190,10 @@ static void n_stop(n_ops *r, const char *message) {
     N_C(fwrite)("\n", 1, 1, N_STREAM(stderr));
     N_C(exit)(1);
 }
+// What a program printed must have arrived, or its exit status says otherwise.
+N_OP(void) n_op_finish(n_ops *r) {
+    if (N_C(fflush)(N_STREAM(stdout)) || N_C(ferror)(N_STREAM(stdout))) n_stop(r, "cannot write the output");
+}
 #ifdef N_PLAIN
 // Without mmap, values stay until the program ends.
 static void n_start(n_ops *r, void *stack) { (void)r; (void)stack; }

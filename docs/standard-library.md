@@ -353,6 +353,7 @@ A server waits for requests with `Next` and answers each one with `Respond`. Uni
 | `HeaderOf(headers, name)` | The first header with a name in any case, as a `MaybeText` | `http.HeaderOf([http.Header("accept", "text/html")], "Accept")` | `{present: true, value: text/html}` |
 | `Reply(status, body)` | A response with plain text | `http.Reply(200, "hi")` | `{status: 200, headers: [{name: Content-Type, value: text/plain; charset=utf-8}], body: hi}` |
 | `ReplyJson(status, json)` | A response with a finished JSON document | `http.ReplyJson(404, "{}")` | `{status: 404, headers: [{name: Content-Type, value: application/json}], body: {}}` |
+| `EscapeHtml(value)` | Makes text from outside safe as a part of an HTML page or of an attribute in quotes | `http.EscapeHtml("<b>Tom & 'Jo'</b>")` | `&lt;b&gt;Tom &amp; &#39;Jo&#39;&lt;/b&gt;` |
 | `WithHeader(response, name, value)` | Adds a header | `http.WithHeader(http.Response(303, List[http.Header](), ""), "Location", "/")` | `{status: 303, headers: [{name: Location, value: /}], body: }` |
 | `Get(url)` | Requests a URL. Every status is `ok: true` | `http.Get("http://127.0.0.1:8080/")` | The response as a `ResultResponse` |
 | `PostJson(url, json)` | Sends a JSON document | `http.PostJson("http://127.0.0.1:8080/", "{}")` | The response as a `ResultResponse` |
