@@ -156,7 +156,7 @@ TextAt(document: Document, path: Text) out core.ResultText  # path such as "item
 IntAt(document: Document, path: Text) out core.ResultInt  # 2.0, "2" and true are errors
 DecimalAt(document: Document, path: Text) out core.ResultDecimal
 BoolAt(document: Document, path: Text) out core.ResultBool
-TextsAt(document: Document, path: Text) out ResultTexts  # a whole array. Any other kind in it is an error
+TextsAt(document: Document, path: Text) out ResultTexts  # a whole array. Anything else, also inside it, is an error
 IntsAt(document: Document, path: Text) out ResultInts
 Find(document: Document, path: Text) out core.MaybeInt  # position in nodes. present tells whether the path exists
 Member(document: Document, position: Int, name: Text) out core.MaybeInt

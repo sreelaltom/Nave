@@ -276,6 +276,93 @@
       "setup_tokens": 38253,
       "work_tokens": 104641,
       "library_source_characters_read": 29883
+    },
+    "sonnet-nave-1-contracts": {
+      "first": {
+        "compiles": false,
+        "groups_passed": 0,
+        "checks_passed": 0,
+        "problem": [
+          "nave: routes.nave:88: name every input of store.Page or none: store.Page(database: sqlite.Database, filter: store.Filter, limit: Int, offset: Int) uses files out store.ResultTasks"
+        ]
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 20866,
+      "agent_tokens": 81982,
+      "output_tokens": 18253,
+      "output_tokens_first_version": 14055,
+      "tool_uses": 7,
+      "seconds": 104.3,
+      "setup_tokens": 38269,
+      "work_tokens": 43713,
+      "library_source_characters_read": 0
+    },
+    "sonnet-nave-2-contracts": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 21426,
+      "agent_tokens": 80595,
+      "output_tokens": 17384,
+      "output_tokens_first_version": 13452,
+      "tool_uses": 6,
+      "seconds": 99.9,
+      "setup_tokens": 38265,
+      "work_tokens": 42330,
+      "library_source_characters_read": 0
+    },
+    "haiku-nave-1-contracts": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 25049,
+      "agent_tokens": 154605,
+      "output_tokens": 86410,
+      "output_tokens_first_version": 66579,
+      "tool_uses": 23,
+      "seconds": 420.8,
+      "setup_tokens": 38291,
+      "work_tokens": 116314,
+      "library_source_characters_read": 0
+    },
+    "haiku-nave-2-contracts": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 26394,
+      "agent_tokens": 135180,
+      "output_tokens": 74633,
+      "output_tokens_first_version": 64545,
+      "tool_uses": 13,
+      "seconds": 290.0,
+      "setup_tokens": 38293,
+      "work_tokens": 96887,
+      "library_source_characters_read": 0
     }
   }
 }

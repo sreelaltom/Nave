@@ -55,7 +55,7 @@ end
 - A call that can fail gives a record with `ok`, `value` and `error`. `try` takes the `value`, or returns from the unit:
 
 ```
-let number = try text.ParseInt(part)                          # returns the failure; out can be any record with ok and error
+let number = try text.ParseInt(part)                          # returns the failure; out can be another record type with ok and error
 let number = try text.ParseInt(part) else "bad: " + error     # returns this instead
 do try fs.Write(path, content)                                # only checks
 let name = try http.QueryOf(request, "name") else Missing()   # Maybe records (present, value) always need else
