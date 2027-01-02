@@ -1,8 +1,8 @@
 {
-  "units_checked": 370,
-  "sufficient_to_type_check": 370,
+  "units_checked": 366,
+  "sufficient_to_type_check": 366,
   "utf8_bytes": {
-    "edit_context_median": 640.0,
+    "edit_context_median": 628.5,
     "edit_context_largest": {
       "unit": "Parse",
       "bytes": 4155

@@ -69,6 +69,8 @@ const vector<Operation> operations = {
     {"from_code_point",{"Int"},"Text","nothing"},
     {"is_decimal",{"Text"},"Bool","nothing"},
     {"is_json_plain",{"Text"},"Bool","nothing"},
+    {"quote_json",{"Text"},"Text","nothing"},
+    {"stop",{"Text"},"Bool","nothing"},
     {"parse_decimal",{"Text"},"Decimal","nothing"},
     {"exact_add",{"Int","Int"},"Int","nothing"},
     {"exact_multiply",{"Int","Int"},"Int","nothing"},
@@ -427,6 +429,35 @@ N_OP(int) n_op_is_json_plain(n_ops *r, const char *s) {
     for (unsigned char c; (c = (unsigned char)*s); ++s) if (c < 32 || c == '"' || c == '\\') return 0;
     return 1;
 }
+// A JSON string, with the escapes that JSON requires.
+N_OP(const char *) n_op_quote_json(n_ops *r, const char *s) {
+    size_t size = 2;
+    for (const char *at = s; *at; ++at) {
+        unsigned char c = (unsigned char)*at;
+        size += c == '"' || c == '\\' || c == '\n' || c == '\t' || c == '\r' ? 2 : c < 32 ? 6 : 1;
+    }
+    char *out = n_keep(r, size + 1), *to = out;
+    *to++ = '"';
+    for (; *s; ++s) {
+        unsigned char c = (unsigned char)*s;
+        if (c >= 32 && c != '"' && c != '\\') { *to++ = (char)c; continue; }
+        *to++ = '\\';
+        if (c >= 32) *to++ = (char)c;
+        else if (c == '\n') *to++ = 'n';
+        else if (c == '\t') *to++ = 't';
+        else if (c == '\r') *to++ = 'r';
+        else {
+            *to++ = 'u'; *to++ = '0'; *to++ = '0';
+            *to++ = (char)('0' + (c >> 4));
+            *to++ = "0123456789abcdef"[c & 15];
+        }
+    }
+    *to++ = '"';
+    *to = 0;
+    return out;
+}
+// End the program with a message, for mistakes that are not results.
+N_OP(int) n_op_stop(n_ops *r, const char *message) { n_stop(r, message); return 0; }
 N_OP(double) n_op_parse_decimal(n_ops *r, const char *s) { return N_C(strtod)(s, NULL); }
 N_OP(long long) n_op_exact_add(n_ops *r, long long a, long long b) {
     long long result;

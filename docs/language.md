@@ -167,7 +167,7 @@ end
 [10, 3, 4, 40]
 ```
 
-List literals infer their element type. Use `List[Int]()` for an empty list, or `List[Decimal](1, 2.5)` to state the type. A literal that mixes Int and Decimal is a `List[Decimal]`. Lists may contain records or other lists.
+List literals infer their element type. An empty list needs its type, as in `List[Int]()`. Write `[]` where the type is known: as an argument, a field, a value for `append`, after `set` and after `=>`. `List[Decimal](1, 2.5)` states the type of other lists. A literal that mixes Int and Decimal is a `List[Decimal]`. Lists may contain records or other lists.
 
 ```nave
 unit Main
@@ -248,6 +248,36 @@ end
 ```
 
 A copy keeps working when a field is added to the record. The first value may be any expression of the record's type and is evaluated once. To change a field of a nested record, copy both, as in `User(user, address: Address(user.address, city: "Kochi"))`.
+
+A record can also be made from a [database row](standard-library.md#rows-as-records), as in `Account(row)`.
+
+### Records as JSON
+
+`toJson(value)` writes a value as JSON. A record becomes an object with its fields in order, and a list an array. With names, `toJson` writes an object without a record.
+
+```nave
+import "std/core.nave" as core
+import "std/json.nave" as json
+
+record Item
+    name: Text
+    price: Decimal
+    note: core.MaybeText
+    sizes: List[Int]
+end
+
+unit Main
+    out List[Text]
+    let tea = Item("Tea \"Assam\"", 2.5, core.NoneText(), [1, 2])
+    => [toJson([tea]), toJson(count: 1, first: tea.name, sold: true, raw: json.Raw("{\"7\":[]}"))]
+end
+```
+
+```output
+[[{"name":"Tea \"Assam\"","price":2.5,"note":null,"sizes":[1,2]}], {"count":1,"first":"Tea \"Assam\"","sold":true,"raw":{"7":[]}}]
+```
+
+A record with only the fields `present: Bool` and `value`, such as `core.MaybeText`, becomes its value or `null`. A record with the single field `json: Text`, such as `json.Raw`, is finished JSON and is inserted unchanged. The result of `toJson` is a Text, so put nested objects in records, or in `json.Raw`. A Decimal that is infinite or not a number becomes `null`.
 
 ## Named arguments
 
@@ -367,7 +397,7 @@ unit Sum
         let number = try text.ParseInt(part)
         set total = total + number
     end
-    => core.OkInt(total)
+    => total
 end
 
 unit Describe
@@ -387,7 +417,9 @@ end
 [sum 9, no sum, not a whole number: x]
 ```
 
-- Without `else`, the unit returns the failure. Its own output must be a record with `ok: Bool` and `error: Text`. It gets `ok` false and the same `error`, and its other fields are zero, false or empty.
+- In such a unit, `=> total` returns a success. The language adds `ok` and `error` when the output has exactly these three fields and the value has the type of `value`. This does not apply to a Bool value, which could be meant as `ok`, or after `else`.
+- `=> fail "message"` returns a failure. The other fields are zero, false or empty. It also follows `else`, as in `else fail path + ": " + error`.
+- Without `else`, `try` returns the failure. Its own output must be a record with `ok: Bool` and `error: Text`. It gets `ok` false and the same `error`, and its other fields are zero, false or empty.
 - With `else`, the unit returns the expression after it. In that expression, `error` is the message of the failure.
 - `try` also accepts a record with `present: Bool`, such as `core.MaybeText`. It has no message to pass on, so it always needs `else`.
 - A record without a `value` field is taken as a whole.
@@ -482,8 +514,10 @@ These are available without an import. Each row is run by the test suite.
 | `toText(value)` | Text | `toText(1.5)` | `1.5` |
 | `toText(number, places)` | Text | `toText(2, 2)` | `2.00` |
 | `toInt(decimal)` | Int | `toInt(-2.9)` | `-2` |
+| `toJson(value)` | Text | `toJson(["a", "b"])` | `["a","b"]` |
+| `toJson(name: value, ...)` | Text | `toJson(id: 7, done: false)` | `{"id":7,"done":false}` |
 
-`toText(value)` accepts Int, Decimal, Bool or Text and gives the text the program would print. `toText(number, places)` rounds to between 0 and 100 decimal places. `splitText("", ",")` gives one empty piece, and `splitText("", "")` gives an empty list. `joinText` measures the result and allocates it once.
+`toText(value)` accepts Int, Decimal, Bool or Text and gives the text the program would print. `toText(number, places)` rounds to between 0 and 100 decimal places. `splitText("", ",")` gives one empty piece, and `splitText("", "")` gives an empty list. `joinText` measures the result and allocates it once. See [Records as JSON](#records-as-json) for `toJson`.
 
 ## Modules
 
@@ -626,6 +660,8 @@ The compiler prints one line, `file:line: message`, for the first mistake in eac
 | `return 1` | `use => to return a value` |
 | `let x = [1, 2` | `missing ], a statement must fit on one line` |
 | `=> "text"` | `expected Int, got Text` |
+| `=> fail "no"` | `fail needs an output with ok and error, such as core.ResultText, not Int` |
+| `let x = toJson(1, 2)` | `toJson takes one value, or a name for every value to write an object` |
 | `do 1 + 2` | `do needs a call that uses a capability, this expression has no effect` |
 
 A unit that can finish without returning gives `Main does not return on every path`. A missing or unnecessary capability gives one of these, with the unit and line to change.
@@ -656,4 +692,4 @@ Running out of stack prints `nave: stack overflow` on the direct Linux backend. 
 
 ## Reserved names
 
-`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `try`, `for`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `size`, `append`, `splitText`, `joinText`, `toText` and `toInt`.
+`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `try`, `fail`, `for`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.

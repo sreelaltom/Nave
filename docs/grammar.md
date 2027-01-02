@@ -18,12 +18,13 @@ type       := "Int" | "Decimal" | "Bool" | "Text" | record-name
             | "List[" type "]"
 block      := statement*
 statement  := ("let" | "var" | "set") name "=" (expression | attempt) NL
-            | "=>" expression NL
+            | "=>" answer NL
             | "do" (expression | attempt) NL
             | "if" expression NL block
               ("else if" expression NL block)* ("else" NL block)? "end" NL
             | "for" name "in" expression NL block "end" NL
-attempt    := "try" expression ("else" expression)?
+attempt    := "try" expression ("else" answer)?
+answer     := "fail"? expression
 expression := conjunction ("or" conjunction)*
 conjunction := comparison ("and" comparison)*
 comparison := sum (comparator sum)?
@@ -34,19 +35,21 @@ atom       := literal | name | call | list | "(" expression ")"
 call       := name "(" (expression ("," expression)*)? ")"
             | name "(" (expression ",")* argument ("," argument)* ")"
 argument   := name ":" expression
-list       := "[" expression ("," expression)* "]"
+list       := "[" (expression ("," expression)*)? "]"
             | type-list "(" (expression ("," expression)*)? ")"
 postfix    := "." name | "[" expression "]"
 comparator := "==" | "!=" | "<" | "<=" | ">" | ">="
 ```
 
-Names begin with a letter or underscore and continue with letters, digits or underscores. Keywords, type names and the built-in operations `size`, `joinText`, `splitText`, `append`, `toText` and `toInt` are reserved. Numeric literals use base ten, with an optional decimal point or exponent for floating-point values. Text literals use double quotes and the escapes described in the language reference.
+Names begin with a letter or underscore and continue with letters, digits or underscores. Keywords, type names and the built-in operations `size`, `joinText`, `splitText`, `append`, `toText`, `toInt` and `toJson` are reserved. Numeric literals use base ten, with an optional decimal point or exponent for floating-point values. Text literals use double quotes and the escapes described in the language reference.
 
 Unary operators bind most tightly, followed by multiplication, division and remainder, then addition and subtraction, comparisons, `and`, and finally `or`. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
 
-The second form of `call` names inputs or fields. Those without a name come first and fill the first positions. When the only expression before the names has the type of the record that is called, the call copies that record with changes. Built-in operations accept the first form only.
+The second form of `call` names inputs or fields. Those without a name come first and fill the first positions. When the only expression before the names has the type of the record that is called, the call copies that record with changes. When it is a row of a database, the call reads the other fields from its columns. Of the built-in operations, only `toJson` accepts names, and then it needs them for all values.
 
-An `attempt` returns from the unit when its first expression is a failure. That expression must have a record type with an `ok` or `present` field of type Bool. See [Failures](language.md#failures).
+An empty `[]` and a list of different types are only valid where the type of the list is known.
+
+An `attempt` returns from the unit when its first expression is a failure. That expression must have a record type with an `ok` or `present` field of type Bool. After `fail`, the expression is the message of a failure. See [Failures](language.md#failures).
 
 `uses nothing` is for external units only, which always need a `uses` line. `library` is a file name such as `libm.so.6`. See [Capabilities](language.md#capabilities) and [Interoperability](interoperability.md).
 

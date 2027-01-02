@@ -549,28 +549,14 @@ end
 # JSON for a text, with quotes and escapes.
 export unit Quote
     value: Text
+    uses nothing
     out Text
-    if IsPlain(value)
-        => "\"" + value + "\""
-    end
-    var pieces = ["\""]
-    for character in splitText(value, "")
-        let code = CodePoint(character)
-        if character == "\"" or character == "\\"
-            set pieces = append(pieces, "\\" + character)
-        else if character == "\n"
-            set pieces = append(pieces, "\\n")
-        else if character == "\t"
-            set pieces = append(pieces, "\\t")
-        else if character == "\r"
-            set pieces = append(pieces, "\\r")
-        else if code < 32
-            set pieces = append(pieces, "\\u00" + encoding.ToHex([code]))
-        else
-            set pieces = append(pieces, character)
-        end
-    end
-    => joinText(append(pieces, "\""), "")
+    from "nave" call quote_json
+end
+
+# Finished JSON, which toJson writes as it is.
+export record Raw
+    json: Text
 end
 
 # A name and its value, which is already JSON.

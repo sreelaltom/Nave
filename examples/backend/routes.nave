@@ -9,7 +9,7 @@ unit Problem
     status: Int
     message: Text
     out http.Response
-    => http.ReplyJson(status, json.Object([json.Field("error", json.Quote(message))]))
+    => http.ReplyJson(status, toJson(error: message))
 end
 
 # The reason stays on the server, as it can reveal paths and table names.
@@ -35,10 +35,10 @@ unit ListTasks
         => Problem(400, "done must be true or false")
     else if wanted.present
         let selected = try store.WithState(database, wanted.value == "true") else Broken()
-        => http.ReplyJson(200, store.ShowTasks(selected))
+        => http.ReplyJson(200, toJson(selected))
     end
     let tasks = try store.All(database) else Broken()
-    => http.ReplyJson(200, store.ShowTasks(tasks))
+    => http.ReplyJson(200, toJson(tasks))
 end
 
 # POST /tasks with {"title": "..."}.
@@ -50,7 +50,7 @@ unit CreateTask
     let body = try json.Parse(request.body) else Problem(400, error)
     let title = try store.CheckTitle(json.TextAt(body, "title")) else Problem(422, error)
     let id = try store.Add(database, title) else Broken()
-    let response = http.ReplyJson(201, store.ShowTask(store.Task(id, title, false)))
+    let response = http.ReplyJson(201, toJson(store.Task(id, title, false)))
     => http.WithHeader(response, "Location", "/tasks/" + toText(id))
 end
 
@@ -72,7 +72,7 @@ unit ChangeTask
         set changed = store.Task(changed, done: done)
     end
     do try store.Update(database, changed) else Broken()
-    => http.ReplyJson(200, store.ShowTask(changed))
+    => http.ReplyJson(200, toJson(changed))
 end
 
 unit RemoveTask
@@ -81,7 +81,7 @@ unit RemoveTask
     uses files
     out http.Response
     do try store.Remove(database, id) else Broken()
-    => http.Response(204, List[http.Header](), "")
+    => http.Response(204, [], "")
 end
 
 unit OneTask
@@ -97,7 +97,7 @@ unit OneTask
     end
     let task = found[0]
     if request.method == "GET" or request.method == "HEAD"
-        => http.ReplyJson(200, store.ShowTask(task))
+        => http.ReplyJson(200, toJson(task))
     else if request.method == "PUT"
         => ChangeTask(request, database, task)
     else if request.method == "DELETE"

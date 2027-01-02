@@ -17,7 +17,7 @@ curl 'http://127.0.0.1:8080/tasks?done=true'
 | `PUT /tasks/ID` with `title`, `done` or both | 200 and the task |
 | `DELETE /tasks/ID` | 204 |
 
-- [tasks.nave](tasks.nave) holds the table, the SQL statements and the JSON form of a task.
+- [tasks.nave](tasks.nave) holds the table, the SQL statements and the record of a task, whose fields are also its columns and its JSON.
 - [routes.nave](routes.nave) turns a request into an answer. With the database `":memory:"` it can be tested without a server.
 - [main.nave](main.nave) opens the database, listens and answers one request after another.
 

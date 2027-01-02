@@ -9,7 +9,8 @@
   "start_bytes": {
     "nave": 9419,
     "python": 7434,
-    "nave_try": 8679
+    "nave_try": 8679,
+    "nave_short": 7487
   },
   "runs": {
     "sonnet-nave-1": {
@@ -446,6 +447,90 @@
       "seconds": 303.7,
       "setup_tokens": 38428,
       "work_tokens": 88820,
+      "library_source_characters_read": 0
+    },
+    "sonnet-nave-1-short": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 19023,
+      "agent_tokens": 76099,
+      "output_tokens": 14532,
+      "output_tokens_first_version": 11600,
+      "tool_uses": 5,
+      "seconds": 83.1,
+      "setup_tokens": 37966,
+      "work_tokens": 38133,
+      "library_source_characters_read": 0
+    },
+    "sonnet-nave-2-short": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 18395,
+      "agent_tokens": 79472,
+      "output_tokens": 16974,
+      "output_tokens_first_version": 13257,
+      "tool_uses": 6,
+      "seconds": 99.7,
+      "setup_tokens": 37958,
+      "work_tokens": 41514,
+      "library_source_characters_read": 0
+    },
+    "haiku-nave-1-short": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 21222,
+      "agent_tokens": 144888,
+      "output_tokens": 85424,
+      "output_tokens_first_version": 76786,
+      "tool_uses": 12,
+      "seconds": 342.7,
+      "setup_tokens": 37988,
+      "work_tokens": 106900,
+      "library_source_characters_read": 0
+    },
+    "haiku-nave-2-short": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 20732,
+      "agent_tokens": 131757,
+      "output_tokens": 71851,
+      "output_tokens_first_version": 65085,
+      "tool_uses": 13,
+      "seconds": 288.9,
+      "setup_tokens": 37980,
+      "work_tokens": 93777,
       "library_source_characters_read": 0
     }
   }

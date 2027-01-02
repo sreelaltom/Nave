@@ -40,7 +40,7 @@ unit Route
     if request.method == "GET" and request.path == "/hello"
         => http.Reply(200, "Hello " + core.OrText(http.QueryOf(request, "name"), "you") + ", visit " + toText(count))
     end
-    => http.ReplyJson(404, "{\"error\":\"not found\"}")
+    => http.ReplyJson(404, toJson(error: "not found"))
 end
 
 unit Serve
@@ -79,7 +79,7 @@ Close(server: Server) uses network out Bool
 QueryOf(request: Request, name: Text) out core.MaybeText  # first value, decoded: "+" and %20 are spaces. "?q=" gives ""
 HeaderOf(headers: List[Header], name: Text) out core.MaybeText  # name in any case
 Reply(status: Int, body: Text) out Response  # text/plain
-ReplyJson(status: Int, json: Text) out Response  # json is finished JSON
+ReplyJson(status: Int, json: Text) out Response  # json is finished JSON, as from toJson
 WithHeader(response: Response, name: Text, value: Text) out Response  # adds a header
 # http.nave, client, no https and no redirects
 record Call(method: Text, url: Text, headers: List[Header], body: Text, timeout: Int, limit: Int)
@@ -92,7 +92,7 @@ Send(outgoing: Call) uses network out ResultResponse
 - A request's `path` and `query` are as sent, without the `?`. Use `url.Segments(request.path)` for the decoded parts.
 - Received header names have small letters, and values have no surrounding spaces.
 - `Next` answers invalid, slow and too large requests itself (400, 408, 413), so they never reach the program.
-- `Respond` adds Content-Length, and sends no body for HEAD, 204 and 304. An empty response is `http.Response(204, List[http.Header](), "")`.
+- `Respond` adds Content-Length, and sends no body for HEAD, 204 and 304. An empty response is `http.Response(204, [], "")`.
 
 ```
 # url.nave
@@ -133,8 +133,8 @@ IsNull(row: Row, column: Text) out Bool
 ValueOf(row: Row, column: Text) out Value
 ```
 
-- Write `?` or `?1`, `?2` in the SQL for each value, and never join outside text into it: `sqlite.Query(db, "SELECT name FROM t WHERE id = ?", [sqlite.OfInt(5)])`. Without values, pass `List[sqlite.Value]()`.
-- Columns have the names in the SELECT: `SELECT COUNT(*) AS total` is read with `sqlite.IntOf(row, "total")`.
+- Write `?` or `?1`, `?2` in the SQL for each value, and never join outside text into it. Plain values become a `Value`, also in `append`: `sqlite.Query(db, "SELECT id, name FROM t WHERE id = ? OR name = ?", [5, name])`. Without values, pass `[]`. In a `let`, state the type: `List[sqlite.Value](5, name)`.
+- `Item(row)` reads each field of a record from the column with its name, and `Item(row, tags: tags)` all but the named ones. `List[Item](rows)` gives a plain `List[Item]` of all rows, and `List[Text](rows)` or `List[Int](rows)` rows with one column: `List[Int](rows)[0]` for a `COUNT(*)`. A null or missing column stops the program, but a `core.MaybeText` field can be null.
 - Foreign keys are checked, also `ON DELETE CASCADE`. SQLite's `lower()` and `LIKE` fold only A to Z, and `instr(a, b) > 0` searches without wildcards.
 - A transaction puts its changes in a unit of their own, which can use `try` freely:
 
@@ -161,16 +161,17 @@ IntsAt(document: Document, path: Text) out ResultInts
 Find(document: Document, path: Text) out core.MaybeInt  # position in nodes. present tells whether the path exists
 Member(document: Document, position: Int, name: Text) out core.MaybeInt
 Children(document: Document, position: Int) out List[Int]
-# json.nave, writing. Each gives finished JSON without spaces
+# json.nave, writing. Only for names that are not fixed, otherwise use toJson
+record Raw(json: Text)  # finished JSON, which toJson inserts unchanged
 record Field(name: Text, json: Text)  # json is finished JSON
 Object(fields: List[Field]) out Text
 Array(values: List[Text]) out Text  # values are finished JSON
-Quote(value: Text) out Text  # a Text. For an Int, Decimal or Bool use toText
+Quote(value: Text) out Text
 Write(document: Document, position: Int) out Text
 ```
 
 - Lookups never stop the program. A missing path, another kind or a document that is not an object gives an error, or `present` false.
-- `json.Object([json.Field("id", toText(7)), json.Field("name", json.Quote("Tea"))])` gives `{"id":7,"name":"Tea"}`.
+- `toJson` gives a Text, so nest objects as records, or as `json.Raw`: `toJson(total: 5, by_name: json.Raw(json.Object([json.Field(name, toJson(2))])))`.
 
 ```
 # io.nave, console

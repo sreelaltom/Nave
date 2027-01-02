@@ -393,7 +393,7 @@ struct X64 {
                Unit &u, Program &p, int32_t &locals) {
         for (size_t statement=0; statement<body.size(); ++statement) {
             const auto &s = body[statement];
-            Value v = Expression(s.expr,s.line,env,u,p).evaluate();
+            Value v = Expression(s.expr,s.line,env,u,p).statement(s);
             if (s.kind == "let" && !v.ir.empty() && !mentions(body,statement+1,s.name)) {
                 static const std::set<string> pure = {
                     "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not","and","or","end-logic"};
@@ -679,8 +679,9 @@ struct X64 {
             if (u.needs_runtime || u.output == "Text" || !primitive(u.output)) complex = true;
             for (const auto &input : u.inputs)
                 if (input.second == "Text" || !primitive(input.second)) complex = true;
-            for (const auto &dep : u.deps)
-                if (seen.insert(dep).second) reachable.push_back(dep);
+            for (const auto *deps : {&u.deps,&u.implied})
+                for (const auto &dep : *deps)
+                    if (seen.insert(dep).second) reachable.push_back(dep);
         }
         for (const auto &input : root.inputs)
             if (!primitive(input.second)) throw Error("entry arguments must be Int, Decimal, Bool or Text");

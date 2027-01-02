@@ -266,6 +266,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Add `try` to return or answer failures in one line, database transactions with `Begin` and `Finish`, and JSON lists.
 - [x] List the exact contract of every library unit in the AI guides, checked by a test, and compare and sort texts.
 - [x] Let calls name only their last arguments.
+- [x] Write records as JSON, read rows as records, pass plain values to SQL statements, and return `=> value` or `=> fail "message"`.
 - [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications
