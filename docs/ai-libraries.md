@@ -199,6 +199,17 @@ Finish(database: Database, keep: Bool) uses network out core.ResultBool
 Run(database: Database, sql: Text, values: List[sqlite.Value]) uses network out core.ResultInt
 Query(database: Database, sql: Text, values: List[sqlite.Value]) uses network out sqlite.ResultRows  # also INSERT ... RETURNING id
 
+# mysql.nave, for MySQL and MariaDB. Like postgres.nave, but write ? for each value
+record Database(id: Int, timeout: Int)
+Open(url: Text) uses network, clock out ResultDatabase  # "mysql://user:password@host:3306/name". Encrypted unless local or with ?sslmode=disable
+Close(database: Database) uses network out Bool
+Script(database: Database, sql: Text) uses network out core.ResultBool
+Begin(database: Database) uses network out core.ResultBool
+Finish(database: Database, keep: Bool) uses network out core.ResultBool  # keep must be false after a statement that failed
+Run(database: Database, sql: Text, values: List[sqlite.Value]) uses network out core.ResultInt
+Query(database: Database, sql: Text, values: List[sqlite.Value]) uses network out sqlite.ResultRows
+LastId(database: Database) uses network out Int
+
 # accounts.nave, users and logins in an SQLite database
 record User(id: Int, name: Text)
 Setup(database: sqlite.Database) uses files out core.ResultBool  # creates its tables. Call it after sqlite.Open

@@ -1,0 +1,151 @@
+{
+  "runs": 5,
+  "work": {
+    "insert": "5000 inserts in one transaction",
+    "find": "5000 lookups by id",
+    "read": "one query for 100000 rows",
+    "nothing": "connect and log in"
+  },
+  "postgres": {
+    "executable_bytes": 141288,
+    "insert": {
+      "native": {
+        "median_ms": 1006,
+        "own_cpu_ms": 320,
+        "peak_kb": 12892
+      },
+      "c": {
+        "median_ms": 1062,
+        "own_cpu_ms": 340,
+        "peak_kb": 12708
+      },
+      "client": {
+        "median_ms": 830,
+        "own_cpu_ms": 290,
+        "peak_kb": 11420
+      }
+    },
+    "find": {
+      "native": {
+        "median_ms": 1041,
+        "own_cpu_ms": 310,
+        "peak_kb": 12784
+      },
+      "c": {
+        "median_ms": 1206,
+        "own_cpu_ms": 360,
+        "peak_kb": 12692
+      },
+      "client": {
+        "median_ms": 1248,
+        "own_cpu_ms": 420,
+        "peak_kb": 11424
+      }
+    },
+    "read": {
+      "native": {
+        "median_ms": 84,
+        "own_cpu_ms": 70,
+        "peak_kb": 33684
+      },
+      "c": {
+        "median_ms": 64,
+        "own_cpu_ms": 40,
+        "peak_kb": 31440
+      },
+      "client": {
+        "median_ms": 85,
+        "own_cpu_ms": 40,
+        "peak_kb": 21368
+      }
+    },
+    "nothing": {
+      "native": {
+        "median_ms": 15,
+        "own_cpu_ms": 0,
+        "peak_kb": 7096
+      },
+      "c": {
+        "median_ms": 13,
+        "own_cpu_ms": 0,
+        "peak_kb": 6804
+      },
+      "client": {
+        "median_ms": 22,
+        "own_cpu_ms": 0,
+        "peak_kb": 11468
+      }
+    }
+  },
+  "mysql": {
+    "executable_bytes": 157672,
+    "insert": {
+      "native": {
+        "median_ms": 386,
+        "own_cpu_ms": 150,
+        "peak_kb": 12712
+      },
+      "c": {
+        "median_ms": 368,
+        "own_cpu_ms": 140,
+        "peak_kb": 13004
+      },
+      "client": {
+        "median_ms": 207,
+        "own_cpu_ms": 70,
+        "peak_kb": 11176
+      }
+    },
+    "find": {
+      "native": {
+        "median_ms": 424,
+        "own_cpu_ms": 140,
+        "peak_kb": 12920
+      },
+      "c": {
+        "median_ms": 444,
+        "own_cpu_ms": 140,
+        "peak_kb": 13140
+      },
+      "client": {
+        "median_ms": 278,
+        "own_cpu_ms": 80,
+        "peak_kb": 10980
+      }
+    },
+    "read": {
+      "native": {
+        "median_ms": 57,
+        "own_cpu_ms": 50,
+        "peak_kb": 37852
+      },
+      "c": {
+        "median_ms": 39,
+        "own_cpu_ms": 30,
+        "peak_kb": 35920
+      },
+      "client": {
+        "median_ms": 56,
+        "own_cpu_ms": 30,
+        "peak_kb": 19524
+      }
+    },
+    "nothing": {
+      "native": {
+        "median_ms": 7,
+        "own_cpu_ms": 0,
+        "peak_kb": 6840
+      },
+      "c": {
+        "median_ms": 5,
+        "own_cpu_ms": 0,
+        "peak_kb": 7300
+      },
+      "client": {
+        "median_ms": 8,
+        "own_cpu_ms": 0,
+        "peak_kb": 11152
+      }
+    }
+  }
+}

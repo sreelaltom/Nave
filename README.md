@@ -130,7 +130,7 @@ unit Main
 end
 ```
 
-The [example backend](examples/backend) is a JSON API that keeps tasks in an [SQLite](docs/standard-library.md#sqlite) database and answers with four [worker processes](docs/standard-library.md#several-requests-at-once). Programs can request `https://` addresses and [serve HTTPS](docs/standard-library.md#serve-https) themselves, without another server in front. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits. The [accounts library](docs/standard-library.md#accounts) adds users, passwords and logins, as in the [accounts example](examples/accounts).
+The [example backend](examples/backend) is a JSON API that keeps tasks in an [SQLite](docs/standard-library.md#sqlite) database and answers with four [worker processes](docs/standard-library.md#several-requests-at-once). Programs can request `https://` addresses and [serve HTTPS](docs/standard-library.md#serve-https) themselves, without another server in front. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits. Programs can also use [PostgreSQL](docs/standard-library.md#postgres), [MySQL and MariaDB](docs/standard-library.md#mysql) servers. The [accounts library](docs/standard-library.md#accounts) adds users, passwords and logins, as in the [accounts example](examples/accounts).
 
 ## AI context
 
@@ -154,7 +154,7 @@ unit Total
 E
 ```
 
-Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, SQLite, PostgreSQL, time, JSON and exact numbers.
+Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, SQLite, PostgreSQL, MySQL, time, JSON and exact numbers.
 
 Without `--edit`, the command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
 
@@ -172,7 +172,7 @@ The compiler is a C++ bootstrap and is not self-hosted yet. A [compiler in Nave]
 
 ## Development roadmap
 
-Checked items are implemented or measured in the current prototype. Unchecked items remain planned. Update this checklist in the same change that completes a feature, after its tests pass. Version numbers are milestones and may change.
+Checked items are implemented or measured in the current prototype. Everything that is still open is listed in simple steps under [Still to do](#still-to-do). Update this checklist in the same change that completes a feature, after its tests pass. Version numbers are milestones and may change.
 
 ### v0.1 — Language foundation
 
@@ -247,16 +247,13 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] `std.json` — JSON parsing and serialization.
 - [x] Define the runtime operations needed by these libraries and document which parts are written in Nave.
 
-#### Application libraries planned for later milestones
+#### Application libraries
 
 - [x] `std.net`, `std.url` and `std.http` — TCP connections, URLs, and an HTTP server and client.
 - [x] `std.sqlite` — SQLite databases through the existing library.
 - [x] `std.crypto` and `std.accounts` — hashes, signatures, passwords and random values, and users with logins.
 - [x] `std.postgres` — PostgreSQL servers, written in Nave and tested with PostgreSQL 18.
-- [ ] More database servers, such as MySQL.
-- [ ] `web` packages — browser integration and frontend utilities for v0.7.
-- [ ] `ui` packages — desktop interface bindings and application components for v0.8.
-- [ ] Mobile packages — platform integration after the desktop milestone.
+- [x] `std.mysql` — MySQL and MariaDB servers, written in Nave and tested with MariaDB 11.8.
 
 #### Interoperability work
 
@@ -297,40 +294,113 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Answer several requests at once with worker processes, and replace workers that fail.
 - [x] Add user accounts with hashed passwords, logins that end and a limit for wrong passwords.
 - [x] Add a tested guide from an empty folder to a public server, a help page, and checks that options, libraries and examples are documented.
-- [ ] Add binary bodies and a way to finish cleanly when a server is stopped.
 
-### v0.7 — Web applications
+### Other finished work
 
-- [ ] Add a browser target using JavaScript or WebAssembly as appropriate.
-- [ ] Add browser library integration and a frontend example.
-- [ ] Test shared code across browser and server targets.
-
-### v0.8 — Desktop applications
-
-- [ ] Add Windows, macOS and Linux build support and test each target.
-- [ ] Integrate a desktop UI library.
-- [ ] Build and package a sample desktop application.
-
-### Later milestones
-
-- [ ] Explore mobile targets and build a mobile example.
-- [ ] Add a package manager and library distribution.
 - [x] Write tests beside units and run only those that a change can affect, with `nave test`.
-- [ ] Add a documentation generator.
-- [ ] Add editor support, including a VS Code extension.
-- [ ] Add direct backends for other operating systems and architectures.
 - [x] Show each mistake as a small diff with a correction that passed a check, and write the corrections with `check --fix`.
 - [x] Keep values in registers, inline small units and change unshared lists and maps in place, and compare thirteen common tasks with C and Python.
 - [x] Repeat with `while`.
 - [x] Change units and records by name with `nave edit`, as whole declarations or single lines.
 - [x] Write one unit for every type, as in `Contains(values: List[T], item: T)`.
-- [ ] Generic records.
 - [x] Compare the run time, build time, memory and source size of sixteen tasks with [C++, Go, Rust and Java](benchmarks/README.md#other-languages).
-- [ ] Compare the speed of complete applications with other languages on several machines.
-- [ ] Test AI comprehension, edit success and context cost against established languages on larger projects, harder tasks and independent models.
-- [ ] Rewrite the compiler in Nave.
-  - [x] Parser, with the same trees and messages as the C++ compiler.
-  - [ ] Type checker.
-  - [ ] Code generator, so that Nave builds itself.
-  - [ ] Built-in operations, so that most programs need no C library.
-- [ ] Publish a stable language specification and release v1.0.
+
+### Still to do
+
+These are all the open steps, in the order in which they help most. Each is small enough to finish, test and check off on its own.
+
+#### 1. Nave builds itself
+
+- [x] Write the parser in Nave.
+- [ ] Write the name lookup in Nave, which finds the unit, record or value that a name means.
+- [ ] Write the type checker in Nave.
+- [ ] Write the error messages and corrections in Nave.
+- [ ] Write the code generator for numbers and conditions in Nave.
+- [ ] Write the code generator for text, lists, maps and records in Nave.
+- [ ] Let the Nave compiler write a finished program file.
+- [ ] Build the compiler with itself and get the identical file twice.
+- [ ] Pass every test with the Nave compiler.
+
+#### 2. No C inside programs
+
+- [ ] Write the memory handling in Nave.
+- [ ] Write the text operations in Nave.
+- [ ] Write the list and map operations in Nave.
+- [ ] Write the JSON and number operations in Nave.
+- [ ] Write the file, console and time operations in Nave.
+- [ ] Write the network and HTTP operations in Nave.
+- [ ] Run a program without the C library.
+
+#### 3. Proof that Nave suits AI models
+
+- [ ] Count the tokens of the language comparison with a real tokenizer.
+- [ ] Give models harder tasks in Nave and in Python, and compare.
+- [ ] Repeat this with a larger project.
+- [ ] Repeat this with models of other companies.
+- [ ] Compare with Go, Rust and JavaScript too.
+- [ ] Let somebody outside the project repeat the measurements.
+
+#### 4. Databases
+
+- [ ] Test the MySQL library with a real MySQL server.
+- [ ] Add Redis.
+- [ ] Add MongoDB.
+- [ ] Let the accounts library work with PostgreSQL and MySQL.
+- [ ] Change tables step by step when a program is updated.
+
+#### 5. Servers
+
+- [ ] Send and receive files and other bytes over HTTP.
+- [ ] Finish the open requests when a server is stopped.
+- [ ] Add WebSockets, for pages that update by themselves.
+- [ ] Let a program choose its exit status.
+- [ ] Start other programs.
+- [ ] Add time zones.
+- [ ] Measure complete servers on several machines, next to other languages.
+- [ ] Have the security of the server reviewed by somebody else.
+
+#### 6. Language
+
+- [ ] Add generic records, such as one `Result[T]` for every type.
+- [ ] Pass units as values.
+- [ ] Run several pieces of work at once in one program.
+- [ ] Leave a loop early.
+
+#### 7. Tools
+
+- [ ] Add a formatter.
+- [ ] Color Nave programs in VS Code.
+- [ ] Show errors in VS Code while typing.
+- [ ] Add a debugger.
+- [ ] Make documentation from the comments of a program.
+- [ ] Add a package manager.
+- [ ] Add a place to publish and find packages.
+
+#### 8. Other systems
+
+- [ ] Let GitHub build and test Nave on Linux after each push, and later on macOS and Windows.
+- [ ] Offer finished builds for download, so that trying Nave needs no C++ compiler.
+- [ ] Test Nave on Linux with ARM processors.
+- [ ] Test Nave on macOS.
+- [ ] Test Nave on Windows.
+- [ ] Write programs for these systems directly, without a C compiler.
+
+#### 9. Web pages, v0.7
+
+- [ ] Run a small Nave program in a browser.
+- [ ] Change a page and react to clicks from Nave.
+- [ ] Build an example page with a Nave server.
+- [ ] Test code that the page and the server share.
+
+#### 10. Desktop and mobile, v0.8
+
+- [ ] Open a window from Nave.
+- [ ] Add buttons, text fields and lists.
+- [ ] Build and package a sample desktop application.
+- [ ] Build a sample mobile application.
+
+#### 11. Version 1.0
+
+- [ ] Write down the final rules of the language.
+- [ ] Promise that later versions keep programs working.
+- [ ] Release v1.0.

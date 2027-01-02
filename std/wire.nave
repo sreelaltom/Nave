@@ -1,0 +1,237 @@
+# What postgres.nave and mysql.nave share: addresses of databases and messages in bytes. Programs do not need it.
+import "collections.nave" as items
+import "text.nave" as text
+import "url.nave" as urls
+
+export unit Connect
+    host: Text
+    port: Int
+    timeout: Int
+    uses network
+    out Int
+    from "nave" call net_connect
+end
+
+export unit Secure
+    id: Int
+    host: Text
+    timeout: Int
+    uses network
+    out Bool
+    from "nave" call net_secure
+end
+
+export unit PutHex
+    id: Int
+    hex: Text
+    timeout: Int
+    uses network
+    out Bool
+    from "nave" call net_send_hex
+end
+
+export unit TakeInt
+    id: Int
+    bytes: Int
+    timeout: Int
+    uses network
+    out Int
+    from "nave" call net_take_int
+end
+
+export unit TakeText
+    id: Int
+    bytes: Int
+    timeout: Int
+    uses network
+    out Text
+    from "nave" call net_take
+end
+
+export unit TakeName
+    id: Int
+    timeout: Int
+    uses network
+    out Text
+    from "nave" call net_take_zero
+end
+
+export unit TakePart
+    id: Int
+    limit: Int
+    timeout: Int
+    uses network
+    out Text
+    from "nave" call net_receive_hex
+end
+
+export unit End
+    id: Int
+    uses network
+    out Bool
+    from "nave" call net_close
+end
+
+export unit TextHex
+    value: Text
+    uses nothing
+    out Text
+    from "nave" call text_hex
+end
+
+export unit IntHex
+    value: Int
+    bytes: Int
+    uses nothing
+    out Text
+    from "nave" call int_hex
+end
+
+# The message of the last failed operation, or empty text.
+export unit Problem
+    uses nothing
+    out Text
+    from "nave" call last_error
+end
+
+export record Place
+    user: Text
+    password: Text
+    host: Text
+    port: Int
+    name: Text
+    plain: Bool
+end
+
+export record ResultPlace
+    ok: Bool
+    value: Place
+    error: Text
+end
+
+export unit IsLocal
+    host: Text
+    out Bool
+    => host == "localhost" or host == "127.0.0.1" or host == "::1"
+end
+
+# schemes are the names before ://, and usual is the port of an address without one.
+# A connection is plain, without encryption, with ?sslmode=disable, and to this computer without another sslmode.
+export unit ParseAddress
+    url: Text
+    schemes: List[Text]
+    usual: Int
+    out ResultPlace
+    let whole = splitText(url, "?")
+    let scheme = splitText(whole[0], "://")
+    let example = "the address is not like " + schemes[0] + "://user:password@host:" + toText(usual) + "/name"
+    if size(scheme) != 2 or size(whole) > 2 or not items.Contains(schemes, scheme[0])
+        => fail example
+    end
+    var mode = ""
+    if size(whole) == 2
+        for option in urls.ParseQuery(whole[1])
+            if option.name != "sslmode"
+                => fail "unknown option " + option.name
+            end
+            set mode = option.value
+        end
+    end
+    let halves = splitText(scheme[1], "@")
+    if size(halves) != 2
+        => fail "the address must have one @. Write one in a password as %40"
+    end
+    let login = splitText(halves[0], ":")
+    let path = splitText(halves[1], "/")
+    if size(login) > 2 or size(path) != 2
+        => fail example
+    end
+    let user = try urls.Decode(login[0])
+    var password = ""
+    if size(login) == 2
+        set password = try urls.Decode(login[1])
+    end
+    var host = path[0]
+    var port = toText(usual)
+    let ends = splitText(host, ":")
+    if size(ends) > 1 and not text.EndsWith(host, "]")
+        set port = ends[size(ends) - 1]
+        set host = text.Slice(host, 0, size(host) - size(port) - 1)
+    end
+    if text.StartsWith(host, "[")
+        set host = text.Slice(host, 1, size(host) - 2)
+    end
+    let number = text.ParseInt(port)
+    let name = try urls.Decode(path[1])
+    if user == "" or host == "" or name == "" or not number.ok
+        => fail "the address needs a user, a host and the name of the database"
+    end
+    => Place(user, password, host, number.value, name, mode == "disable" or mode == "" and IsLocal(host))
+end
+
+export unit Zero
+    value: Text
+    out Text
+    => TextHex(value) + "00"
+end
+
+# Gives an error or empty text. A connection that failed is closed, because its answers would no longer fit.
+export unit Put
+    id: Int
+    timeout: Int
+    hex: Text
+    uses network
+    out Text
+    let ok = PutHex(id, hex, timeout)
+    if ok
+        => ""
+    end
+    let problem = Problem()
+    do End(id)
+    => "connection lost: " + problem
+end
+
+export unit Lost
+    id: Int
+    problem: Text
+    uses network
+    out Text
+    do End(id)
+    => "connection lost: " + problem
+end
+
+export unit Skip
+    id: Int
+    timeout: Int
+    bytes: Int
+    uses network
+    out Text
+    if bytes <= 0
+        => ""
+    end
+    let part = TakePart(id, bytes, timeout)
+    if part == ""
+        => Problem()
+    end
+    => Skip(id, timeout, bytes - size(part) / 2)
+end
+
+# A known number of bytes in hexadecimal digits, or empty text after a failure.
+export unit TakeHex
+    id: Int
+    bytes: Int
+    timeout: Int
+    uses network
+    out Text
+    var parts = List[Text]()
+    var left = bytes
+    while left > 0
+        let part = TakePart(id, left, timeout)
+        if part == ""
+            => ""
+        end
+        set parts = append(parts, part)
+        set left = left - size(part) / 2
+    end
+    => joinText(parts, "")
+end

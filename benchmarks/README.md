@@ -188,6 +188,23 @@ With the [accounts example](../examples/accounts) on a machine with 16 processor
 
 Most of this time is spent in SQLite itself. Keeping prepared statements reduced the direct backend from 1.9 to 1.5 seconds in an earlier run. See the [recorded results](sqlite-library-results.json).
 
+### Database servers
+
+`python3 benchmarks/database_servers.py` starts a PostgreSQL 18 and a MariaDB 11.8 server and times the [Postgres](../docs/standard-library.md#postgres) and [MySQL](../docs/standard-library.md#mysql) libraries, next to `psql` and `mariadb`, the command-line clients of these servers. These are medians of 5 interleaved runs over the local network connection without encryption, including program startup and login.
+
+| Work | PostgreSQL: Nave, direct | Nave, C backend | `psql` | MariaDB: Nave, direct | Nave, C backend | `mariadb` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5,000 inserts in one transaction | 1,006 ms | 1,062 ms | 830 ms | 386 ms | 368 ms | 207 ms |
+| 5,000 lookups by id | 1,041 ms | 1,206 ms | 1,248 ms | 424 ms | 444 ms | 278 ms |
+| One query for 100,000 rows | 84 ms | 64 ms | 85 ms | 57 ms | 39 ms | 56 ms |
+| Connect and log in | 15 ms | 13 ms | 22 ms | 7 ms | 5 ms | 8 ms |
+| Peak memory for the 100,000 rows | 34 MB | 31 MB | 21 MB | 38 MB | 36 MB | 20 MB |
+
+- Nave sends values apart from the SQL and checks their types, while the clients send finished text and print what comes back. This is a reference, not a comparison of equal work.
+- For MariaDB, each statement of Nave takes two exchanges with the server instead of one, because it is prepared first.
+- Reading rows took 339 ms for PostgreSQL and 194 ms for MariaDB before connections stopped moving unread bytes after each small part.
+- No other language was measured, and no server on another computer. See the [recorded results](database-servers-results.json).
+
 ### Nave and Python editing comparison
 
 [ai_comparison](ai_comparison) holds the same small shop project in Nave and in Python, with 12 editing tasks and hidden tests. Claude Sonnet and Claude Haiku each did all tasks once in three setups, without running any code. No answer used a second attempt. The reference solutions pass all tests, and the unchanged projects pass none.

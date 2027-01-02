@@ -104,9 +104,9 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `net_peer` | Int | Text | network | net |
 | `net_receive` | Int, Int, Int | Text | network | net |
 | `net_receive_hex` | Int, Int, Int | Text | network | net |
-| `net_take` | Int, Int, Int | Text | network | postgres |
-| `net_take_zero` | Int, Int | Text | network | postgres |
-| `net_take_int` | Int, Int, Int | Int | network | postgres |
+| `net_take` | Int, Int, Int | Text | network | postgres, mysql |
+| `net_take_zero` | Int, Int | Text | network | postgres, mysql |
+| `net_take_int` | Int, Int, Int | Int | network | postgres, mysql |
 | `net_receive_line` | Int, Int, Int | Text | network | net |
 | `net_send` | Int, Text, Int | Bool | network | net, http |
 | `net_send_hex` | Int, Text, Int | Bool | network | net |
@@ -159,8 +159,8 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `json_decimal` | Decimal | Text | nothing | `toJson` |
 | `json_nodes` | Text | List[Node] | nothing | json |
 | `json_places` | List[Node] | List[Int] | nothing | json |
-| `text_hex` | Text | Text | nothing | crypto, postgres |
-| `int_hex` | Int, Int | Text | nothing | postgres |
+| `text_hex` | Text | Text | nothing | crypto, postgres, mysql |
+| `int_hex` | Int, Int | Text | nothing | postgres, mysql |
 | `byte_size` | Text | Int | nothing | http |
 | `code_point` | Text | Int | nothing | encoding, json |
 | `from_code_point` | Int | Text | nothing | encoding, json |
@@ -175,7 +175,7 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 
 Operations that fail give `""`, `false`, `0` or `-1`. The reason is available from `last_error` until the next operation, so read it in the following statement. `stop` ends the program with a message. The `exact_` operations stop the program instead when the result does not fit an Int. `write_file` takes the path, the text and whether to add to the end. `exact_divide(a, b, places)` gives `a * 10^places / b` with halves rounded to even. `open_stream` takes 0 to read, 1 to replace and 2 to add.
 
-Connections and listeners are numbers that are never used twice, with 0 for a failure. The last input of the receiving, sending, accepting and connecting operations is a time limit in milliseconds, and the one before it in the receiving operations is a size limit in bytes. `net_take` and `net_take_int` wait for exactly the stated number of bytes, where a negative number means that the lowest byte comes first. `net_take_zero` waits for a text that ends with a null byte. `http_next(listener, limit)` waits for a complete request on any connection of a listener. `http_receive(connection, headless, limit, timeout)` waits for a response, where `headless` says that the request was `HEAD`. Afterwards `http_head` gives the first line and then a line `name:value` for each header, and `http_body` the decoded body. `http_respond` takes the status line and headers, each ending with a line break, and adds the length and connection headers.
+Connections and listeners are numbers that are never used twice, with 0 for a failure. The last input of the receiving, sending, accepting and connecting operations is a time limit in milliseconds, and the one before it in the receiving operations is a size limit in bytes. `net_take` and `net_take_int` wait for exactly the stated number of bytes, where a negative number means that the lowest byte comes first. `net_take` leaves the bytes in place when they are not valid text. `int_hex` takes the number of bytes in the same way. `net_take_zero` waits for a text that ends with a null byte. `http_next(listener, limit)` waits for a complete request on any connection of a listener. `http_receive(connection, headless, limit, timeout)` waits for a response, where `headless` says that the request was `HEAD`. Afterwards `http_head` gives the first line and then a line `name:value` for each header, and `http_body` the decoded body. `http_respond` takes the status line and headers, each ending with a line break, and adds the length and connection headers.
 
 The `crypto_` operations call the OpenSSL library, except for random bytes, which come from the system, and `crypto_same`. Bytes and salts are hexadecimal digits with small letters. `crypto_hash` and `crypto_hmac` take the name of the algorithm first. `crypto_scrypt` takes the power of two for its steps, and the number of repetitions.
 

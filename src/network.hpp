@@ -30,6 +30,7 @@ typedef struct n_socket {
     int asked;              // The client waits for a 100 response.
     long long id, deadline;
     n_bytes in, out;
+    size_t gone;            // Bytes before the data of in that were used already.
     size_t sent;
     size_t scanned, head;   // Bytes searched for the end of the head, and its size.
     size_t body, raw;       // Decoded size of the body, and where the unused bytes start.
@@ -44,6 +45,14 @@ static long long n_now(n_ops *r) {
     struct timespec now;
     N_C(clock_gettime)(CLOCK_MONOTONIC, &now);
     return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+// Move unused bytes back to the start of their memory.
+static void n_settle(n_ops *r, n_socket *s) {
+    if (!s->gone) return;
+    s->in.data -= s->gone;
+    s->in.capacity += s->gone;
+    N_C(memmove)(s->in.data, s->in.data + s->gone, s->in.size);
+    s->gone = 0;
 }
 // Ids are not repeated, so an old one cannot reach a newer connection.
 static n_socket *n_new_socket(n_ops *r, int fd, int state) {
@@ -170,6 +179,7 @@ static void n_end_socket(n_ops *r, int i) {
     }
     if (s->context) r->tls->SSL_CTX_free(s->context);
     N_C(close)(s->fd);
+    n_settle(r, s);
     N_C(free)(s->in.data);
     N_C(free)(s->out.data);
     N_C(free)(s->wire.data);
@@ -314,6 +324,7 @@ static int n_tls_run(n_ops *r, n_socket *s, const char *data, int size, long lon
 }
 // Bytes received, 0 at the end, -1 for an error and -2 when nothing has arrived.
 static long long n_receive(n_ops *r, n_socket *s) {
+    n_settle(r, s);
     n_room(r, &s->in, N_PART);
     if (s->tls) return s->server ? n_tls_take(r, s) : n_tls_receive(r, s);
     ssize_t size;
@@ -323,9 +334,14 @@ static long long n_receive(n_ops *r, n_socket *s) {
     return size;
 }
 static void n_consume(n_ops *r, n_socket *s, size_t size) {
+    // The rest is only moved before the next bytes arrive, so that many small parts cost little.
+    s->in.data += size;
     s->in.size -= size;
-    if (s->in.size) N_C(memmove)(s->in.data, s->in.data + size, s->in.size);
-    else if (s->in.capacity > 4 * N_PART) { N_C(free)(s->in.data); s->in.data = NULL; s->in.capacity = 0; }
+    s->in.capacity -= size;
+    s->gone += size;
+    if (s->in.size) return;
+    n_settle(r, s);
+    if (s->in.capacity > 4 * N_PART) { N_C(free)(s->in.data); s->in.data = NULL; s->in.capacity = 0; }
 }
 static struct addrinfo *n_addresses(n_ops *r, const char *host, long long port, int passive) {
     struct addrinfo want, *found = NULL;
@@ -464,6 +480,7 @@ N_OP(const char *) n_op_net_receive(n_ops *r, long long id, long long limit, lon
 // Wait for a number of bytes that is known, as in protocols that state the size of each part.
 static n_socket *n_whole(n_ops *r, long long id, long long size, long long timeout) {
     n_socket *s = n_socket_at(r, id, N_OPEN);
+    if (s && size >= 0 && s->in.size >= (size_t)size) return s;
     long long deadline = n_now(r) + timeout;
     if (s && (size < 0 || size > 1ll << 30)) { r->error = "invalid size"; return NULL; }
     while (s && s->in.size < (size_t)size) if (!n_more(r, s, deadline)) return NULL;
@@ -472,18 +489,20 @@ static n_socket *n_whole(n_ops *r, long long id, long long size, long long timeo
 N_OP(const char *) n_op_net_take(n_ops *r, long long id, long long size, long long timeout) {
     n_socket *s = n_whole(r, id, size, timeout);
     if (!s || !size) return "";
-    const char *text = n_valid(r, s->in.data, (size_t)size) ? n_piece(r, s->in.data, (size_t)size) : "";
+    if (!n_valid(r, s->in.data, (size_t)size)) return "";
+    const char *text = n_piece(r, s->in.data, (size_t)size);
     n_consume(r, s, (size_t)size);
     return text;
 }
 // A text that ends with a null byte, which is removed.
 N_OP(const char *) n_op_net_take_zero(n_ops *r, long long id, long long timeout) {
     n_socket *s = n_socket_at(r, id, N_OPEN);
-    long long deadline = n_now(r) + timeout;
+    long long deadline = -1;
     size_t size = 0;
     if (!s) return "";
     for (;; ++size) {
         if (size > 1048576) { r->error = "too long"; return ""; }
+        if (size == s->in.size && deadline < 0) deadline = n_now(r) + timeout;
         if (size == s->in.size && !n_more(r, s, deadline)) return "";
         if (!s->in.data[size]) break;
     }

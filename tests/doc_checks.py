@@ -45,9 +45,11 @@ sources = main + "".join(path.read_text() for path in (root / "src").glob("*.hpp
 count = need(set(re.findall(r'a == "(--?[a-z-]+)"', main)) | {"--version", "--help"}, "docs/compiler.md", "option")
 count += need({name for name in re.findall(r'(?:getenv|N_C\(getenv\))\("([A-Z_]+)"\)', sources) if name != "PATH"}, "docs/compiler.md", "variable")
 count += need({path.name for path in (root / "src").iterdir()}, "docs/compiler.md", "source file")
-count += need({path.stem for path in (root / "std").glob("*.nave")}, "docs/ai-guide.md", "library")
-count += need({path.stem.capitalize() if path.stem not in ("io", "fs", "url", "http", "json", "sqlite") else {"sqlite": "SQLite"}.get(path.stem, path.stem.upper())
-               for path in (root / "std").glob("*.nave")}, "docs/standard-library.md", "library")
+# Programs do not use wire.nave, which postgres.nave and mysql.nave share.
+libraries = {path.stem for path in (root / "std").glob("*.nave")} - {"wire"}
+count += need(libraries, "docs/ai-guide.md", "library")
+names = {"sqlite": "SQLite", "mysql": "MySQL", **{name: name.upper() for name in ("io", "fs", "url", "http", "json")}}
+count += need({names.get(name, name.capitalize()) for name in libraries}, "docs/standard-library.md", "library")
 count += need({str(path.relative_to(root / "examples")).split("/")[0] if path.parent.name in ("modules", "backend", "accounts") else path.name
                for path in (root / "examples").rglob("*.nave")}, "docs/README.md", "example")
 count += need({path.name for path in (root / "docs").glob("*.md") if path.name != "README.md"}, "docs/README.md", "document")

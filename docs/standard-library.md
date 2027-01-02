@@ -16,6 +16,7 @@ The standard library is a set of modules in the `std` directory. They are writte
 - [JSON](#json) parses and writes JSON.
 - [SQLite](#sqlite) stores and searches data in a database file.
 - [Postgres](#postgres) works with a PostgreSQL server.
+- [MySQL](#mysql) works with a MySQL or MariaDB server. Both share `wire.nave`, which programs do not need.
 - [Crypto](#crypto) hashes, signs, checks passwords and gives random values.
 - [Accounts](#accounts) keeps users and logins for a server.
 - [Exact](#exact) calculates with exact base-10 numbers, such as amounts of money.
@@ -752,9 +753,35 @@ Values, rows and the units that read them are those of [SQLite](#sqlite), so `sq
 - An error holds the message of the server and its code, as in `duplicate key value violates unique constraint "items_name_key" (23505)`.
 - Integer types become `int`, `NUMERIC` and floating-point types `decimal`, `BOOLEAN` 1 or 0, and `BYTEA` bytes. All others, such as dates and JSON, become text. A `decimal` has about 16 digits. Write `price::text` in the SQL to get all digits of a `NUMERIC`, for example for [Exact](#exact).
 - When an error starts with `connection lost`, the connection is closed. Open the database again, or let the program end and start again.
+- A connection to this computer is not encrypted, unless the address ends with `?sslmode=require`.
 - With [workers](#several-requests-at-once), open the database after `Workers`, so that each has its own connection.
 - To trust the authority of a hosted database, give its file when starting the program, as in `SSL_CERT_FILE=ca.pem ./program`.
 - `COPY` and notifications are not supported. Passwords with letters outside ASCII work when they are in the usual composed form.
+
+## MySQL
+
+Connects to a [MySQL](https://www.mysql.com) or [MariaDB](https://mariadb.org) server over the network. Like [Postgres](#postgres), the library is written in Nave, needs no MySQL library, and needs the OpenSSL libraries for the login. It is tested with MariaDB 11.8. The logins of MySQL 8 are only tested with a stand-in server that follows the protocol, not with a real MySQL server.
+
+Values, rows and the units that read them are those of [SQLite](#sqlite). Write `?` in the SQL for each value. `Database` has the field `timeout: Int`, as for Postgres. In the examples, `database` is an open one.
+
+| Unit | Behavior | Example | Result |
+| --- | --- | --- | --- |
+| `Open(url)` | Connects and logs in. Another computer is only reached with encryption and a valid certificate, unless the address ends with `?sslmode=disable` | `mysql.Open("mysql://ann:secret@localhost:3306/shop")` | The database as a `ResultDatabase` |
+| `Close(database)` | Ends the connection. Gives false when it was closed before | `mysql.Close(database)` | Closes, then gives true |
+| `Script(database, sql)` | Runs one or more statements without values | `mysql.Script(database, "CREATE TABLE notes (name TEXT)")` | Whether all worked, as a `ResultBool` |
+| `Begin(database)` | Starts a transaction | `mysql.Begin(database)` | A `ResultBool` |
+| `Finish(database, keep)` | Stores the changes since `Begin` when `keep` is true. Undoes them otherwise | `mysql.Finish(database, true)` | A `ResultBool` |
+| `Run(database, sql, values)` | Runs one statement and gives the number of rows it changed | `mysql.Run(database, "UPDATE items SET price = ?", [3])` | A `ResultInt` |
+| `Query(database, sql, values)` | Runs one statement and gives all its rows | `mysql.Query(database, "SELECT name FROM items WHERE price < ?", [5])` | The rows as a `sqlite.ResultRows` |
+| `LastId(database)` | The id of the row that this connection inserted last, or 0 | `mysql.LastId(database)` | An `Int` |
+
+- An error holds the message of the server and its number, as in `Duplicate entry 'Tea' for key 'name' (1062)`.
+- After a statement that failed, the server still stores the others of the transaction. Give `Finish` the value `false` then, as in `mysql.Finish(database, result.ok)`. Statements such as `CREATE TABLE` store a transaction at once.
+- `Run` counts the rows that an `UPDATE` found, even when they had the new value already.
+- Integer types, `BOOL`, `YEAR` and `BIT` become `int`, `DECIMAL`, `FLOAT` and `DOUBLE` become `decimal`, and `BLOB` and `BINARY` bytes. All others, such as dates and JSON, become text. An integer larger than `Int` becomes a `decimal`. A `decimal` has about 16 digits. Write `CAST(price AS CHAR)` in the SQL to get all digits of a `DECIMAL`.
+- Passwords of the kinds `mysql_native_password`, which MariaDB uses first, and `caching_sha2_password`, which MySQL 8 uses, work. `ed25519` and others do not.
+- A statement with its values, and each row, can have up to 16 MB. `LOAD DATA LOCAL` is refused, because a server could use it to read files of this computer.
+- Lost connections, workers and `SSL_CERT_FILE` work as for [Postgres](#postgres).
 
 ## Crypto
 

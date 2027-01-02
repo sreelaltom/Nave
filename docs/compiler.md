@@ -185,7 +185,7 @@ See the [measurements](../benchmarks/README.md#speed-of-common-tasks). `tests/te
 
 ## Working on Nave
 
-`make test` runs all tests, which takes some minutes. They need Python 3, and some also `openssl` and the libraries of SQLite and OpenSSL. When a PostgreSQL server is installed, the tests also start one of their own in a temporary directory. `sh tests/NAME.sh` and `python3 -m unittest tests.NAME` run one file.
+`make test` runs all tests, which takes some minutes. They need Python 3, and some also `openssl` and the libraries of SQLite and OpenSSL. When a PostgreSQL or MariaDB server is installed, the tests also start one of their own in a temporary directory. `sh tests/NAME.sh` and `python3 -m unittest tests.NAME` run one file.
 
 | To change | Look at |
 | --- | --- |
