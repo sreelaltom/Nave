@@ -39,7 +39,7 @@ unit Unknown
     => Found(name, false, [files.Problem(line, message)])
 end
 
-# The small letters and digits of a name, for comparing names.
+# The small letters and digits of a name, for comparing names. Its module does not count.
 unit Plain
     name: Text
     out List[Text]
@@ -49,6 +49,8 @@ unit Plain
         let place = text.IndexOf(capitals, character)
         if place >= 0
             set result = append(result, text.Slice("abcdefghijklmnopqrstuvwxyz", place, 1))
+        else if character == "."
+            set result = List[Text]()
         else if character != "_"
             set result = append(result, character)
         end
@@ -399,4 +401,23 @@ export unit ResolveLines
         set lines = append(lines, now)
     end
     => Lines(lines, problems)
+end
+
+# The one file of the library that has an exported unit, without .nave, or "".
+export unit LibraryHome
+    name: Text
+    library: Text
+    uses files
+    out Text
+    var found = ""
+    for file in ["collections", "core", "math", "text", "io", "fs", "json", "time", "url", "http", "encoding", "exact", "net", "sqlite", "crypto", "accounts"]
+        let content = fs.Read(library + "/" + file + ".nave")
+        if text.Contains("\n" + content.value + "\n", "\nexport unit " + name + "\n")
+            if found != ""
+                => ""
+            end
+            set found = file
+        end
+    end
+    => found
 end

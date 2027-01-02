@@ -1,0 +1,211 @@
+# Checks the types that records and units declare.
+import "std/collections.nave" as items
+import "std/text.nave" as text
+import "blocks.nave" as blocks
+import "declarations.nave" as declarations
+import "files.nave" as files
+import "hints.nave" as hints
+import "program.nave" as program
+import "types.nave" as types
+
+export record Declared
+    known: program.Program
+    state: blocks.State
+end
+
+# The message about a type that is not known, or "".
+unit TypeProblem
+    known: program.Program
+    type: Text
+    line: Int
+    out Text
+    if size(splitText(type, "[")) > 51
+        => "this type is nested too deeply"
+    else if program.IsKnown(known, type)
+        => ""
+    end
+    var inner = type
+    while types.IsList(inner) or types.IsMap(inner)
+        if types.IsList(inner)
+            set inner = types.Element(inner)
+        else
+            let key = types.Key(inner)
+            if key != "Int" and key != "Text" and program.IsKnown(known, types.Value(inner))
+                => "the keys of a map are Int or Text, not " + key
+            end
+            set inner = types.Value(inner)
+        end
+    end
+    => hints.UnknownType(known, line, type, inner)
+end
+
+# Whether the lines from one to another have no mistake.
+export unit IsClean
+    state: blocks.State
+    first: Int
+    last: Int
+    out Bool
+    for line in items.RangeInt(first, last + 1)
+        if has(state.problems, line) or has(state.waiting, line)
+            => false
+        end
+    end
+    => true
+end
+
+# Reports a type that is not known, unless its line has a mistake already.
+unit Required
+    known: program.Program
+    state: blocks.State
+    message: Text
+    line: Int
+    out blocks.State
+    if message == "" or not IsClean(state, line, line)
+        => state
+    end
+    => blocks.Report(known, state, line, message)
+end
+
+unit Broken
+    known: program.Program
+    name: Text
+    out program.Program
+    => program.Program(known, records: put(known.records, name, program.Known(known.records[name], broken: true)), hurt: true)
+end
+
+# The fields of a record, whose lines must have no other mistake.
+unit CheckRecord
+    given: Declared
+    record_type: declarations.Record
+    out Declared
+    let known = given.known
+    if not IsClean(given.state, record_type.line, record_type.stop)
+        => Declared(given, known: Broken(known, record_type.name))
+    end
+    for field in record_type.fields
+        let problem = TypeProblem(known, field.type, field.line)
+        if problem != ""
+            => Declared(Broken(known, record_type.name), Required(known, given.state, problem, field.line))
+        end
+    end
+    => given
+end
+
+# The records that were followed to the end, or are still open with the value 1.
+record Followed
+    declared: Declared
+    visited: Map[Text, Int]
+end
+
+# A record can have a list of its own type, which may be empty, but not itself.
+unit Follow
+    given: Followed
+    name: Text
+    out Followed
+    let found = given.declared.known.records[name]
+    let state = get(given.visited, name, 0)
+    if state == 2
+        => given
+    else if state == 1
+        let message = "record " + name + " cannot contain itself, use a field of type List[" + name + "]"
+        let known = Broken(given.declared.known, name)
+        => Followed(given, declared: Declared(known, blocks.Report(known, given.declared.state, found.line, message)))
+    end
+    var now = Followed(given, visited: put(given.visited, name, 1))
+    for field in found.fields
+        if has(now.declared.known.records, field.type)
+            set now = Follow(now, field.type)
+            if now.declared.known.records[field.type].broken
+                set now = Followed(now, declared: Declared(now.declared, known: Broken(now.declared.known, name)))
+            end
+        end
+    end
+    => Followed(now, visited: put(now.visited, name, 2))
+end
+
+# The single capital letters in the inputs that are no records. They stand for any type.
+unit Variables
+    known: program.Program
+    head: declarations.Unit
+    out List[Text]
+    var found = List[Text]()
+    for input in head.inputs
+        for word in types.Words(input.type)
+            if size(word) == 1 and word >= "A" and word <= "Z" and not has(known.records, word) and not items.Contains(found, word)
+                set found = append(found, word)
+            end
+        end
+    end
+    => items.SortText(found)
+end
+
+unit CheckUnit
+    given: Declared
+    head: declarations.Unit
+    broken: Bool
+    out Declared
+    let known = given.known
+    let variables = Variables(known, head)
+    var sample = Map[Text, Text]()
+    for name in variables
+        set sample = put(sample, name, "Int")
+    end
+    var wrong = broken
+    var state = given.state
+    if size(head.external) > 0 and size(variables) > 0 and not wrong
+        set state = blocks.Report(known, state, head.line, "an external unit needs exact types, not " + variables[0])
+        set wrong = true
+    end
+    for input in append(head.inputs, declarations.Field("", head.output, head.out_line))
+        if not wrong
+            let problem = TypeProblem(known, types.Replaced(input.type, sample), input.line)
+            set wrong = problem != ""
+            set state = Required(known, state, problem, input.line)
+        end
+    end
+    => Declared(program.Program(known, units: put(known.units, head.name, program.Contract(head, variables, wrong))), state)
+end
+
+unit NameOfTest
+    head: declarations.Unit
+    out Text
+    => "__nave_test_" + toText(head.line)
+end
+
+# The contracts of a program. before has the mistakes that were found before its units were parsed, and problems
+# all those found so far.
+export unit Check
+    given: program.Program
+    tree: declarations.Tree
+    before: List[files.Problem]
+    problems: List[files.Problem]
+    out Declared
+    var early = blocks.State(Map[Int, Text](), Map[Int, Int](), Map[Int, Int](), Map[Text, Int](), Map[Text, Int](), Map[Text, Int](), Map[Text, Int](), [])
+    for problem in before
+        set early = blocks.Report(given, early, problem.line, problem.message)
+    end
+    var state = early
+    for problem in items.Slice(problems, size(before), size(problems))
+        set state = blocks.Report(given, state, problem.line, problem.message)
+    end
+    var records = Map[Text, program.Known]()
+    for item in tree.records
+        set records = put(records, item.name, program.Known(item.fields, item.line, false))
+    end
+    var declared = Declared(program.Program(given, records: records), state)
+    for item in tree.records
+        set declared = CheckRecord(declared, item)
+    end
+    var followed = Followed(declared, Map[Text, Int]())
+    for name in items.SortText(keys(records))
+        set followed = Follow(followed, name)
+    end
+    set declared = followed.declared
+    for item in tree.units
+        if item.test == ""
+            let broken = item.out_line == 0 or not IsClean(early, item.line, item.out_line)
+            set declared = CheckUnit(declared, item, broken)
+        end
+    end
+    => declared
+end

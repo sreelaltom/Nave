@@ -1,0 +1,121 @@
+# Prints how a program is read: its files, records, units and mistakes. tests/nave_parser.py compares this with
+# nave syntax FILE, which prints the same from the C++ compiler.
+#
+# nave run compiler/syntax.nave --allow files FILE LIBRARY
+# LIBRARY is the folder of the standard library.
+import "std/collections.nave" as items
+import "checker.nave" as checker
+import "declarations.nave" as declarations
+import "expressions.nave" as expressions
+import "reading.nave" as reading
+import "statements.nave" as statements
+
+unit Listed
+    values: List[declarations.Field]
+    before: Text
+    out List[Text]
+    var lines = List[Text]()
+    for field in values
+        set lines = append(lines, before + field.name + ": " + field.type)
+    end
+    => lines
+end
+
+# The statements with one more space for each block around them.
+unit Statements
+    body: List[statements.Statement]
+    before: Text
+    given: List[Text]
+    out List[Text]
+    var lines = given
+    for statement in body
+        var value = "?"
+        if statement.mistake == "" and statement.problem == ""
+            set value = expressions.Steps(statement.expression)
+        end
+        set lines = append(lines, before + toText(statement.line) + " " + statement.kind + " " + statement.name + " = " + value)
+        set lines = Statements(statement.yes, before + " ", lines)
+        if size(statement.no) > 0
+            set lines = Statements(statement.no, before + " ", append(lines, before + "else"))
+        end
+    end
+    => lines
+end
+
+unit Head
+    item: declarations.Unit
+    out Text
+    var line = "unit " + item.name
+    if item.test != ""
+        set line = "test " + item.test
+    end
+    set line = line + " " + toText(item.line) + "-" + toText(item.stop)
+    if item.cut
+        => line + " cut"
+    end
+    => line
+end
+
+# The mistakes that were found while reading are called problem, and the others mistake.
+unit Mistakes
+    read: reading.Reading
+    problems: Map[Int, Text]
+    out List[Text]
+    var early = Map[Int, Text]()
+    for problem in read.tree.problems
+        if problem.message != "" and not has(early, problem.line)
+            set early = put(early, problem.line, problem.message)
+        end
+    end
+    var lines = List[Text]()
+    for line in items.SortInt(keys(early))
+        set lines = append(lines, "problem " + toText(line) + ": " + early[line])
+    end
+    for line in items.SortInt(keys(problems))
+        if not has(early, line)
+            set lines = append(lines, "mistake " + toText(line) + ": " + problems[line])
+        end
+    end
+    => lines
+end
+
+unit Show
+    read: reading.Reading
+    problems: Map[Int, Text]
+    out Text
+    let found = read.known.files
+    var lines = List[Text]()
+    for id in items.RangeInt(0, size(found))
+        set lines = append(lines, "file " + toText(found[id].first) + " " + found[id].name)
+    end
+    for item in read.tree.records
+        set lines = append(lines, "record " + item.name + " " + toText(item.line) + "-" + toText(item.stop))
+        set lines = items.Concat(lines, Listed(item.fields, " "))
+    end
+    for item in read.tree.units
+        set lines = append(lines, Head(item))
+        if not item.cut
+            set lines = items.Concat(lines, Listed(item.inputs, " in "))
+            set lines = append(lines, " uses " + joinText(item.effects, ", "))
+            set lines = append(lines, " out " + item.output)
+            for external in item.external
+                set lines = append(lines, " from " + external.library + " " + external.kind + " " + external.symbol)
+            end
+            set lines = Statements(item.body, " ", lines)
+        end
+    end
+    => joinText(items.Concat(lines, Mistakes(read, problems)), "\n")
+end
+
+unit Main
+    path: Text
+    library: Text
+    uses files
+    out Text
+    let read = reading.Read(path, library)
+    if not read.ok
+        => "error: " + read.error
+    end
+    let checked = checker.Check(read.value.known, read.value.tree, read.value.before)
+    => Show(read.value, checked.problems)
+end

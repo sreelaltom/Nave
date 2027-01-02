@@ -1,0 +1,41 @@
+# Loads and parses a program.
+import "std/collections.nave" as items
+import "declarations.nave" as declarations
+import "files.nave" as files
+import "names.nave" as names
+import "program.nave" as program
+
+# before has the mistakes that were found before the units were parsed.
+export record Reading
+    known: program.Program
+    tree: declarations.Tree
+    before: List[files.Problem]
+end
+
+export record ResultReading
+    ok: Bool
+    value: Reading
+    error: Text
+end
+
+# Fails when the file itself cannot be read. Everything else is in the problems.
+export unit Read
+    path: Text
+    library: Text
+    uses files
+    out ResultReading
+    let loaded = try files.Load(path, library)
+    var problems = loaded.problems
+    var resolved = List[files.File]()
+    for id in items.RangeInt(0, size(loaded.files))
+        let lines = names.ResolveLines(loaded, id, library)
+        set problems = items.Concat(problems, lines.problems)
+        set resolved = append(resolved, files.File(loaded.files[id], lines: lines.lines))
+    end
+    var parsed = declarations.Parsed(declarations.Tree([], [], problems), false)
+    for file in resolved
+        set parsed = declarations.ParseFile(file, parsed)
+    end
+    let known = program.Program(loaded.files, Map[Text, program.Contract](), Map[Text, program.Known](), false, files.Normal(library), Map[Text, Text]())
+    => Reading(known, parsed.tree, problems)
+end

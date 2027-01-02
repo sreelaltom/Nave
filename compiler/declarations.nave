@@ -489,6 +489,7 @@ unit ReadUnit
     set next = next + 1
     if not statements.IsBoundary(lines, next) and statements.Starts(lines[next].line, "from")
         let line = lines[next].number
+        set head = Unit(head, external: [External("", "", "")])
         if effects == 0
             => Part([head], none, next + 1, line, "an external unit must state its effects, add a uses line or uses nothing")
         end

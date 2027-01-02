@@ -1,0 +1,604 @@
+# The types of expressions. Parts are checked from left to right before the expression around them, so that the
+# first mistake in a line is the one that is reported.
+import "std/collections.nave" as items
+import "std/text.nave" as text
+import "calls.nave" as calls
+import "conversions.nave" as conversions
+import "declarations.nave" as declarations
+import "expressions.nave" as expressions
+import "files.nave" as files
+import "hints.nave" as hints
+import "names.nave" as names
+import "operators.nave" as operators
+import "program.nave" as program
+import "scope.nave" as scope
+import "tokens.nave" as tokens
+import "types.nave" as types
+
+unit Good
+    value: expressions.Expression
+    out scope.ResultValue
+    => scope.ResultValue(true, value, "")
+end
+
+unit Leaf
+    given: expressions.Expression
+    type: Text
+    out scope.ResultValue
+    => scope.ResultValue(true, expressions.Expression(given, type: type), "")
+end
+
+unit NumberType
+    written: Text
+    out Text
+    if text.Contains(written, ".") or text.Contains(written, "e") or text.Contains(written, "E")
+        => "Decimal"
+    end
+    => "Int"
+end
+
+# A question to what is outside the program, see checker.nave.
+unit Question
+    question: Text
+    out scope.ResultValue
+    => scope.Mistake("", scope.Made("question", question, [], ""))
+end
+
+# A name that no value has. dotted is true when a field of it is used, as if it were a module.
+unit UnknownName
+    context: scope.Context
+    name: Text
+    dotted: Bool
+    out scope.ResultValue
+    if has(context.reported, name)
+        => fail ""
+    end
+    let about = scope.Made("reported", name, [], "")
+    var hint = hints.OtherName(name)
+    if dotted
+        let file = context.known.files[context.id]
+        let question = "file " + toText(context.id) + " " + name
+        if not has(context.known.answers, question)
+            => Question(question)
+        else if context.known.answers[question] != "" and not has(file.imports, name) and not has(file.failed, name)
+            let problem = names.MissingImport(file, name, context.known.answers[question])
+            let elsewhere = expressions.Expression("elsewhere", problem.message, [], [], "", problem.line, 0)
+            => scope.After([about], scope.Mistake("", elsewhere))
+        end
+        set hint = "import a file as " + name + " if it is a module"
+    end
+    let message = "unknown value " + name
+    if hint != "use true" and hint != "use false"
+        var choices = List[Text]()
+        for choice in keys(context.names)
+            if not text.StartsWith(choice, "__nave")
+                set choices = append(choices, choice)
+            end
+        end
+        let near = names.Closest(name, choices)
+        if near != "" and (hint == "" or dotted)
+            set hint = "use " + near
+        end
+    end
+    => scope.Mistake(hints.WithHint(message, hint), about)
+end
+
+unit CheckName
+    context: scope.Context
+    given: expressions.Expression
+    dotted: Bool
+    out scope.ResultValue
+    if not has(context.names, given.name)
+        => UnknownName(context, given.name, dotted)
+    end
+    let type = context.names[given.name].type
+    if type == "" or text.StartsWith(type, "?")
+        => fail ""
+    end
+    => Leaf(given, type)
+end
+
+unit UnknownCall
+    context: scope.Context
+    name: Text
+    out scope.ResultValue
+    if has(context.reported, name + "(")
+        => fail ""
+    end
+    let hint = hints.UnknownUnit(context.known, context.id, name)
+    if text.StartsWith(hint, "?")
+        => Question(text.Slice(hint, 1, size(hint)))
+    end
+    => scope.Mistake(hints.WithHint("unknown unit " + name, hint), scope.Made("reported", name + "(", [], ""))
+end
+
+# A type as it is written in an expression. Its parts are types too.
+unit CheckType
+    context: scope.Context
+    given: expressions.Expression
+    out scope.ResultValue
+    if given.kind == "wrong"
+        => fail given.name
+    else if size(given.parts) == 0
+        let type = get(context.types, given.name, given.name)
+        if not program.IsKnown(context.known, type)
+            => fail "unknown type " + type
+        end
+        => Leaf(given, type)
+    end
+    let first = try CheckType(context, given.parts[0])
+    if text.StartsWith(given.name, "Map") and first.type != "Int" and first.type != "Text"
+        => fail "the keys of a map are Int or Text, not " + first.type
+    else if size(given.parts) == 1
+        => Leaf(given, "List[" + first.type + "]")
+    end
+    let second = try CheckType(context, given.parts[1])
+    if size(given.parts) > 2
+        => CheckType(context, given.parts[2])
+    end
+    => Leaf(given, "Map[" + first.type + ", " + second.type + "]")
+end
+
+# The elements of a list as they are written. They show its type, unless they do not fit together.
+unit ListOf
+    known: program.Program
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out expressions.Expression
+    if size(parts) == 0
+        => scope.Typed(given, parts, types.EmptyList())
+    end
+    var type = parts[0].type
+    var mixed = ""
+    for part in parts
+        if type == "Int" and part.type == "Decimal" or type == "Decimal" and part.type == "Int"
+            set type = "Decimal"
+        else if part.type != type or types.IsUntyped(part.type)
+            set mixed = part.type
+        end
+    end
+    if mixed != ""
+        => scope.Typed(given, parts, "a list of " + type + " and " + mixed)
+    end
+    => conversions.Convert(known, scope.Typed(given, parts, ""), "List[" + type + "]")
+end
+
+# List[T](...), which can also read the rows of a table.
+unit MakeList
+    known: program.Program
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let type = parts[0].type
+    let element = types.Element(type)
+    let values = items.Slice(parts, 1, size(parts))
+    if size(values) == 1 and types.IsList(values[0].type) and values[0].type != element
+        let row = types.Element(values[0].type)
+        if row != element and program.ReadsRows(known, row)
+            if has(known.records, element) and not program.IsMaybe(known, element)
+                for field in known.records[element].fields
+                    if not program.IsColumn(known, field.type, row)
+                        => fail "no column can hold " + field.type + ", so name the field: " + element + "(row, " + field.name + ": ...)"
+                    end
+                end
+            else if not program.IsColumn(known, element, row)
+                => fail "no column can hold " + element
+            end
+            => Good(expressions.Expression("rows", "__nave_m_rows_" + types.Mangled(element) + "_" + row, values, [row, element], type, given.at, given.stop))
+        end
+    end
+    let list = try conversions.Elements(known, values, type)
+    => Good(expressions.Expression(list, at: given.at, stop: given.stop))
+end
+
+# Map[Key, T](key: value, ...). Each entry is checked before the next one.
+unit MakeMap
+    context: scope.Context
+    given: expressions.Expression
+    type: expressions.Expression
+    out scope.ResultValue
+    var parts = List[expressions.Expression]()
+    var at = 1
+    while at < size(given.parts)
+        let key = Check(context, given.parts[at])
+        if not key.ok
+            => scope.After(parts, key)
+        end
+        set parts = append(parts, key.value)
+        let value = Check(context, given.parts[at + 1])
+        if not value.ok
+            => scope.After(parts, value)
+        end
+        let entry = operators.Put(context.known, type.type, key.value, value.value)
+        if not entry.ok
+            => scope.After(append(parts, value.value), entry)
+        end
+        set parts = append(parts, entry.value)
+        set at = at + 2
+    end
+    => Good(expressions.Expression("make", "Map", parts, [], type.type, given.at, given.stop))
+end
+
+# How a value is written as JSON. The unit name does it, unless the value is an Int or a Bool.
+unit ToJson
+    known: program.Program
+    value: expressions.Expression
+    out scope.ResultValue
+    let type = value.type
+    if types.IsUntyped(type)
+        => fail "toJson needs a list with a type"
+    else if type == "Int" or type == "Bool"
+        => Good(scope.Made("built", "toText", [value], "Text"))
+    else if program.ShowsBroken(known, type)
+        => fail ""
+    end
+    => Good(expressions.Expression("json", "__nave_m_json_" + types.Mangled(type), [value], [type], "Text", value.at, value.stop))
+end
+
+# toJson of a value, or of names and values as an object.
+unit JsonCall
+    known: program.Program
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    if size(parts) == 0
+        => fail "toJson needs a value, or names and values for an object"
+    else if size(parts) == 1 and given.labels[0] == ""
+        => ToJson(known, parts[0])
+    end
+    var values = List[expressions.Expression]()
+    var seen = Map[Text, Int]()
+    for at in items.RangeInt(0, size(parts))
+        let label = given.labels[at]
+        if label == ""
+            => fail "toJson takes one value, or a name for every value to write an object"
+        else if has(seen, label)
+            => fail "name " + label + " is given twice"
+        end
+        let value = try ToJson(known, parts[at])
+        set seen = put(seen, label, at)
+        set values = append(values, value)
+    end
+    => Good(expressions.Expression("object", "", values, given.labels, "Text", given.at, given.stop))
+end
+
+# What a name that is called stands for: built, map, json, record, unit or nothing.
+unit CalledKind
+    known: program.Program
+    name: Text
+    out Text
+    if name == "toJson"
+        => "json"
+    else if scope.IsAmong(name, "size append toText splitText joinText toInt")
+        => "built"
+    else if has(known.units, name)
+        => "unit"
+    else if has(known.records, name)
+        => "record"
+    else if scope.IsAmong(name, "put get has remove keys")
+        => "map"
+    end
+    => ""
+end
+
+# append(xs, value) and put(m, key, value) where the type of xs or m is not known, which its own line says.
+unit UntypedChange
+    context: scope.Context
+    given: expressions.Expression
+    out scope.ResultValue
+    let parts = given.parts
+    let value = try Check(context, parts[1])
+    if given.name == "put"
+        if size(parts) < 3 or parts[2].name == "expected )"
+            => scope.After([value], scope.Mistake("expected ,", expressions.New("", "", [])))
+        end
+        let third = Check(context, parts[2])
+        if not third.ok
+            => scope.After([value], third)
+        end
+    end
+    => scope.Mistake("", value)
+end
+
+unit CheckCall
+    context: scope.Context
+    given: expressions.Expression
+    out scope.ResultValue
+    let name = given.name
+    let kind = CalledKind(context.known, name)
+    if kind == ""
+        => UnknownCall(context, name)
+    else if (name == "append" or name == "put" and kind == "map") and size(given.parts) > 1
+        let first = given.parts[0]
+        if first.kind == "name" and has(context.untyped, first.name) and given.parts[1].name != "expected )"
+            => UntypedChange(context, given)
+        end
+    end
+    let parts = CheckParts(context, given)
+    if not parts.ok
+        => parts
+    end
+    let values = parts.value.parts
+    let done = Called(context, kind, given, values)
+    if not done.ok
+        => scope.After(values, done)
+    end
+    => done
+end
+
+unit Called
+    context: scope.Context
+    kind: Text
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    if kind == "unit"
+        => calls.CallUnit(context, given, parts)
+    else if kind == "built"
+        => operators.Builtin(context.known, given, parts)
+    else if kind == "record"
+        => calls.CallRecord(context.known, given, parts)
+    else if kind == "json"
+        => JsonCall(context.known, given, parts)
+    end
+    => operators.MapCall(context.known, given, parts)
+end
+
+# The expression with parts that were checked.
+unit CheckParts
+    context: scope.Context
+    given: expressions.Expression
+    out scope.ResultValue
+    var parts = List[expressions.Expression]()
+    for part in given.parts
+        let value = Check(context, part)
+        if not value.ok
+            => scope.After(parts, value)
+        end
+        set parts = append(parts, value.value)
+    end
+    => Good(expressions.Expression(given, parts: parts))
+end
+
+unit Combined
+    context: scope.Context
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let kind = given.kind
+    if kind == "binary"
+        => operators.Binary(given, parts)
+    else if kind == "field"
+        => operators.Field(context.known, given, parts[0])
+    else if kind == "group"
+        => Good(parts[0])
+    else if kind == "index"
+        => operators.Index(given, parts)
+    else if kind == "unary"
+        => operators.Unary(given, parts[0])
+    else if kind == "list"
+        => Good(ListOf(context.known, given, parts))
+    else if kind == "said"
+        => Good(scope.Typed(given, parts, "Text"))
+    end
+    => MakeList(context.known, given, parts)
+end
+
+# An expression with its types. Conversions, calls of generic units and records get kinds of their own:
+# decimal       an Int as a Decimal
+# convert       name is the unit that turns the value into a record, for the types in labels
+# record        a new record with all its fields in parts
+# copy          the record parts[0] with the fields in labels changed
+# row, rows     name is the unit that reads records from rows, for the types in labels
+# json, object  toJson of a value, and of several with names
+# built         an operation of the language, such as size
+# call          labels are empty, or the name and types of the generic unit that name is a copy of
+# said          what a test that failed says about parts
+# done          parts[0] was checked before
+export unit Check
+    context: scope.Context
+    given: expressions.Expression
+    out scope.ResultValue
+    let kind = given.kind
+    if kind == "name"
+        => CheckName(context, given, false)
+    else if kind == "text"
+        => Leaf(given, "Text")
+    else if kind == "number"
+        => Leaf(given, NumberType(given.name))
+    else if kind == "bool"
+        => Leaf(given, "Bool")
+    else if kind == "call"
+        => CheckCall(context, given)
+    else if kind == "wrong"
+        => fail given.name
+    else if kind == "type"
+        => CheckType(context, given)
+    else if kind == "done"
+        => Good(given.parts[0])
+    else if kind == "make" and given.name == "Map"
+        let type = CheckType(context, given.parts[0])
+        if not type.ok
+            => type
+        end
+        => MakeMap(context, given, type.value)
+    else if kind == "field" and given.parts[0].kind == "name" and not has(context.names, given.parts[0].name)
+        => UnknownName(context, given.parts[0].name, true)
+    end
+    let parts = CheckParts(context, given)
+    if not parts.ok
+        => parts
+    end
+    let done = Combined(context, given, parts.value.parts)
+    if not done.ok
+        => scope.After(parts.value.parts, done)
+    end
+    => done
+end
+
+# How many calls in a checked expression use a capability.
+export unit Effects
+    known: program.Program
+    value: expressions.Expression
+    out Int
+    var count = 0
+    if value.kind == "call"
+        var name = value.name
+        if size(value.labels) > 0
+            set name = value.labels[0]
+        end
+        if has(known.units, name)
+            if size(known.units[name].head.effects) > 0
+                set count = 1
+            end
+        end
+    end
+    for part in value.parts
+        set count = count + Effects(known, part)
+    end
+    => count
+end
+
+# A whole expression.
+export unit Evaluate
+    context: scope.Context
+    given: expressions.Expression
+    out scope.ResultValue
+    let value = Check(context, given)
+    if value.ok
+        if Effects(context.known, value.value) > 1
+            => scope.Mistake("only one call in a statement may use a capability, so that their order is clear", value.value)
+        end
+    end
+    => value
+end
+
+# An expression of a text, with the names of the whole program.
+export unit Parsed
+    code: Text
+    out expressions.Expression
+    => expressions.Parse(tokens.ReadLine(code).tokens, false).value.value
+end
+
+unit Converted
+    known: program.Program
+    value: expressions.Expression
+    type: Text
+    out scope.ResultValue
+    => Good(conversions.Convert(known, value, type))
+end
+
+# => fail gives an output with ok false and this error, and nothing else.
+unit Failure
+    context: scope.Context
+    given: expressions.Expression
+    out scope.ResultValue
+    let known = context.known
+    let output = context.head.output
+    if not program.HasField(known, output, "ok", "Bool") or not program.HasField(known, output, "error", "Text")
+        => fail "fail needs an output with ok and error, such as core.ResultText, not " + output
+    else if known.records[output].broken
+        => fail ""
+    end
+    let message = Evaluate(context, given.parts[0])
+    if not message.ok
+        => message
+    else if message.value.type != "Text"
+        => scope.Mistake("fail expects Text, got " + message.value.type, message.value)
+    end
+    var values = List[expressions.Expression]()
+    for field in known.records[output].fields
+        if field.name == "error"
+            set values = append(values, message.value)
+        else if field.name == "ok"
+            set values = append(values, scope.Made("bool", "false", [], "Bool"))
+        else
+            let empty = try Check(context, Parsed(program.EmptyValue(known, field.type)))
+            set values = append(values, conversions.Convert(known, empty, field.type))
+        end
+    end
+    => Good(scope.Made("record", output, values, output))
+end
+
+# The value that => gives. otherwise is true for the one after else in a try.
+unit Returned
+    context: scope.Context
+    value: expressions.Expression
+    otherwise: Bool
+    out scope.ResultValue
+    let known = context.known
+    let output = context.head.output
+    let whole = conversions.Convert(known, value, output)
+    if whole.type == output or not has(known.records, output)
+        => Good(whole)
+    end
+    let fields = known.records[output].fields
+    let wanted = program.FieldOf(fields, "value")
+    if size(fields) != 3 or not wanted.present or not program.HasField(known, output, "ok", "Bool") or not program.HasField(known, output, "error", "Text")
+        => Good(whole)
+    end
+    let part = conversions.Convert(known, value, wanted.value.type)
+    if part.type != wanted.value.type
+        => Good(whole)
+    else if otherwise
+        => scope.Mistake("else after try gives a failure here, write else fail and a text, or a whole " + output, value)
+    else if part.type == "Bool"
+        => scope.Mistake("a Bool could be meant as value or as ok, return a whole " + output + " or use fail", value)
+    end
+    var values = List[expressions.Expression]()
+    for field in fields
+        if field.name == "value"
+            set values = append(values, part)
+        else if field.name == "ok"
+            set values = append(values, scope.Made("bool", "true", [], "Bool"))
+        else
+            set values = append(values, scope.Made("text", "\"\"", [], "Text"))
+        end
+    end
+    => Good(scope.Made("record", output, values, output))
+end
+
+# The value of a whole statement. wanted is the type that the name in a set has, or "".
+export unit StatementValue
+    context: scope.Context
+    given: expressions.Expression
+    kind: Text
+    otherwise: Bool
+    wanted: Text
+    out scope.ResultValue
+    if given.kind == "fail"
+        => Failure(context, given)
+    end
+    var value = Evaluate(context, given)
+    if not value.ok
+        => value
+    else if kind == "return"
+        let before = value.value
+        set value = Returned(context, before, otherwise)
+        if not value.ok
+            => value
+        end
+    else if wanted != ""
+        set value = Converted(context.known, value.value, wanted)
+    end
+    let type = value.value.type
+    if type == types.EmptyList()
+        => fail "empty list needs a type, such as List[Int]()"
+    else if types.IsUntyped(type)
+        => scope.Mistake(Untyped(value.value.parts), value.value)
+    end
+    => value
+end
+
+# Why a list with elements has no type.
+unit Untyped
+    parts: List[expressions.Expression]
+    out Text
+    let first = parts[0].type
+    for part in parts
+        if not types.Fits(part.type, first)
+            => "list expects " + first + ", got " + part.type
+        end
+    end
+    => "this list needs a type, such as List[List[Int]](...)"
+end

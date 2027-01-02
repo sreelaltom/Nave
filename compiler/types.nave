@@ -1,0 +1,133 @@
+# What the text of a type says, such as Map[Text, List[Int]].
+import "std/text.nave" as text
+import "tokens.nave" as tokens
+
+# A list without elements, and one with elements that do not fit together, only get a type where one is expected.
+export unit EmptyList
+    out Text
+    => "an empty list"
+end
+
+export unit IsUntyped
+    type: Text
+    out Bool
+    => type == EmptyList() or text.StartsWith(type, "a list of ")
+end
+
+export unit IsPrimitive
+    type: Text
+    out Bool
+    => type == "Int" or type == "Text" or type == "Bool" or type == "Decimal"
+end
+
+export unit IsNumber
+    type: Text
+    out Bool
+    => type == "Int" or type == "Decimal"
+end
+
+export unit IsList
+    type: Text
+    out Bool
+    => text.StartsWith(type, "List[") and text.EndsWith(type, "]") and size(type) > 6
+end
+
+export unit Element
+    type: Text
+    out Text
+    => text.Slice(type, 5, size(type) - 6)
+end
+
+export unit IsMap
+    type: Text
+    out Bool
+    => text.StartsWith(type, "Map[") and text.EndsWith(type, "]") and text.Contains(type, ", ")
+end
+
+export unit Key
+    type: Text
+    out Text
+    => text.Slice(type, 4, text.IndexOf(type, ", ") - 4)
+end
+
+export unit Value
+    type: Text
+    out Text
+    let start = text.IndexOf(type, ", ") + 2
+    => text.Slice(type, start, size(type) - start - 1)
+end
+
+# The type inside all lists and maps around it.
+export unit Inner
+    type: Text
+    out Text
+    if IsList(type)
+        => Inner(Element(type))
+    else if IsMap(type)
+        => Inner(Value(type))
+    end
+    => type
+end
+
+# Whether a value of a type can stand where another is expected.
+export unit Fits
+    given: Text
+    wanted: Text
+    out Bool
+    => given == wanted or given == "Int" and wanted == "Decimal"
+end
+
+# A text with others in place of some of its words, such as the names in a type.
+export unit Replaced
+    given: Text
+    words: Map[Text, Text]
+    out Text
+    if size(words) == 0
+        => given
+    end
+    var result = List[Text]()
+    var word = ""
+    for character in append(splitText(given, ""), "")
+        if character != "" and (tokens.IsLetter(character) or tokens.IsDigit(character))
+            set word = word + character
+        else
+            set result = append(append(result, get(words, word, word)), character)
+            set word = ""
+        end
+    end
+    => joinText(result, "")
+end
+
+# The words in a text, such as Map, Text and T in Map[Text, T].
+export unit Words
+    given: Text
+    out List[Text]
+    var result = List[Text]()
+    var word = ""
+    for character in append(splitText(given, ""), "")
+        if character != "" and (tokens.IsLetter(character) or tokens.IsDigit(character))
+            set word = word + character
+        else if word != ""
+            set result = append(result, word)
+            set word = ""
+        end
+    end
+    => result
+end
+
+# A type as a part of a name.
+export unit Mangled
+    type: Text
+    out Text
+    if IsMap(type)
+        if Key(type) == "Text"
+            => "t_" + Mangled(Value(type))
+        end
+        => "i_" + Mangled(Value(type))
+    else if IsList(type)
+        => "l_" + Mangled(Element(type))
+    else if IsPrimitive(type)
+        => "p_" + type
+    end
+    => "r_" + type
+end
