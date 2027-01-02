@@ -173,6 +173,34 @@ end
 1024
 ```
 
+## Tests
+
+Write what must be true in a `test`, beside the units.
+
+```nave
+unit Tax
+    price: Int
+    out Int
+    => price / 5
+end
+
+test "tax"
+    Tax(100) == 20
+    Tax(0) == 0
+end
+
+unit Main
+    out Int
+    => 100 + Tax(100)
+end
+```
+
+```output
+120
+```
+
+`nave test main.nave` prints `OK, 1 test`, or the line that is not true and the value it found.
+
 ## Maps
 
 A map finds a value by its key. Write the types of the keys and the values. Keys are `Text` or `Int`.

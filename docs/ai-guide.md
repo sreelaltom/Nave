@@ -174,7 +174,8 @@ Atan2(y: Decimal, x: Decimal) out Decimal
 
 ```sh
 nave check FILE [--fix]
-nave edit FILE [--fix]
+nave edit FILE [--fix] [--test]
+nave test FILE [NAME...]
 nave run FILE [--entry UNIT] [--allow console,files] [ARGUMENTS...]
 nave context FILE
 nave context FILE NAME...
@@ -198,5 +199,16 @@ E
 ```
 
 A whole declaration replaces the one with its name and keeps its `export` and the comment above it. A new name is added after the declaration before it in the text. Lines with a space in front show where a change belongs when a line stands there twice. Write `unit path/pricing.nave::Total` to choose one of several, `import` lines above the unit that needs them, and `delete Total` to remove one. When something does not fit, nothing is written.
+
+Write tests beside the units. Each line that is no statement must be true, and `==` also compares lists and records here:
+
+```text
+test "total"
+    Total(Item("Jam", 4), 3) == 12
+    Names([Item("Jam", 4)]) == ["Jam"]
+end
+```
+
+`nave test main.nave`, or `--test` after an edit, runs only the tests that a change can affect. A failure reads `main.nave:9: Total(Item("Jam", 4), 3) is 7, not 12`.
 
 To find what a change affects, use `context` with names instead of searching the text and opening files. One command takes all units, records and fields that will change, as in `nave context main.nave Total Item.price Base`. It prints each one with its source, the contracts it uses and the whole units that use it, so there is no need to open their files. It knows which record a field belongs to. Units that are alike in several files appear once with all their places, and `_` marks texts and numbers that differ. Long units are shown only as the lines that matter. Add `--source` to see them whole, or `--lines` to see only lines. To add a field to a record, name the record. To change the meaning of a field, name the field. Write `pricing.Total` or `path/pricing.nave::Total` to choose one file. It works while the program has errors. Without names, `context` lists every unit with its inputs and output, which is long for a large program.

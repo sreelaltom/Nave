@@ -169,8 +169,8 @@ printf 'unit Main\n+    let x = 1\n' | fails 'start the change of Main with a li
 printf 'unit Nothing\n-    => 1\n+    => 2\n' | fails 'unknown unit or record Nothing'
 printf 'delete Nothing\n' | fails 'unknown unit or record Nothing'
 printf 'unit Main\n    out Int\n    => 2\n' | fails 'Main has no end at the start of a line'
-printf 'hello\n' | fails 'expected unit, record, import or delete: hello'
-printf '' | fails 'nothing to change, give units or records on standard input'
+printf 'hello\n' | fails 'expected unit, record, test, import or delete: hello'
+printf '' | fails 'nothing to change, give units, records or tests on standard input'
 printf 'import "std/math.nave" as math\n' | fails 'write imports above the unit that needs them'
 
 # Line ends stay, a broken unit can be replaced, and a missing file is made.

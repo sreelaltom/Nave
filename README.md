@@ -306,7 +306,8 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 - [ ] Explore mobile targets and build a mobile example.
 - [ ] Add a package manager and library distribution.
-- [ ] Add a testing framework and documentation generator.
+- [x] Write tests beside units and run only those that a change can affect, with `nave test`.
+- [ ] Add a documentation generator.
 - [ ] Add editor support, including a VS Code extension.
 - [ ] Add direct backends for other operating systems and architectures.
 - [x] Show each mistake as a small diff with a correction that passed a check, and write the corrections with `check --fix`.

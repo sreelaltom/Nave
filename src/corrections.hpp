@@ -139,7 +139,7 @@ struct Corrections {
     static Place unit_around(size_t at, const std::function<Place(size_t)> &place) {
         for (size_t i=at+1; i-- > 0 && locations[i].file == locations[at].file;) {
             string text = trim(read_lines[i]);
-            if (text.rfind("unit ",0) == 0 || text.rfind("export unit ",0) == 0) return place(i);
+            if (text.rfind("unit ",0) == 0 || text.rfind("export unit ",0) == 0 || text.rfind("test \"",0) == 0) return place(i);
         }
         return {locations[at].file,0};
     }
