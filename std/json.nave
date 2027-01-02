@@ -285,8 +285,34 @@ unit Failed
     => ResultDocument(false, Document(List[Node](), List[Int]()), message)
 end
 
+# The nodes of valid JSON, or none.
+unit QuickNodes
+    source: Text
+    uses nothing
+    out List[Node]
+    from "nave" call json_nodes
+end
+
+unit Places
+    nodes: List[Node]
+    uses nothing
+    out List[Int]
+    from "nave" call json_places
+end
+
 # Reads one JSON value. Errors name the character position, counted from 1.
 export unit Parse
+    source: Text
+    out ResultDocument
+    let nodes = QuickNodes(source)
+    if size(nodes) > 0
+        => ResultDocument(true, Document(nodes, Places(nodes)), "")
+    end
+    => ParseSlowly(source)
+end
+
+# Goes through the text step by step to find and explain a mistake.
+unit ParseSlowly
     source: Text
     out ResultDocument
     let scanned = Scan(source)

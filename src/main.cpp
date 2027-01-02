@@ -572,8 +572,12 @@ struct Program {
             if (!second.empty()) fail(l.number,"expected from \"nave\" call operation");
             auto it = std::find_if(operations.begin(),operations.end(),[&](const Operation &o) { return o.name == first; });
             if (it == operations.end()) fail(l.number,"unknown runtime operation " + first);
-            bool same = u.output == it->output && u.inputs.size() == it->inputs.size();
-            for (size_t i=0; same && i<u.inputs.size(); ++i) same = u.inputs[i].second == it->inputs[i];
+            // A record called Node has the name of its module before it, and its fields are checked later.
+            auto fits = [](const string &given, const string &wanted) {
+                return given == wanted || (wanted == "List[Node]" && list_type(given) && given.size() > 9 && given.compare(given.size()-5,5,"Node]") == 0);
+            };
+            bool same = fits(u.output,it->output) && u.inputs.size() == it->inputs.size();
+            for (size_t i=0; same && i<u.inputs.size(); ++i) same = fits(u.inputs[i].second,it->inputs[i]);
             string types;
             for (const auto &type : it->inputs) types += (types.empty() ? "" : ", ") + type;
             if (!same) fail(l.number,first + " has inputs (" + types + ") and out " + it->output);
@@ -2114,6 +2118,12 @@ string compile(Program &p) {
         }
         string signature = ctype(u.output) + " u_" + name + "(" + params + ")";
         if (u.external) {
+            if (u.code.kind.empty() && (u.code.symbol == "json_nodes" || u.code.symbol == "json_places")) {
+                string type = element_type(u.code.symbol == "json_nodes" ? u.output : u.inputs[0].second);
+                vector<string> types;
+                for (const auto &field : p.records.at(type).fields) types.push_back(field.second);
+                if (types != vector<string>{"Text","Text","Text","Int"}) { report(SourceError(u.line,u.code.symbol + " needs a record of three Texts and an Int")); continue; }
+            }
             declarations += signature + ";\n";
             bodies += external_code(u,signature);
             external = true;
