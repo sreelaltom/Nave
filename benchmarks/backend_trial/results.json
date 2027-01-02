@@ -363,6 +363,90 @@
       "setup_tokens": 38293,
       "work_tokens": 96887,
       "library_source_characters_read": 0
+    },
+    "sonnet-nave-1-mixed": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 20738,
+      "agent_tokens": 79704,
+      "output_tokens": 16133,
+      "output_tokens_first_version": 12131,
+      "tool_uses": 7,
+      "seconds": 95.8,
+      "setup_tokens": 38412,
+      "work_tokens": 41292,
+      "library_source_characters_read": 0
+    },
+    "sonnet-nave-2-mixed": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 21142,
+      "agent_tokens": 79365,
+      "output_tokens": 17406,
+      "output_tokens_first_version": 13387,
+      "tool_uses": 6,
+      "seconds": 101.3,
+      "setup_tokens": 38414,
+      "work_tokens": 40951,
+      "library_source_characters_read": 0
+    },
+    "haiku-nave-1-mixed": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 24932,
+      "agent_tokens": 131792,
+      "output_tokens": 66920,
+      "output_tokens_first_version": 59467,
+      "tool_uses": 12,
+      "seconds": 256.9,
+      "setup_tokens": 38426,
+      "work_tokens": 93366,
+      "library_source_characters_read": 0
+    },
+    "haiku-nave-2-mixed": {
+      "first": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "final": {
+        "compiles": true,
+        "groups_passed": 9,
+        "checks_passed": 334
+      },
+      "program_bytes": 23475,
+      "agent_tokens": 127248,
+      "output_tokens": 61549,
+      "output_tokens_first_version": 53598,
+      "tool_uses": 16,
+      "seconds": 303.7,
+      "setup_tokens": 38428,
+      "work_tokens": 88820,
+      "library_source_characters_read": 0
     }
   }
 }

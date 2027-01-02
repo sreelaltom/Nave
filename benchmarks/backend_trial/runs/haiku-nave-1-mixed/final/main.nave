@@ -1,0 +1,31 @@
+import "../../std/http.nave" as http
+import "../../std/io.nave" as io
+import "../../std/sqlite.nave" as sqlite
+import "routes.nave" as routes
+import "tasks.nave" as store
+
+# Answers one request after another. Changes are stored before the client hears about them.
+unit Serve
+    server: http.Server
+    database: sqlite.Database
+    token: Text
+    uses files, network
+    out Text
+    let request = try http.Next(server) else error
+    let response = routes.Route(request, database, token)
+    do http.Respond(request, response)
+    => Serve(server, database, token)
+end
+
+# The token is optional: an empty text lets every request through.
+unit Main
+    port: Int
+    path: Text
+    token: Text
+    uses console, files, network
+    out Text
+    let database = try store.Open(path) else error
+    let server = try http.Listen("127.0.0.1", port) else error
+    do io.WriteLine("Listening on http://127.0.0.1:" + toText(server.port))
+    => Serve(server, database, token)
+end
