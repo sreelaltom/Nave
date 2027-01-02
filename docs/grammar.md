@@ -3,7 +3,7 @@
 The C++ frontend reads one statement per line. Blank lines and comments are ignored. This is a compact description of the implemented syntax.
 
 ```text
-program    := (record | unit)+
+program    := (record | unit | test)+
 record     := "record" name NL field+ "end" NL
 field      := name ":" type NL
 unit       := "unit" name NL input* uses? output (block | external) "end" NL
@@ -11,6 +11,7 @@ input      := name ":" type NL
 uses       := "uses" ("nothing" | capability ("," capability)*) NL
 capability := "console" | "files" | "network" | "clock" | "native"
 output     := "out" type NL
+test       := "test" text NL (statement | expression NL)+ "end" NL
 external   := "from" '"nave"' "call" name NL
             | "from" '"' library '"' "call" kind name NL
 kind       := "int" | "unsigned" | "long" | "double" | "text" | "void"
@@ -61,7 +62,7 @@ Type annotations use the compact spelling `List[Int]`. See the [language referen
 ## Module syntax
 
 ```text
-module     := import* (record | unit)*
+module     := import* (record | unit | test)*
 import     := "import" '"' relative-path '"' "as" name NL
 declaration := ["export"] (record | unit)
 qualified  := name "." name

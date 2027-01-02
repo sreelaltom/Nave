@@ -17,6 +17,7 @@ Programs followed by an output block are run by the test suite, which checks the
 - [Conditions](#conditions)
 - [Failures](#failures)
 - [Loops and recursion](#loops-and-recursion)
+- [Tests](#tests)
 - [Memory](#memory)
 - [Operators](#operators)
 - [Built-in operations](#built-in-operations)
@@ -595,6 +596,52 @@ end
 ```
 
 A unit that directly returns a call to itself uses no extra stack, so it can repeat without limit. Other deep recursion can exhaust the stack, which stops the program with a message.
+
+## Tests
+
+A `test` stands beside the units of a file. Each line that is not a statement must be true.
+
+```nave
+unit Discounted
+    price: Int
+    percent: Int
+    out Int
+    => price - price * percent / 100
+end
+
+test "discounts"
+    Discounted(200, 10) == 180
+    Discounted(0, 10) == 0
+    for percent in [0, 50, 100]
+        Discounted(100, percent) <= 100
+    end
+end
+
+unit Main
+    out Int
+    => Discounted(50, 20)
+end
+```
+
+```output
+40
+```
+
+`nave test FILE` runs the tests of the program and prints `OK, 1 test`. A line that is not true ends its test, and the message says what was found.
+
+```text
+main.nave:9: Discounted(200, 10) is 190, not 180
+1 of 1 test failed
+```
+
+- In tests, `==` and `!=` also compare lists, maps and records, by everything in them. Elsewhere they only compare numbers, texts and Bools.
+- `try` without `else` takes a value, and fails the test when there is none.
+- Tests can use every capability and need no `uses` line.
+- Each test runs in a process of its own, for at most 10 seconds. A test that stops the program does not stop the others.
+- A test that passed is not run again until its text, or a unit or record that it depends on, changes. The message then counts it as `unchanged`. Tests whose units use a capability always run, one after the other. `--all` runs all.
+- `nave test FILE Discounted` runs the tests that call this unit or have the word in their name.
+
+Tests are checked with the rest of the program, but they are not part of what `nave run` and `nave build` make. Tests in library files are not run.
 
 ## Memory
 

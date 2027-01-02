@@ -103,6 +103,7 @@ struct Modules {
         int local = 0;
         const string shown_path = message_path(path);
         bool declared = false;
+        std::set<string> tests;
         while (std::getline(input,raw)) {
             if (!raw.empty() && raw.back() == '\r') raw.pop_back();
             if (!local && raw.rfind("\xef\xbb\xbf",0) == 0) raw.erase(0,3); // A byte order mark.
@@ -152,6 +153,10 @@ struct Modules {
                 if (id) display_names[internal] = files[id].display + "::" + name;
                 if (exported) files[id].exports.insert(name);
             } else if (exported) report(line,"export requires a unit or record");
+            else if (clean.rfind("test \"",0) == 0) {
+                declared = true;
+                if (!tests.insert(clean).second) report(line,"duplicate " + clean);
+            }
         }
         for (const auto &item : imports) {
             if (files[id].symbols.count(item.alias)) report(item.line,"import alias conflicts with declaration " + item.alias);
@@ -277,6 +282,7 @@ struct Modules {
         string clean = trim(strip_comment(raw));
         if (clean.empty() || clean.rfind("import ",0) == 0) return "";
         if (clean.rfind("export ",0) == 0) clean = trim(clean.substr(7));
+        if (clean.rfind("test \"",0) == 0) return clean;
         if (clean.rfind("unit ",0) == 0) return "unit " + resolve_or_keep(id,trim(clean.substr(5)),line);
         if (clean.rfind("record ",0) == 0) return "record " + resolve_or_keep(id,trim(clean.substr(7)),line);
         auto colon = clean.find(':');

@@ -20,14 +20,15 @@ An import that starts with `std/` is looked up beside the importing file first. 
 ```sh
 nave --version
 nave check FILE [--fix]
-nave edit FILE [--fix]
+nave edit FILE [--fix] [--test]
+nave test FILE [NAME...] [--all] [--backend auto|native|c]
 nave run FILE [--entry NAME] [--backend auto|native|c] [--allow LIST] [VALUES...]
 nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--allow LIST]
 nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]
 nave context FILE NAME... [--source | --lines] [--also FILE] [--json]
 ```
 
-`check` parses and type-checks without building an executable. It shows every line with a mistake, up to 20, and the corrected line where it can find one. `run` and `build` print the same. `--fix` writes the corrections into the files. See [error messages](language.md#error-messages). `edit` [changes declarations by name](ai-context.md#edits-by-name) and then checks the same way. `run` builds an executable, runs it and [keeps it for the next time](#stored-programs). `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
+`check` parses and type-checks without building an executable. It shows every line with a mistake, up to 20, and the corrected line where it can find one. `run` and `build` print the same. `--fix` writes the corrections into the files. See [error messages](language.md#error-messages). `edit` [changes declarations by name](ai-context.md#edits-by-name) and then checks the same way, and with `--test` also runs the tests. `test` runs the [tests](language.md#tests) that a change since the last time can affect. `run` builds an executable, runs it and [keeps it for the next time](#stored-programs). `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
 
 Int and Decimal arguments may have leading whitespace and a sign. Trailing characters and out-of-range values are rejected. Bool arguments must be exactly `true` or `false`. Both backends report `wrong number of arguments`, `invalid number` or `expected Bool` on standard error and exit with status 2.
 
@@ -49,7 +50,7 @@ nave build examples/order.nave --backend native -o order
 
 ## Implementation
 
-`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/corrections.hpp` finds the [corrections](#corrections) for mistakes, and `src/edit.hpp` makes the changes of `nave edit`. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
+`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/corrections.hpp` finds the [corrections](#corrections) for mistakes, `src/edit.hpp` makes the changes of `nave edit`, and `src/tests.hpp` runs tests. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
 
 Direct executables report exhausted stack space as `nave: stack overflow` on standard error and exit with status 1. A signal handler installed at startup detects the fault, so calls carry no extra check. The available depth depends on the operating system's stack limit and the size of each call frame. A unit that directly returns a call to itself does not consume stack on either backend. The C backend does not provide the diagnostic, and the depth of its other recursion depends on the C compiler's optimizations.
 
@@ -94,6 +95,8 @@ With the direct backend, `nave run` keeps the executable. When the same command 
 Each stored program contains the full text of all its source files and where each import led, including library files that were first looked for beside the program. They are compared with the current files before every use, so dates do not matter. The compiler itself, the entry unit, `--backend`, `--allow` and the current directory must be the same too. Programs with errors are not stored.
 
 The programs are in `~/.cache/nave`, or in `nave` inside `XDG_CACHE_HOME`. Set `NAVE_CACHE` to the absolute path of another directory, or to an empty text to store nothing. The directory must belong to the user and not be writable by others. Otherwise, or when it cannot be written, `run` compiles every time. Only the 50 programs used last are kept, and the directory can be deleted at any time. The C backend, Windows and `build` do not use it.
+
+The same directory holds `tests`, the fingerprints of tests that passed. A fingerprint covers the compiler, the test, and every unit and record that it depends on, without comments. It is a check against changes and not against manipulation.
 
 ## Optimizations
 

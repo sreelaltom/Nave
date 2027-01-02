@@ -1,6 +1,6 @@
 # AI context guide
 
-Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. Add the [library page](ai-libraries.md) when a task involves files, the console, time, JSON, exact numbers or encodings. The guide is about 11 KB and the library page about 14 KB. Keep both in step with language and library changes. `tests/docs.sh` checks their examples and library lists.
+Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. Add the [library page](ai-libraries.md) when a task involves files, the console, time, JSON, exact numbers or encodings. The guide is about 12 KB and the library page about 14 KB. Keep both in step with language and library changes. `tests/docs.sh` checks their examples and library lists.
 
 For an overview of a program, name only its entry file. The output has one line per unit, such as `Total(item: Item, count: Int) out Decimal`, grouped by file. Units of a directory called `std` are left out. In a program with many files, search the text or go straight to an edit context instead, because the overview grows with the program.
 
@@ -105,7 +105,9 @@ E
 - A name in several files needs its file, as in `unit pricing.Total` or `unit shop/pricing.nave::Total`. Library files cannot be changed.
 - If `FILE` does not exist, it is written with the text.
 
-When a part of the text does not fit, the message says why and nothing is written. Otherwise the files are written, also when the program now has mistakes, and these are shown as `nave check` shows them. They can be in units that the change did not touch, such as callers after a new input. `--fix` writes the corrections that were found.
+When a part of the text does not fit, the message says why and nothing is written. Otherwise the files are written, also when the program now has mistakes, and these are shown as `nave check` shows them. They can be in units that the change did not touch, such as callers after a new input. `--fix` writes the corrections that were found, and `--test` then runs the [tests](language.md#tests) that the change can affect.
+
+Tests are changed in the same way, as `test "name"` in place of `unit Name`.
 
 ## Editing workflow
 
@@ -113,7 +115,7 @@ When a part of the text does not fit, the message says why and nothing is writte
 2. Read the source of a used unit when its contract and comments are not enough.
 3. Change units with [`nave edit`](#edits-by-name). Edit the smallest relevant unit. Preserve its contract unless the task requires a change.
 4. Look at what it shows: every line with an error in the whole program, and a [correction](language.md#error-messages) where it found one. Add `--fix` to have these written, then change the lines that are left. After changes with other tools, run `nave check FILE`.
-5. Run relevant examples or tests. When a record or the meaning of a unit changes, also look at the lines listed in its context, as these may still pass the check.
+5. Run the tests with `nave test FILE`, which skips those that the change cannot affect. Write some when there are none. When a record or the meaning of a unit changes, also look at the lines listed in its context, as these may still pass the check.
 6. Refresh context after editing.
 
 Context follows imports across files, as described below. Automatic behavioral summaries remain planned. The [v0.3 benchmark](../benchmarks/README.md) measures context size and provides tasks for evaluating candidate edits.

@@ -16,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -322,6 +323,7 @@ const vector<string> capabilities = {"console","files","network","clock","native
 struct External { string library, kind, symbol; };
 struct Unit {
     string name, output;
+    string test;         // The title in quotes, when it is a test.
     vector<string> uses; // Declared capabilities, in the order of capabilities.
     std::set<string> used;
     bool external = false;
@@ -391,7 +393,7 @@ struct Program {
     bool at_boundary() const {
         if (pos >= lines.size()) return true;
         const string &text = lines[pos].text;
-        return text.rfind("unit ",0) == 0 || text.rfind("record ",0) == 0
+        return text.rfind("unit ",0) == 0 || text.rfind("record ",0) == 0 || text.rfind("test \"",0) == 0
             || (pos && modules.owners[lines[pos].number-1] != modules.owners[lines[pos-1].number-1]);
     }
     size_t indent(int line) const { return source[line-1].find_first_not_of(" \t"); }
@@ -596,6 +598,10 @@ struct Program {
                 if (s.broken && word == "set") s.part = trim(header.substr(s.name.size()));
                 skip_rest(l.text);
                 body.push_back(std::move(s));
+            } else if (open && !open->test.empty() && is_check(l)) {
+                Stmt s{"check","",l.text,l.number,{},{}};
+                checked(s,[&] { complete(s.expr,l.number); });
+                body.push_back(std::move(s));
             } else if (l.text.rfind("=>",0) == 0 || l.text.rfind("do ",0) == 0) {
                 bool returns = l.text[0] == '=';
                 Stmt s{returns ? "return" : "do","",trim(l.text.substr(returns ? 2 : 3)),l.number,{},{}};
@@ -621,6 +627,37 @@ struct Program {
             }
         }
         return body;
+    }
+    // In a test, a line that is no statement must be true.
+    static bool is_check(const Line &l) {
+        static const std::set<string> words = {"end","else","elif","elseif","elsif","return","print","println","const","break","continue","loop","switch","match","unless","until","repeat","try","catch","with","do","append"};
+        if (l.text.rfind("=>",0) == 0) fail(l.number,"a test returns nothing, write a line that must be true, such as Total(2) == 10");
+        const string word = leading_name(l.text);
+        const char first = l.text[0];
+        return !words.count(word) && assignment(l.text) == string::npos && (!word.empty() || first == '(' || first == '[' || first == '"' || first == '-' || (first >= '0' && first <= '9')) && l.text.back() != '{';
+    }
+    void parse_test(const Line &l) {
+        const string name = "__nave_test_" + std::to_string(l.number);
+        Unit &u = units[name];
+        u.name = name;
+        u.test = trim(l.text.substr(5));
+        u.line = u.end = u.out_line = l.number;
+        u.output = "Text";
+        u.uses = capabilities;
+        order.push_back(name);
+        open = &u;
+        modules.display_names[name] = "test " + u.test;
+        if (u.test.size() < 3 || u.test.find('"',1) != u.test.size()-1) fail(l.number,"expected test \"name\"");
+        unclosed = 0;
+        u.body = block();
+        if (!at("end")) {
+            if (at_else()) fail(lines[pos].number,"else without a matching if");
+            if (unclosed) fail(unclosed,"this block seems to have no end, so test " + u.test + " is not closed");
+            fail(u.line,"test " + u.test + " has no end");
+        }
+        u.end = lines[pos++].number;
+        if (u.body.empty()) fail(u.line,"test " + u.test + " has no line that must be true");
+        u.body.push_back({"return","","\"__nave_test ok\"",u.end,{},{}});
     }
     bool known_type(const string &t) const {
         if (primitive(t) || records.count(t)) return true;
@@ -806,10 +843,12 @@ struct Program {
         while (pos < lines.size()) {
             size_t start = pos;
             Line l = lines[pos++];
-            bool unit = l.text.rfind("unit ",0) == 0;
+            const bool test = l.text.rfind("test \"",0) == 0;
+            bool unit = test || l.text.rfind("unit ",0) == 0;
             open = nullptr;
             try {
-                if (unit) parse_unit(l);
+                if (test) parse_test(l);
+                else if (unit) parse_unit(l);
                 else if (l.text.rfind("record ",0) == 0) parse_record(l);
                 else {
                     string word = l.text.substr(0,l.text.find(' '));
@@ -2286,6 +2325,8 @@ size_t find_word(const string &text, const string &word) {
 bool tries(const Stmt &s) {
     return s.kind != "if" && s.kind != "for" && s.kind != "while" && s.expr.rfind("try",0) == 0 && (s.expr.size() == 3 || !ident_char(s.expr[3]));
 }
+string try_failure(const Stmt &s, const string &call, const string &error);
+vector<Stmt> expand_check(const Stmt &s, const Env &env, Unit &u, Program &p);
 // Replace a statement with try by the let, if and return that it stands for.
 vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
     if (s.kind == "return") fail(s.line,"=> cannot use try, return the result itself or take its value with let first",find_word(s.expr,"else") == string::npos ? swapped(s.line,s.expr,trim(s.expr.substr(3))) : Fix{});
@@ -2309,6 +2350,8 @@ vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
         if (explains && find_word(otherwise,"error") != string::npos)
             check.yes.push_back({"let","error",result + ".error",s.line,{},{}});
         check.yes.push_back({"return","else",otherwise,s.line,{},{}});
+    } else if (!u.test.empty()) {
+        check.yes.push_back({"return","",try_failure(s,call,explains ? result + ".error" : ""),s.line,{},{}});
     } else {
         if (test != "ok" || !explains) fail(s.line,"try needs else here, because " + type + " has no ok and error to pass on");
         if (!has_field(p,u.output,"ok","Bool") || !has_field(p,u.output,"error","Text"))
@@ -2470,14 +2513,16 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
     for (size_t at = 0; at < body.size(); ++at) {
         if (returned) {
             // After a mistake the statement before may not be what was meant.
-            if (!u.cut && !body[at].broken && !body[at-1].broken && problems.size() + skipped.size() == known) report(body[at].line,readable(body[at].line,"unreachable statement"));
+            const bool added = !u.test.empty() && body[at].line == u.end; // The end of a test.
+            if (!added && !u.cut && !body[at].broken && !body[at-1].broken && problems.size() + skipped.size() == known) report(body[at].line,readable(body[at].line,"unreachable statement"));
             return code;
         }
         try {
             if (body[at].broken && body[at].kind == "set" && !body[at].part.empty()) suggest_set(body[at],env,u,p);
             if (body[at].broken || has_problem(body[at].line,body[at].line)) give_up(body[at].line);
-            if (tries(body[at])) {
-                auto steps = expand_try(body[at],env,u,p);
+            const bool checks = body[at].kind == "check";
+            if (checks || tries(body[at])) {
+                auto steps = checks ? expand_check(body[at],env,u,p) : expand_try(body[at],env,u,p);
                 body.erase(body.begin() + static_cast<std::ptrdiff_t>(at));
                 body.insert(body.begin() + static_cast<std::ptrdiff_t>(at),steps.begin(),steps.end());
             }
@@ -2705,7 +2750,7 @@ string compile(Program &p) {
                 continue;
             }
             if (!returned) fail(u.line,name + " does not return on every path");
-            for (const auto &capability : u.uses)
+            if (u.test.empty() && !u.generated) for (const auto &capability : u.uses)
                 if (!u.used.count(capability)) fail(u.uses_line,name + " declares " + capability + " but calls nothing that uses it",unused_capability(u));
         } catch (const SourceError &e) {
             report(e);
@@ -2713,6 +2758,7 @@ string compile(Program &p) {
             scan_dependencies(p,u);
             continue;
         }
+        if (!u.test.empty() && !p.units.count("__nave_tests")) continue; // Only checked.
         declarations += signature + ";\n";
         bodies += signature + " {\n" + (u.repeats ? "g_again:;\n" : "") + body + "}\n\n";
     }
@@ -2771,7 +2817,7 @@ void overview(const Program &p) {
     size_t shown = p.modules.files.size();
     std::map<size_t,vector<string>> units;
     for (const auto &item : p.order)
-        if (!p.units.at(item).generated) units[p.modules.owners.at(p.units.at(item).line-1)].push_back(item);
+        if (!p.units.at(item).generated && p.units.at(item).test.empty()) units[p.modules.owners.at(p.units.at(item).line-1)].push_back(item);
     for (const auto &entry : units) {
         const Module &module = p.modules.files[entry.first];
         if (entry.first && module.path.parent_path().filename() == "std") continue;
@@ -2789,7 +2835,7 @@ void overview(const Program &p) {
 void context(const Program &p, string name, bool deps, bool source, bool json, bool compact) {
     vector<string> names;
     for (const auto &item : name.empty() ? p.order : vector<string>{name})
-        if (!p.units.at(item).generated) names.push_back(item);
+        if (!p.units.at(item).generated && p.units.at(item).test.empty()) names.push_back(item);
     std::set<string> seen(names.begin(),names.end()), seen_records;
     vector<string> records;
     if (deps) {
@@ -3326,6 +3372,9 @@ void edit_context(const Program &p, const Focus &focus, bool json, Around around
 #include "native_x64.hpp"
 
 #ifndef _WIN32
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -3351,6 +3400,13 @@ int execute(const string &command) {
     return result;
 #else
     return WIFEXITED(result) ? WEXITSTATUS(result) : 1;
+#endif
+}
+int process_id() {
+#ifdef _WIN32
+    return _getpid();
+#else
+    return getpid();
 #endif
 }
 struct TempDir {
@@ -3475,7 +3531,8 @@ class RunCache {
         return !in.bad();
     }
 public:
-    RunCache(const string &path, const string &argv0, const string &choices) {
+    // The directory, or an empty path when nothing can be stored.
+    static fs::path place() {
 #ifndef _WIN32
         try {
             const char *own = std::getenv("NAVE_CACHE"), *shared = std::getenv("XDG_CACHE_HOME"), *home = std::getenv("HOME");
@@ -3483,12 +3540,22 @@ public:
             if (own) directory = own;
             else if (shared && *shared) directory = fs::path(shared) / "nave";
             else if (home && *home) directory = fs::path(home) / ".cache" / "nave";
-            if (!directory.is_absolute()) return;
+            if (!directory.is_absolute()) return {};
             fs::create_directories(directory.parent_path());
             mkdir(directory.c_str(),0700);
             struct stat info;
             // Nobody else may be able to put a program here.
-            if (lstat(directory.c_str(),&info) || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() || info.st_mode & 022) return;
+            if (lstat(directory.c_str(),&info) || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() || info.st_mode & 022) return {};
+            return directory;
+        } catch (const std::exception &) {}
+#endif
+        return {};
+    }
+    RunCache(const string &path, const string &argv0, const string &choices) {
+#ifndef _WIN32
+        try {
+            const fs::path directory = place();
+            if (directory.empty()) return;
             options = field(mark) + field(file_fingerprint(compiler_path(argv0))) + field(fs::current_path().string()) + field(path) + field(choices);
             Fingerprint name;
             name.add(fs::current_path().string()); name.add(path); name.add(choices);
@@ -3624,7 +3691,8 @@ void usage() {
     std::cout << "Nave standalone compiler\n"
               << "  nave --version\n"
               << "  nave check FILE [--fix | --incremental]\n"
-              << "  nave edit FILE [--fix]              Units to replace, add or change on standard input\n"
+              << "  nave edit FILE [--fix] [--test]     Units to replace, add or change on standard input\n"
+              << "  nave test FILE [NAME...] [--all] [--backend auto|native|c]\n"
               << "  nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]\n"
               << "  nave context FILE NAME... [--source | --lines] [--also FILE] [--json]\n"
               << "  nave run FILE [--entry NAME] [--backend auto|native|c] [--allow LIST] [VALUES...]\n"
@@ -3694,6 +3762,7 @@ vector<Focus> find_focus(const Program &p, const string &name) {
 }
 #include "corrections.hpp"
 #include "edit.hpp"
+#include "tests.hpp"
 // Change declarations as the text on standard input says, without checking them yet.
 void edit_program(const string &path) {
     const string text((std::istreambuf_iterator<char>(std::cin)),std::istreambuf_iterator<char>());
@@ -3710,19 +3779,20 @@ void edit_program(const string &path) {
 int main(int argc, char **argv) {
     string path;
     vector<string> also;
-    bool correct = false;
+    bool correct = false, test = false;
+    std::function<int()> after; // What follows a check once all mistakes are corrected.
     try {
         if (argc < 2 || string(argv[1]) == "--help" || string(argv[1]) == "-h") {
             usage(); return argc < 2 ? 1 : 0;
         }
         if (string(argv[1]) == "--version") { std::cout << "nave " << version << "\n"; return 0; }
         string command = argv[1];
-        if (command != "check" && command != "context" && command != "edit" && command != "run" && command != "build")
+        if (command != "check" && command != "context" && command != "edit" && command != "test" && command != "run" && command != "build")
             throw Error("unknown command " + command);
         if (argc < 3) throw Error("missing file");
         path = argv[2];
         string selected, entry = "Main", output, backend = "auto", allow;
-        bool limited = false;
+        bool limited = false, all = false;
         bool deps = false, source = false, json = false, compact = false, incremental = false, edit = false, lines = false, long_form = false;
         vector<string> values, wanted;
         for (int i = 3; i < argc; ++i) {
@@ -3733,6 +3803,10 @@ int main(int argc, char **argv) {
             };
             if ((command == "check" || command == "build") && a == "--incremental") incremental = true;
             else if ((command == "check" || command == "edit") && a == "--fix") correct = true;
+            else if (command == "edit" && a == "--test") test = true;
+            else if (command == "test" && a == "--all") all = true;
+            else if (command == "test" && a == "--backend") backend = next();
+            else if (command == "test" && !a.empty() && a[0] != '-') wanted.push_back(a);
             else if (command == "context" && a == "--unit") selected = next();
             else if (command == "context" && a == "--deps") deps = true;
             else if (command == "context" && a == "--source") source = true;
@@ -3757,7 +3831,19 @@ int main(int argc, char **argv) {
                 return execute(cmd);
             };
             find_library(argv[0]);
-            if (command == "edit") { edit_program(path); command = "check"; }
+            auto run_all = [&, required = command == "test"](Program &program) {
+                const vector<string> tests = add_runner(program);
+                const string code = compile(program);
+                if (!problems.empty()) fail_with_problems();
+                if (backend != "auto" && backend != "native" && backend != "c") throw Error("unknown backend " + backend);
+                return test_program(program,code,tests,wanted,all,backend,RunCache::place(),file_fingerprint(compiler_path(argv[0])),required);
+            };
+            if (command == "edit") { edit_program(path); command = test ? "test" : "check"; }
+            if (command == "test") {
+                after = [&, run_all] { forget(); changed_files.clear(); Program program(path); return run_all(program); };
+                Program program(path);
+                return run_all(program);
+            }
             std::optional<RunCache> kept;
             if (command == "run" && backend != "c") {
                 kept.emplace(path,argv[0],entry + ":" + backend + (limited ? ":" + allow : ""));
@@ -3853,7 +3939,8 @@ int main(int argc, char **argv) {
             const Corrections corrections(path,also);
             if (correct) corrections.apply();
             const bool done = correct && corrections.left.empty();
-            (done ? std::cout : std::cerr) << corrections.text(correct) << (done ? "OK\n" : "");
+            (done ? std::cout : std::cerr) << corrections.text(correct) << (done && !test ? "OK\n" : "");
+            if (done && test && after) return after();
             return done ? 0 : 1;
         } catch (const std::exception &e) {
             std::cerr << "nave: " << e.what() << "\n";

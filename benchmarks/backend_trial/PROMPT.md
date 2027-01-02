@@ -19,3 +19,7 @@ LANGUAGE was one of these.
 > Nave: It is written in Nave, a small language you do not know. Read FOLDER/docs/ai-guide.md and FOLDER/docs/ai-libraries.md first. The standard library source is in FOLDER/std. In step 2 the compiler is FOLDER/nave, for example `FOLDER/nave check FOLDER/app/backend/main.nave` and `FOLDER/nave build FOLDER/app/backend/main.nave -o FOLDER/tmp/server`.
 
 > Python: It is written in Python 3 and uses only the standard library. In step 2 start it with `python3 FOLDER/app/backend/main.py`.
+
+In the sixth round the prompt had no two steps. The agents could compile, edit and test from the start, and the text about Nave was this.
+
+> It is written in Nave, a small language you do not know. Read FOLDER/docs/ai-guide.md and FOLDER/docs/ai-libraries.md first. The standard library source is in FOLDER/std. The compiler is FOLDER/nave. `FOLDER/nave edit FOLDER/app/backend/main.nave` changes units by name and checks the whole program, `FOLDER/nave test FOLDER/app/backend/main.nave` runs tests, and `FOLDER/nave build FOLDER/app/backend/main.nave -o FOLDER/tmp/server` builds the server.

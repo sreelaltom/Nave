@@ -1,0 +1,258 @@
+import "../../std/collections.nave" as collections
+import "../../std/core.nave" as core
+import "../../std/json.nave" as json
+import "../../std/sqlite.nave" as sqlite
+import "../../std/text.nave" as text
+
+export record Task
+    id: Int
+    title: Text
+    done: Bool
+    priority: Int
+    version: Int
+    tags: List[Text]
+end
+
+export record ResultTasks
+    ok: Bool
+    value: List[Task]
+    error: Text
+end
+
+# Opens the database, creates the tables when they are missing and adds the columns an older version did not have.
+export unit Open
+    path: Text
+    uses files
+    out sqlite.ResultDatabase
+    let database = try sqlite.Open(path)
+    let columns = "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, priority INTEGER NOT NULL DEFAULT 2, version INTEGER NOT NULL DEFAULT 1"
+    do try sqlite.Script(database, "CREATE TABLE IF NOT EXISTS tasks (" + columns + ")") else fail path + ": " + error
+    do try sqlite.Script(database, "CREATE TABLE IF NOT EXISTS task_tags (task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY (task_id, tag))") else fail path + ": " + error
+    let found = try sqlite.Query(database, "SELECT name FROM pragma_table_info('tasks')", []) else fail path + ": " + error
+    let names = List[Text](found)
+    if not collections.ContainsText(names, "priority")
+        do try sqlite.Script(database, "ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 2") else fail path + ": " + error
+    end
+    if not collections.ContainsText(names, "version")
+        do try sqlite.Script(database, "ALTER TABLE tasks ADD COLUMN version INTEGER NOT NULL DEFAULT 1") else fail path + ": " + error
+    end
+    => database
+end
+
+# The tasks of rows that have id, title, done, priority and version, each with its tags.
+export unit Load
+    database: sqlite.Database
+    rows: List[sqlite.Row]
+    uses files
+    out ResultTasks
+    var tasks = List[Task]()
+    for row in rows
+        let id = try sqlite.IntOf(row, "id") else fail error
+        let tagRows = try sqlite.Query(database, "SELECT tag FROM task_tags WHERE task_id = ? ORDER BY tag", [id]) else fail error
+        set tasks = append(tasks, Task(row, tags: List[Text](tagRows)))
+    end
+    => tasks
+end
+
+# Counts the tasks that match conditions, a SQL condition with ? for each value.
+export unit Count
+    database: sqlite.Database
+    conditions: Text
+    values: List[sqlite.Value]
+    uses files
+    out core.ResultInt
+    let rows = try sqlite.Query(database, "SELECT COUNT(*) FROM tasks WHERE " + conditions, values) else fail error
+    => List[Int](rows)[0]
+end
+
+# One page of the tasks that match conditions, in order of id.
+export unit Page
+    database: sqlite.Database
+    conditions: Text
+    values: List[sqlite.Value]
+    limit: Int
+    offset: Int
+    uses files
+    out ResultTasks
+    var all = values
+    set all = append(all, sqlite.OfInt(limit))
+    set all = append(all, sqlite.OfInt(offset))
+    let rows = try sqlite.Query(database, "SELECT id, title, done, priority, version FROM tasks WHERE " + conditions + " ORDER BY id LIMIT ? OFFSET ?", all) else fail error
+    => Load(database, rows)
+end
+
+# One task, or an empty list when there is none with this id.
+export unit Find
+    database: sqlite.Database
+    id: Int
+    uses files
+    out ResultTasks
+    let rows = try sqlite.Query(database, "SELECT id, title, done, priority, version FROM tasks WHERE id = ?", [id]) else fail error
+    => Load(database, rows)
+end
+
+# The ETag of a task: its version in double quotes.
+export unit ETag
+    task: Task
+    out Text
+    => "\"" + toText(task.version) + "\""
+end
+
+# Replaces the tags of a task.
+export unit SaveTags
+    database: sqlite.Database
+    id: Int
+    tags: List[Text]
+    uses files
+    out core.ResultInt
+    do try sqlite.Run(database, "DELETE FROM task_tags WHERE task_id = ?", [id]) else fail error
+    for tag in tags
+        do try sqlite.Run(database, "INSERT INTO task_tags (task_id, tag) VALUES (?, ?)", [id, tag]) else fail error
+    end
+    => core.OkInt(size(tags))
+end
+
+# Stores a new task with its tags. Gives the id of the new task.
+export unit Insert
+    database: sqlite.Database
+    task: Task
+    uses files
+    out core.ResultInt
+    do try sqlite.Run(database, "INSERT INTO tasks (title, done, priority, version) VALUES (?, ?, ?, ?)", [task.title, task.done, task.priority, task.version]) else fail error
+    let id = sqlite.LastId(database)
+    do try SaveTags(database, id, task.tags) else fail error
+    => core.OkInt(id)
+end
+
+# Stores the title, state, priority, version and tags of a task.
+export unit Update
+    database: sqlite.Database
+    task: Task
+    uses files
+    out core.ResultInt
+    do try sqlite.Run(database, "UPDATE tasks SET title = ?, done = ?, priority = ?, version = ? WHERE id = ?", [task.title, task.done, task.priority, task.version, task.id]) else fail error
+    do try SaveTags(database, task.id, task.tags) else fail error
+    => core.OkInt(1)
+end
+
+# Marks the tasks with these ids as done, each one once. Gives the number that were not done before.
+export unit MarkDone
+    database: sqlite.Database
+    ids: List[Int]
+    uses files
+    out core.ResultInt
+    var changed = 0
+    for id in ids
+        let found = try Find(database, id) else fail error
+        if size(found) == 0
+            => fail "no such task"
+        end
+        let task = found[0]
+        if not task.done
+            do try Update(database, Task(task, done: true, version: task.version + 1)) else fail error
+            set changed = changed + 1
+        end
+    end
+    => core.OkInt(changed)
+end
+
+# The transactions: each change is stored as a whole or not at all.
+export unit AddTask
+    database: sqlite.Database
+    task: Task
+    uses files
+    out core.ResultInt
+    do try sqlite.Begin(database) else fail error
+    let result = Insert(database, task)
+    do try sqlite.Finish(database, result.ok) else fail error
+    let id = try result else fail error
+    => id
+end
+
+export unit UpdateTask
+    database: sqlite.Database
+    task: Task
+    uses files
+    out core.ResultInt
+    do try sqlite.Begin(database) else fail error
+    let result = Update(database, task)
+    do try sqlite.Finish(database, result.ok) else fail error
+    let saved = try result else fail error
+    => saved
+end
+
+export unit CompleteTasks
+    database: sqlite.Database
+    ids: List[Int]
+    uses files
+    out core.ResultInt
+    do try sqlite.Begin(database) else fail error
+    let result = MarkDone(database, ids)
+    do try sqlite.Finish(database, result.ok) else fail error
+    let changed = try result else fail error
+    => changed
+end
+
+# Gives the number of tasks removed. Their tags are removed with them.
+export unit Remove
+    database: sqlite.Database
+    id: Int
+    uses files
+    out core.ResultInt
+    => sqlite.Run(database, "DELETE FROM tasks WHERE id = ?", [id])
+end
+
+# Checks a title that a client sent.
+export unit CheckTitle
+    title: core.ResultText
+    out core.ResultText
+    let given = try title else fail "title must be a text"
+    let trimmed = text.Trim(given)
+    if trimmed == "" or size(trimmed) > 200
+        => fail "title must have 1 to 200 characters"
+    end
+    => trimmed
+end
+
+# Checks a priority that a client sent: 1, 2 or 3.
+export unit CheckPriority
+    priority: core.ResultInt
+    out core.ResultInt
+    let given = try priority else fail "priority must be 1, 2 or 3"
+    if given < 1 or given > 3
+        => fail "priority must be 1, 2 or 3"
+    end
+    => given
+end
+
+# One tag: 1 to 20 characters from a to z, 0 to 9 and -.
+unit ValidTag
+    tag: Text
+    out Bool
+    if size(tag) < 1 or size(tag) > 20
+        => false
+    end
+    for letter in splitText(tag, "")
+        if not ((letter >= "a" and letter <= "z") or (letter >= "0" and letter <= "9") or letter == "-")
+            => false
+        end
+    end
+    => true
+end
+
+# Checks the tags that a client sent. Duplicates are removed and the rest is sorted.
+export unit CheckTags
+    tags: json.ResultTexts
+    out json.ResultTexts
+    let given = try tags else fail "tags must be a list of texts"
+    let distinct = collections.DistinctText(given)
+    if size(distinct) > 10
+        => fail "a task has at most 10 tags"
+    end
+    for tag in distinct
+        if not ValidTag(tag)
+            => fail "a tag has 1 to 20 characters a to z, 0 to 9 and -"
+        end
+    end
+    => collections.SortText(distinct)
+end

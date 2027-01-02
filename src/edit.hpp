@@ -27,6 +27,10 @@ struct Edits {
             if (exported) *exported = open;
             return trim(text.substr(string(start).size()));
         }
+        if (text.rfind("test \"",0) == 0) {
+            if (word) *word = "test";
+            return trim(text.substr(5));
+        }
         return "";
     }
     struct Range { size_t comments, first, end; }; // End is the line after it.
@@ -47,11 +51,12 @@ struct Edits {
     }
     // The file of a declaration, which may be written as Total, pricing.Total or pricing.nave::Total.
     std::optional<size_t> file_of(const string &name, string &member) const {
-        const auto colons = name.find("::");
-        const auto dot = colons == string::npos ? name.rfind('.') : string::npos;
+        const bool test = name.find('"') != string::npos; // Its title can contain anything.
+        const auto colons = test ? name.find("::\"") : name.find("::");
+        const auto dot = test ? string::npos : colons == string::npos ? name.rfind('.') : string::npos;
         const string file = colons != string::npos ? name.substr(0,colons) : dot != string::npos ? name.substr(0,dot) : "";
         member = colons != string::npos ? name.substr(colons+2) : dot != string::npos ? name.substr(dot+1) : name;
-        if (!identifier(member)) throw Error("invalid declaration name " + name);
+        if (!test && !identifier(member)) throw Error("invalid declaration name " + name);
         vector<size_t> fit, found;
         for (size_t i=0; i<modules.files.size(); ++i) {
             const Module &item = modules.files[i];
@@ -101,7 +106,12 @@ struct Edits {
                 if (i == group.old.size()) fit.push_back(at);
             }
             const string shown = trim(group.old[0].substr(1));
-            if (fit.empty()) throw Error("not in " + member + (from > range.first ? " after the line before" : "") + ": " + shown);
+            if (fit.empty()) for (const auto &old : group.old) {
+                const string line = trim(old.substr(1));
+                if (std::none_of(lines.begin() + static_cast<std::ptrdiff_t>(from),lines.begin() + static_cast<std::ptrdiff_t>(range.end),[&](const string &item) { return same(item,line); }))
+                    throw Error("not in " + member + (from > range.first ? " after the change before" : "") + ": " + line);
+            }
+            if (fit.empty()) throw Error("these lines do not follow each other in " + member + ", start at: " + shown);
             if (fit.size() > 1 && !(fit[0] == from && from > range.first)) throw Error("more than once in " + member + ", add the line before it: " + shown);
             // New lines are moved with the old ones when those were given with less space before them.
             const string given = group.old[0].substr(1);
@@ -155,7 +165,7 @@ struct Edits {
                 lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(range->comments),lines.begin() + static_cast<std::ptrdiff_t>(range->end));
                 at = range->comments;
             } else { // A new one follows the one before it in the text.
-                added += "added " + member + " to " + modules.files[file].display + "\n";
+                added += string(part.word == "test" ? "added test " : "added ") + member + " to " + modules.files[file].display + "\n";
                 const auto before = file == last && !after.empty() ? find(lines,after) : std::nullopt;
                 if (before) at = before->end;
                 else while (at && trim(lines[at-1]).empty()) --at;
@@ -202,7 +212,7 @@ struct Edits {
             } else if (outer && (line.rfind("import ",0) == 0 || line.rfind("delete ",0) == 0)) {
                 finish();
                 open = false;
-                if (line[0] == 'd') remove(trim(line.substr(7))); else imports.push_back(trim(line));
+                if (line[0] == 'd') { const string name = header(line.substr(7)); remove(name.empty() ? trim(line.substr(7)) : name); } else imports.push_back(trim(line));
             } else if (open) {
                 Part &part = parts.back();
                 const bool mark = line[0] == '-' || line[0] == '+' || line.rfind("@@",0) == 0;
@@ -216,12 +226,12 @@ struct Edits {
                 part.lines.push_back(line);
                 if (!part.diff && outer && trim(strip_comment(line)) == "end") open = false;
             } else if (comment(line)) comments.push_back(line);
-            else if (!trim(line).empty()) throw Error("expected unit, record, import or delete: " + line);
+            else if (!trim(line).empty()) throw Error("expected unit, record, test, import or delete: " + line);
         }
         if (open && !parts.back().diff) throw Error(parts.back().name + " has no end at the start of a line");
         finish();
         if (!imports.empty()) throw Error("write imports above the unit that needs them");
-        if (changed.empty()) throw Error("nothing to change, give units or records on standard input");
+        if (changed.empty()) throw Error("nothing to change, give units, records or tests on standard input");
     }
     void write() const {
         for (size_t file : changed) {
