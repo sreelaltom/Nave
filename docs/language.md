@@ -269,7 +269,7 @@ end
 unit Main
     out Int
     let shift = Shift(rate: 20, hours: 8)
-    => Pay(shift, 5) + Pay(bonus: 1, shift: shift)
+    => Pay(shift, bonus: 5) + Pay(bonus: 1, shift: shift)
 end
 ```
 
@@ -277,7 +277,7 @@ end
 326
 ```
 
-Name every argument or none. Only a record copy combines the two forms. The values are evaluated in declaration order, whatever order they are written in. Built-in operations and lists do not accept names.
+Arguments without a name come first and fill the first positions. Once one is named, the rest must be named too, as in `Pay(shift, bonus: 5)`. The values are evaluated in declaration order, whatever order they are written in. Built-in operations and lists do not accept names.
 
 Use names when neighbouring inputs have the same type, since the compiler cannot see that two such values are in the wrong order. It reports one common case. When plain values have the names of each other's positions, as in `Shift(rate, hours)` or `Shift(old.rate, old.hours)`, it stops with `rate and hours look swapped, reorder them or name the arguments: Shift(hours: Int, rate: Int)`. If the order is intended, write `Shift(hours: rate, rate: hours)`.
 

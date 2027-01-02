@@ -695,25 +695,20 @@ struct Expression {
         if (!compatible(value.type,field.second))
             fail(line,owner + " " + noun + " " + field.first + " expects " + field.second + ", got " + value.type);
     }
-    // Put arguments in declaration order. Either all or none of them are named.
+    // Put arguments in declaration order. Those without a name come first and
+    // fill the first positions.
     vector<Value> match(const vector<Argument> &given, const Fields &fields, const string &owner,
                         const string &noun, const string &contract) {
-        size_t named = std::count_if(given.begin(),given.end(),[](const Argument &a) { return !a.name.empty(); });
-        if (named && named != given.size()) fail(line,"name every " + noun + " of " + owner + " or none: " + contract);
+        size_t plain = 0;
+        while (plain < given.size() && given[plain].name.empty()) ++plain;
+        if (plain == given.size() ? plain != fields.size() : plain > fields.size())
+            fail(line,owner + " expects " + counted(fields.size(),noun) + ", got " + std::to_string(given.size()) + ": " + contract);
         vector<Value> result(fields.size());
-        if (!named) {
-            if (given.size() != fields.size())
-                fail(line,owner + " expects " + counted(fields.size(),noun) + ", got " + std::to_string(given.size()) + ": " + contract);
-            for (size_t i=0; i<given.size(); ++i) {
-                check_argument(given[i].value,fields[i],owner,noun);
-                result[i] = given[i].value;
-            }
-            check_order(given,fields,contract);
-            return result;
-        }
         vector<bool> seen(fields.size());
-        for (const auto &argument : given) {
-            size_t i = find_named(argument,fields,owner,noun,contract);
+        for (size_t at=0; at<given.size(); ++at) {
+            const Argument &argument = given[at];
+            if (at >= plain && argument.name.empty()) fail(line,"name every argument after " + given[plain].name + ": " + contract);
+            size_t i = at < plain ? at : find_named(argument,fields,owner,noun,contract);
             if (seen[i]) fail(line,noun + " " + argument.name + " is given twice");
             seen[i] = true;
             check_argument(argument.value,fields[i],owner,noun);
@@ -722,6 +717,7 @@ struct Expression {
         string missing;
         for (size_t i=0; i<fields.size(); ++i) if (!seen[i]) missing += (missing.empty() ? "" : ", ") + fields[i].first;
         if (!missing.empty()) fail(line,owner + " is missing " + noun + " " + missing + ": " + contract);
+        check_order({given.begin(),given.begin() + static_cast<std::ptrdiff_t>(plain)},fields,contract);
         return result;
     }
     // Values named like each other's positions, as in Size(height, width) for
@@ -735,7 +731,7 @@ struct Expression {
             size_t next = position(given[i].shown);
             if (next == i) continue;
             string names = given[i].shown;
-            for (size_t steps=0; next < fields.size() && next != i && steps < fields.size(); ++steps) {
+            for (size_t steps=0; next < given.size() && next != i && steps < given.size(); ++steps) {
                 names += " and " + given[next].shown;
                 next = position(given[next].shown);
             }
