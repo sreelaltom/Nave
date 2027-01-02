@@ -7,6 +7,7 @@
 // Everything else about HTTP is written in Nave, in std/http.nave.
 string network_source() {
     return R"NAVE(
+#include <dlfcn.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -29,6 +30,7 @@ typedef struct n_socket {
     size_t scanned, head;   // Bytes searched for the end of the head, and its size.
     size_t body, raw;       // Decoded size of the body, and where the unused bytes start.
     long long length;       // Of the body, or one of the values above.
+    void *tls;              // The encrypted connection, or NULL.
 } n_socket;
 
 static long long n_now(n_ops *r) {
@@ -54,8 +56,97 @@ static n_socket *n_new_socket(n_ops *r, int fd, int state) {
     r->error = "too many open connections";
     return NULL;
 }
+// The part of OpenSSL that a client needs. It reads and writes memory, and the
+// sockets stay with the functions below, so that timeouts work as without it.
+struct n_tls {
+    void *context;
+    char message[256];
+    const void *(*TLS_client_method)(void);
+    void *(*SSL_CTX_new)(const void *);
+    void (*SSL_CTX_free)(void *);
+    long (*SSL_CTX_ctrl)(void *, int, long, void *);
+    void (*SSL_CTX_set_verify)(void *, int, void *);
+    int (*SSL_CTX_set_default_verify_paths)(void *);
+    void *(*SSL_new)(void *);
+    void (*SSL_free)(void *);
+    long (*SSL_ctrl)(void *, int, long, void *);
+    int (*SSL_set1_host)(void *, const char *);
+    void *(*SSL_get0_param)(void *);
+    void (*SSL_set_bio)(void *, void *, void *);
+    int (*SSL_connect)(void *);
+    int (*SSL_read)(void *, void *, int);
+    int (*SSL_write)(void *, const void *, int);
+    int (*SSL_shutdown)(void *);
+    int (*SSL_get_error)(const void *, int);
+    void *(*SSL_get_rbio)(const void *);
+    void *(*SSL_get_wbio)(const void *);
+    long (*SSL_get_verify_result)(const void *);
+    const void *(*BIO_s_mem)(void);
+    void *(*BIO_new)(const void *);
+    int (*BIO_free)(void *);
+    int (*BIO_read)(void *, void *, int);
+    int (*BIO_write)(void *, const void *, int);
+    int (*X509_VERIFY_PARAM_set1_ip_asc)(void *, const char *);
+    const char *(*X509_verify_cert_error_string)(long);
+    void (*ERR_clear_error)(void);
+    unsigned long (*ERR_peek_error)(void);
+    const char *(*ERR_reason_error_string)(unsigned long);
+};
+enum { N_TLS_VERIFY = 1, N_TLS_NAME = 55, N_TLS_OLDEST = 123, N_TLS_1_2 = 0x0303 };
+enum { N_TLS_WANT_READ = 2, N_TLS_ENDED = 6 };
+static int n_tls_load(n_ops *r) {
+    if (r->tls) return 1;
+    void *library = N_C(dlopen)("libssl.so.3", RTLD_NOW | RTLD_LOCAL);
+    if (!library) library = N_C(dlopen)("libssl.so.1.1", RTLD_NOW | RTLD_LOCAL);
+    if (!library) { r->error = "the OpenSSL library libssl.so.3 is not installed"; return 0; }
+    struct n_tls *t = (struct n_tls *)N_C(malloc)(sizeof(*t));
+    if (!t) n_stop(r, "allocation failed");
+    for (size_t i = 0; i < sizeof(*t); ++i) ((char *)t)[i] = 0;
+#define N_FIND_TLS(name) { void *found = N_C(dlsym)(library, #name); \
+        if (!found) { N_C(free)(t); r->error = "the OpenSSL library has no " #name; return 0; } \
+        N_C(memcpy)(&t->name, &found, sizeof(found)); }
+    N_FIND_TLS(TLS_client_method) N_FIND_TLS(SSL_CTX_new) N_FIND_TLS(SSL_CTX_free) N_FIND_TLS(SSL_CTX_ctrl) N_FIND_TLS(SSL_CTX_set_verify)
+    N_FIND_TLS(SSL_CTX_set_default_verify_paths) N_FIND_TLS(SSL_new) N_FIND_TLS(SSL_free) N_FIND_TLS(SSL_ctrl) N_FIND_TLS(SSL_set1_host)
+    N_FIND_TLS(SSL_get0_param) N_FIND_TLS(SSL_set_bio) N_FIND_TLS(SSL_connect) N_FIND_TLS(SSL_read) N_FIND_TLS(SSL_write) N_FIND_TLS(SSL_shutdown)
+    N_FIND_TLS(SSL_get_error) N_FIND_TLS(SSL_get_rbio) N_FIND_TLS(SSL_get_wbio) N_FIND_TLS(SSL_get_verify_result) N_FIND_TLS(BIO_s_mem)
+    N_FIND_TLS(BIO_new) N_FIND_TLS(BIO_free) N_FIND_TLS(BIO_read) N_FIND_TLS(BIO_write) N_FIND_TLS(X509_VERIFY_PARAM_set1_ip_asc)
+    N_FIND_TLS(X509_verify_cert_error_string) N_FIND_TLS(ERR_clear_error) N_FIND_TLS(ERR_peek_error) N_FIND_TLS(ERR_reason_error_string)
+    t->context = t->SSL_CTX_new(t->TLS_client_method());
+    // Without all three, a connection could be read by others.
+    if (!t->context || t->SSL_CTX_ctrl(t->context, N_TLS_OLDEST, N_TLS_1_2, NULL) != 1 || t->SSL_CTX_set_default_verify_paths(t->context) != 1) {
+        if (t->context) t->SSL_CTX_free(t->context);
+        N_C(free)(t);
+        r->error = "the OpenSSL library could not be prepared";
+        return 0;
+    }
+    t->SSL_CTX_set_verify(t->context, N_TLS_VERIFY, NULL);
+    r->tls = t;
+    return 1;
+}
+// Keep the reason for a failure, as the library gives no room for more text.
+static int n_tls_failed(n_ops *r, void *tls) {
+    struct n_tls *t = r->tls;
+    long wrong = tls ? t->SSL_get_verify_result(tls) : 0;
+    const char *reason = wrong ? t->X509_verify_cert_error_string(wrong) : t->ERR_reason_error_string(t->ERR_peek_error());
+    const char *parts[2] = {wrong ? "the certificate was refused: " : "TLS failed: ", reason ? reason : "unknown reason"};
+    size_t size = 0;
+    for (int i = 0; i < 2; ++i)
+        for (const char *p = parts[i]; *p && size + 1 < sizeof(t->message); ++p) t->message[size++] = *p;
+    t->message[size] = 0;
+    r->error = t->message;
+    return 0;
+}
 static void n_end_socket(n_ops *r, int i) {
     n_socket *s = r->sockets[i];
+    if (s->tls) {
+        // Tell the other side that nothing is missing, if there is room to send it.
+        char last[256];
+        r->tls->ERR_clear_error();
+        r->tls->SSL_shutdown(s->tls);
+        int size = r->tls->BIO_read(r->tls->SSL_get_wbio(s->tls), last, sizeof(last));
+        if (size > 0) N_C(send)(s->fd, last, (size_t)size, MSG_NOSIGNAL);
+        r->tls->SSL_free(s->tls);
+    }
     N_C(close)(s->fd);
     N_C(free)(s->in.data);
     N_C(free)(s->out.data);
@@ -87,9 +178,70 @@ static int n_wait(n_ops *r, int fd, short events, long long deadline) {
     }
 }
 static int n_would_block(n_ops *r) { (void)r; int code = N_ERRNO; return code == EAGAIN || code == EWOULDBLOCK; }
+static int n_push(n_ops *r, n_socket *s, const char *data, size_t size, long long deadline) {
+    while (size) {
+        ssize_t part = N_C(send)(s->fd, data, size, MSG_NOSIGNAL);
+        if (part >= 0) { data += part; size -= (size_t)part; }
+        else if (n_would_block(r)) { if (!n_wait(r, s->fd, POLLOUT, deadline)) return 0; }
+        else if (N_ERRNO != EINTR) return n_failed(r);
+    }
+    return 1;
+}
+// Send what the library has encrypted.
+static int n_tls_push(n_ops *r, n_socket *s, long long deadline) {
+    char part[4096];
+    void *from = r->tls->SSL_get_wbio(s->tls);
+    for (;;) {
+        int size = r->tls->BIO_read(from, part, sizeof(part));
+        if (size <= 0) return 1;
+        if (!n_push(r, s, part, (size_t)size, deadline)) return 0;
+    }
+}
+// Give the library what has arrived: 1, -1 for an error or -2 when nothing has.
+static int n_tls_pull(n_ops *r, n_socket *s) {
+    char part[4096];
+    ssize_t size;
+    do size = N_C(recv)(s->fd, part, sizeof(part), 0); while (size < 0 && N_ERRNO == EINTR);
+    if (size < 0) { if (n_would_block(r)) return -2; n_failed(r); return -1; }
+    // Without a message about the end, something could be missing.
+    if (!size) { r->error = "the connection was cut off"; return -1; }
+    if (r->tls->BIO_write(r->tls->SSL_get_rbio(s->tls), part, (int)size) != size) n_stop(r, "allocation failed");
+    return 1;
+}
+static long long n_tls_receive(n_ops *r, n_socket *s) {
+    for (;;) {
+        r->tls->ERR_clear_error();
+        int size = r->tls->SSL_read(s->tls, s->in.data + s->in.size, N_PART);
+        if (size > 0) { s->in.size += (size_t)size; return size; }
+        int code = r->tls->SSL_get_error(s->tls, size);
+        if (code == N_TLS_ENDED) return 0;
+        if (code != N_TLS_WANT_READ) { n_tls_failed(r, s->tls); return -1; }
+        if (!n_tls_push(r, s, n_now(r) + N_REQUEST_TIME)) return -1;
+        int more = n_tls_pull(r, s);
+        if (more < 0) return more;
+    }
+}
+// Connect or write, and wait for the other side when that is needed.
+static int n_tls_run(n_ops *r, n_socket *s, const char *data, int size, long long deadline) {
+    for (;;) {
+        r->tls->ERR_clear_error();
+        int done = data ? r->tls->SSL_write(s->tls, data, size) : r->tls->SSL_connect(s->tls);
+        int code = done > 0 ? 0 : r->tls->SSL_get_error(s->tls, done);
+        if (code && code != N_TLS_WANT_READ) n_tls_failed(r, s->tls);
+        const char *error = code && code != N_TLS_WANT_READ ? r->error : NULL;
+        // This also sends the reason for a failure to the other side.
+        int sent = n_tls_push(r, s, deadline);
+        if (error) { r->error = error; return 0; }
+        if (!sent) return 0;
+        if (!code) return 1;
+        int more = n_tls_pull(r, s);
+        if (more == -1 || (more == -2 && !n_wait(r, s->fd, POLLIN, deadline))) return 0;
+    }
+}
 // Bytes received, 0 at the end, -1 for an error and -2 when nothing has arrived.
 static long long n_receive(n_ops *r, n_socket *s) {
     n_room(r, &s->in, N_PART);
+    if (s->tls) return n_tls_receive(r, s);
     ssize_t size;
     do size = N_C(recv)(s->fd, s->in.data + s->in.size, s->in.capacity - s->in.size, 0); while (size < 0 && N_ERRNO == EINTR);
     if (size < 0) { if (n_would_block(r)) return -2; n_failed(r); return -1; }
@@ -267,13 +419,42 @@ static int n_send(n_ops *r, long long id, const char *data, size_t size, long lo
     n_socket *s = n_socket_at(r, id, N_OPEN);
     long long deadline = n_now(r) + timeout;
     if (!s) return 0;
+    if (!s->tls) return n_push(r, s, data, size, deadline);
     while (size) {
-        ssize_t part = N_C(send)(s->fd, data, size, MSG_NOSIGNAL);
-        if (part >= 0) { data += part; size -= (size_t)part; }
-        else if (n_would_block(r)) { if (!n_wait(r, s->fd, POLLOUT, deadline)) return 0; }
-        else if (N_ERRNO != EINTR) return n_failed(r);
+        size_t part = size < N_PART ? size : N_PART;
+        if (!n_tls_run(r, s, data, (int)part, deadline)) return 0;
+        data += part;
+        size -= part;
     }
     return 1;
+}
+// Encrypt a connection to a server, which must have a valid certificate for the host.
+N_OP(int) n_op_net_secure(n_ops *r, long long id, const char *host, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    long long deadline = n_now(r) + timeout;
+    if (!s) return 0;
+    if (s->tls) { r->error = "the connection is encrypted already"; return 0; }
+    // Anyone on the way could have sent this.
+    if (s->in.size) { r->error = "data arrived before the connection was encrypted"; return 0; }
+    // For the library, no name means any name, and a leading dot means any name below it.
+    if (!*host || *host == '.') { r->error = "invalid host name"; return 0; }
+    if (!n_tls_load(r)) return 0;
+    struct n_tls *t = r->tls;
+    t->ERR_clear_error();
+    void *tls = t->SSL_new(t->context), *in = t->BIO_new(t->BIO_s_mem()), *out = t->BIO_new(t->BIO_s_mem());
+    if (!tls || !in || !out) n_stop(r, "allocation failed");
+    t->SSL_set_bio(tls, in, out);
+    int number = t->X509_VERIFY_PARAM_set1_ip_asc(t->SSL_get0_param(tls), host) == 1;
+    if (!number) {
+        t->ERR_clear_error();
+        if (t->SSL_set1_host(tls, host) != 1 || t->SSL_ctrl(tls, N_TLS_NAME, 0, (void *)host) != 1) {
+            n_tls_failed(r, NULL);
+            t->SSL_free(tls);
+            return 0;
+        }
+    }
+    s->tls = tls;
+    return n_tls_run(r, s, NULL, 0, deadline);
 }
 N_OP(int) n_op_net_send(n_ops *r, long long id, const char *text, long long timeout) {
     return n_send(r, id, text, N_C(strlen)(text), timeout);

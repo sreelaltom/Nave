@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import random
+import shutil
 import socket
 import sqlite3
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -179,7 +181,7 @@ def setUpModule():
     unittest.addModuleCleanup(directory.cleanup)
     BUILD = Path(directory.name)
     (BUILD / "std").symlink_to(root / "std")
-    sources = {"echo": ECHO, "fetch": FETCH, "lines": LINES}
+    sources = {"echo": ECHO, "fetch": FETCH, "lines": LINES, "tls": TLS}
     jobs = []
     for name, source in sources.items():
         (BUILD / f"{name}.nave").write_text(source)
@@ -557,7 +559,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(self.fetch(backend, f"http://127.0.0.1:{port}/"), f"error: 127.0.0.1:{port}: Connection refused")
         port, _ = self.serve(b"HTTP/1.1 200 OK\r\n", wait=1)
         self.assertEqual(self.fetch(backend, f"http://127.0.0.1:{port}/", timeout=200), "error: timed out")
-        for url, error in (("https://x/", "https is not supported"), ("x", "URL must start with http:// or https://"),
+        for url, error in (("x", "URL must start with http:// or https://"),
                            ("http://a b/", "URL contains a space or control character"), ("http://x/\r\nA: b", "URL contains a space or control character"),
                            ("http://u:p@x/", "URL contains a name or password"), ("http://x:0/", "URL has an invalid port"), ("http:///a", "URL has no host")):
             self.assertEqual(self.fetch(backend, url), "error: " + error)
@@ -569,6 +571,190 @@ class ClientTests(unittest.TestCase):
             self.assertTrue(self.fetch(backend, f"http://127.0.0.1:{server.port}/a", "PUT", "x" * 500).endswith("\n\n" + "x" * 500))
             # The refusal arrives although the server does not read all of the body.
             self.assertIn("413;", self.fetch(backend, f"http://127.0.0.1:{server.port}/a", "PUT", "x" * 100000))
+
+
+TLS = """
+import "std/net.nave" as net
+
+# Sends a text after a line of plain text, and returns what comes back until the end.
+unit Main
+    port: Int
+    host: Text
+    text: Text
+    times: Int
+    uses network
+    out Text
+    let plain = try net.Connect("127.0.0.1", port) else error
+    do try net.Send(plain, "start\\n") else error
+    let connection = try net.Secure(net.Connection(plain, timeout: 3000), host) else error
+    var n = 0
+    while n < times
+        do try net.Send(connection, text) else error
+        set n = n + 1
+    end
+    let sent = net.Send(connection, "\\n")
+    var all = 0
+    var part = net.Receive(connection)
+    while part.ok
+        set all = all + size(part.value)
+        set part = net.Receive(connection)
+    end
+    let again = net.Secure(connection, host)
+    do net.Close(connection)
+    => toText(all) + " " + part.error + ", " + again.error
+end
+"""
+
+
+@unittest.skipUnless(nave.exists(), "build the compiler with make first")
+@unittest.skipUnless(shutil.which("openssl"), "needs the openssl command for certificates")
+class SecureTests(unittest.TestCase):
+    """Servers with certificates of an authority that only these tests trust."""
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.place = place = Path(directory.name)
+
+        def openssl(*arguments):
+            subprocess.run(["openssl", *map(str, arguments)], check=True, capture_output=True, cwd=place)
+        for name in ("ca", "other"):
+            openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", 2, "-subj", f"/CN={name}",
+                    "-keyout", f"{name}.key", "-out", f"{name}.pem")
+        openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=localhost", "-keyout", "key.pem", "-out", "request.pem")
+        for name, authority, names, days in (("good", "ca", "DNS:localhost,IP:127.0.0.1", ["-days", 2]), ("unknown", "other", "DNS:localhost", ["-days", 2]),
+                                             ("name", "ca", "DNS:a.localhost,DNS:*.example.com", ["-days", 2]),
+                                             ("old", "ca", "DNS:localhost", ["-not_before", "20200101000000Z", "-not_after", "20200201000000Z"])):
+            (place / "names").write_text(f"subjectAltName={names}\n")
+            openssl("x509", "-req", "-in", "request.pem", "-CA", f"{authority}.pem", "-CAkey", f"{authority}.key", "-out", f"{name}.pem", "-extfile", "names", *days)
+
+    def serve(self, certificate, work, before=None, version=None):
+        """Accept one client, and do the work on the encrypted connection. Gives the port and what went wrong."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.place / f"{certificate}.pem", self.place / "key.pem")
+        if version:
+            context.maximum_version = version
+        names, errors = [], []
+        context.sni_callback = lambda _, name, __: names.append(name)
+
+        def run():
+            with listener, listener.accept()[0] as plain:
+                plain.settimeout(10)
+                try:
+                    if before:
+                        before(plain)
+                    with context.wrap_socket(plain, server_side=True, suppress_ragged_eofs=False) as client:
+                        work(client)
+                except OSError as error:
+                    errors.append(str(error))
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 10)
+        return listener.getsockname()[1], names, errors
+
+    def run_client(self, program, backend, *arguments, trusted="ca"):
+        done = subprocess.run([BUILD / f"{program}.{backend}", *map(str, arguments)], capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "SSL_CERT_FILE": str(self.place / f"{trusted}.pem"), "SSL_CERT_DIR": str(self.place / "none")})
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout.rstrip("\n")
+
+    def fetch(self, backend, url, method="GET", body="", timeout=5000, **options):
+        return self.run_client("fetch", backend, method, url, body, timeout, **options)
+
+    @staticmethod
+    def answer(data, pieces=1, seen=None, clean=True):
+        def work(client):
+            request = b""
+            while b"\r\n\r\n" not in request:
+                request += client.recv(65536)
+            length = [int(line[15:]) for line in request.split(b"\r\n") if line.startswith(b"Content-Length:")]
+            while length and len(request) < request.index(b"\r\n\r\n") + 4 + length[0]:
+                request += client.recv(65536)
+            if seen is not None:
+                seen.append(request)
+            step = max(1, len(data) // pieces)
+            for at in range(0, len(data), step):
+                client.sendall(data[at:at+step])
+            if clean:
+                client.unwrap()
+        return work
+
+    @both
+    def test_requests(self, backend):
+        ok = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n"
+        for host, names in (("localhost", ["localhost"]), ("127.0.0.1", [None])):
+            for version in (None, ssl.TLSVersion.TLSv1_2):
+                seen = []
+                port, sent, _ = self.serve("good", self.answer(ok % 3 + b"abc", 9, seen), version=version)
+                self.assertEqual(self.fetch(backend, f"https://{host}:{port}/a?b=c"), "200;content-length=3|abc")
+                self.assertEqual(seen, [b"GET /a?b=c HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n" % (host.encode(), port)])
+                self.assertEqual(sent, names)
+        # Longer than a record and than the buffers of the sockets.
+        seen = []
+        port, _, _ = self.serve("good", self.answer(ok % 900 + b"y" * 900, 1, seen))
+        self.assertEqual(self.fetch(backend, f"https://localhost:{port}/", "POST", "x" * 100000), "200;content-length=900|" + "y" * 900)
+        self.assertTrue(seen[0].endswith(b"\r\n\r\n" + b"x" * 100000))
+
+    @both
+    def test_refused_certificates(self, backend):
+        for certificate, host, reason in (("unknown", "localhost", "unable to get local issuer certificate"), ("name", "localhost", "hostname mismatch"),
+                                          ("name", "127.0.0.1", "IP address mismatch"), ("old", "localhost", "certificate has expired")):
+            seen = []
+            port, _, errors = self.serve(certificate, self.answer(b"HTTP/1.1 200 OK\r\n\r\n", 1, seen))
+            self.assertEqual(self.fetch(backend, f"https://{host}:{port}/"), f"error: {host}:{port}: the certificate was refused: {reason}")
+            time.sleep(0.05)
+            self.assertEqual((seen, len(errors)), ([], 1), certificate)
+        # An authority that is not trusted here.
+        port, _, _ = self.serve("good", self.answer(b""))
+        self.assertIn("the certificate was refused: ", self.fetch(backend, f"https://localhost:{port}/", trusted="other"))
+
+    @both
+    def test_other_failures(self, backend):
+        # A response without a length could be cut by someone on the way.
+        head = b"HTTP/1.1 200 OK\r\n"
+        port, _, _ = self.serve("good", self.answer(head + b"\r\nall"))
+        self.assertEqual(self.fetch(backend, f"https://localhost:{port}/"), "200|all")
+        port, _, _ = self.serve("good", self.answer(head + b"\r\npart", clean=False))
+        self.assertEqual(self.fetch(backend, f"https://localhost:{port}/"), "error: the connection was cut off")
+        port, _, _ = self.serve("good", self.answer(head + b"Content-Length: 3\r\n\r\nall", clean=False))
+        self.assertEqual(self.fetch(backend, f"https://localhost:{port}/"), "200;content-length=3|all")
+        port, _, _ = self.serve("good", lambda client: None, before=lambda plain: plain.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n"))
+        self.assertIn(": TLS failed: ", self.fetch(backend, f"https://localhost:{port}/"))
+        port, _, _ = self.serve("good", lambda client: None, before=lambda plain: plain.close())
+        self.assertRegex(self.fetch(backend, f"https://localhost:{port}/"), "cut off|reset by peer")
+        for part in ("before", "after"):
+            wait = lambda _: time.sleep(0.6)
+            port, _, _ = self.serve("good", wait, before=wait if part == "before" else None)
+            start = time.monotonic()
+            self.assertIn("timed out", self.fetch(backend, f"https://localhost:{port}/", timeout=200))
+            self.assertLess(time.monotonic() - start, 3)
+
+    @both
+    def test_connections(self, backend):
+        def start(plain):
+            data = b""
+            while data != b"start\n":
+                data += plain.recv(6 - len(data))
+
+        def echo(client):
+            data = b""
+            while not data.endswith(b"\n"):
+                data += client.recv(65536)
+            client.sendall(data)
+            client.unwrap()
+        port, _, _ = self.serve("good", echo, before=start)
+        self.assertEqual(self.run_client("tls", backend, port, "localhost", "z" * 50000, 20), "1000001 end of input, localhost: the connection is encrypted already")
+        for host, reason in (("", "invalid host name"), (".localhost", "invalid host name"), ("LOCALHOST.example.com", "the certificate was refused: hostname mismatch")):
+            port, _, _ = self.serve("good", echo, before=start)
+            self.assertIn(f"{host}: {reason}", self.run_client("tls", backend, port, host, "", 0))
+
+        # Plain text that waits before the encryption must not appear after it.
+        def early(plain):
+            start(plain)
+            plain.sendall(b"hello\n")
+        port, _, _ = self.serve("good", echo, before=early)
+        self.assertIn("TLS failed: ", self.run_client("tls", backend, port, "localhost", "", 0))
 
 
 @unittest.skipUnless(nave.exists(), "build the compiler with make first")

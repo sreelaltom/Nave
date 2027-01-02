@@ -81,7 +81,7 @@ HeaderOf(headers: List[Header], name: Text) out core.MaybeText  # name in any ca
 Reply(status: Int, body: Text) out Response  # text/plain
 ReplyJson(status: Int, json: Text) out Response  # json is finished JSON, as from toJson
 WithHeader(response: Response, name: Text, value: Text) out Response  # adds a header
-# http.nave, client, no https and no redirects
+# http.nave, client, for http:// and https:// URLs, no redirects
 record Call(method: Text, url: Text, headers: List[Header], body: Text, timeout: Int, limit: Int)
 Get(url: Text) uses network out ResultResponse  # ok is true for every status
 PostJson(url: Text, json: Text) uses network out ResultResponse
@@ -259,6 +259,7 @@ record Connection(id: Int, timeout: Int)
 Listen(host: Text, port: Int) uses network out ResultListener
 Accept(listener: Listener, timeout: Int) uses network out ResultConnection
 Connect(host: Text, port: Int) uses network out ResultConnection
+Secure(connection: Connection, host: Text) uses network out ResultConnection  # TLS as a client, checks the certificate
 Receive(connection: Connection) uses network out core.ResultText  # what has arrived, at most 64 KB
 ReceiveLine(connection: Connection) uses network out core.ResultText
 ReceiveBytes(connection: Connection) uses network out encoding.ResultBytes

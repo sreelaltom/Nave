@@ -92,6 +92,15 @@ unit End
     from "nave" call net_close
 end
 
+unit StartSecure
+    id: Int
+    host: Text
+    timeout: Int
+    uses network
+    out Bool
+    from "nave" call net_secure
+end
+
 # The message of the last failed operation, or empty text.
 unit Problem
     uses nothing
@@ -173,6 +182,20 @@ export unit Connect
     out ResultConnection
     let id = StartConnect(host, port, 30000)
     => Opened(id, Place(host, port))
+end
+
+# Encrypts a new connection with TLS, after checking that the server has a valid certificate for the host.
+# Close the connection when this fails.
+export unit Secure
+    connection: Connection
+    host: Text
+    uses network
+    out ResultConnection
+    let ok = StartSecure(connection.id, host, connection.timeout)
+    if not ok
+        => ResultConnection(false, connection, host + ": " + Problem())
+    end
+    => ResultConnection(true, connection, "")
 end
 
 # The address of the other side, such as "127.0.0.1", or "" when it is unknown.

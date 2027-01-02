@@ -128,7 +128,7 @@ unit Main
 end
 ```
 
-The [example backend](examples/backend) is a JSON API that keeps tasks in an [SQLite](docs/standard-library.md#sqlite) database. HTTPS is not supported, so a public server needs another server in front of it. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits.
+The [example backend](examples/backend) is a JSON API that keeps tasks in an [SQLite](docs/standard-library.md#sqlite) database. Programs can request `https://` addresses but not serve them, so a public server needs another server in front of it. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits.
 
 ## AI context
 
@@ -288,7 +288,8 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Write Decimals with the fewest digits that read back as the same number.
 - [x] Compare random programs on both backends with Python in the test suite.
 - [x] Add typed maps with Int or Text keys, and compare their speed with Python.
-- [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
+- [x] Request `https://` addresses, with certificates checked by OpenSSL.
+- [ ] Serve HTTPS, and add binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications
 
