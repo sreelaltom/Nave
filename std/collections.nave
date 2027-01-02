@@ -319,3 +319,33 @@ export unit SortInt
         => MergeInt(SortInt(SliceInt(values, 0, half)), SortInt(SliceInt(values, half, size(values) - half)))
     end
 end
+
+unit MergeText
+    first: List[Text]
+    second: List[Text]
+    out List[Text]
+    var i = 0
+    var j = 0
+    var result = List[Text]()
+    for ignored in ConcatText(first, second)
+        if j == size(second) or i < size(first) and first[i] <= second[j]
+            set result = append(result, first[i])
+            set i = i + 1
+        else
+            set result = append(result, second[j])
+            set j = j + 1
+        end
+    end
+    => result
+end
+
+# Ascending by code points, so "Z" comes before "a".
+export unit SortText
+    values: List[Text]
+    out List[Text]
+    let half = size(values) / 2
+    if half == 0
+        => values
+    end
+    => MergeText(SortText(SliceText(values, 0, half)), SortText(SliceText(values, half, size(values) - half)))
+end

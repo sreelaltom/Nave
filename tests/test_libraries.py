@@ -14,7 +14,7 @@ import urllib.parse
 root = Path(__file__).resolve().parents[1]
 nave = root / "build/nave"
 IMPORTS = "".join(f'import "{root}/std/{m}.nave" as {m}\n' for m in
-                  ("core", "encoding", "exact", "fs", "io", "json", "math", "text", "time", "url"))
+                  ("collections", "core", "encoding", "exact", "fs", "io", "json", "math", "text", "time", "url"))
 
 
 @unittest.skipUnless(nave.exists(), "build the compiler with make first")
@@ -78,6 +78,34 @@ unit Row
 end
 """
         self.assertEqual(self.each(unit, ["{", "x", "[1"]), ["a is missing| is missing|a is missing|0falsefalse"] * 3)
+
+    def test_text_order(self):
+        """Comparison and sorting follow code points, as in Python."""
+        unit = """
+unit Row
+    line: Text
+    out Text
+    let items = json.TextsAt(json.Parse(line).value, "").value
+    let a = items[0]
+    let b = items[1]
+    let order = [a < b, a <= b, a > b, a >= b]
+    var shown = List[Text]()
+    for item in collections.SortText(items)
+        set shown = append(shown, json.Quote(item))
+    end
+    => toText(order[0]) + toText(order[1]) + toText(order[2]) + toText(order[3]) + json.Array(shown)
+end
+"""
+        cases = []
+        for _ in range(500):
+            items = [self.words() for _ in range(self.random.randrange(2, 9))]
+            items += self.random.sample(items, self.random.randrange(2))
+            a, b = items[0], items[1]
+            order = "".join(str(x).lower() for x in (a < b, a <= b, a > b, a >= b))
+            cases.append((json.dumps(items, ensure_ascii=False, separators=(",", ":")), order, sorted(items)))
+        for (line, order, ordered), actual in zip(cases, self.each(unit, [case[0] for case in cases])):
+            split = actual.index("[")
+            self.assertEqual((actual[:split], json.loads(actual[split:])), (order, ordered), line)
 
     def test_base64_and_hex(self):
         unit = """

@@ -264,6 +264,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Benchmark native execution time, memory use and compilation time.
 - [x] Compare how AI models change the backend example in Nave and in Python, in a [small trial](benchmarks/README.md#backend-editing-trial).
 - [x] Add `try` to return or answer failures in one line, database transactions with `Begin` and `Finish`, and JSON lists.
+- [x] List the exact contract of every library unit in the AI guides, checked by a test, and compare and sort texts.
 - [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications

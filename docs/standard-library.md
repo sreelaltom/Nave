@@ -124,6 +124,7 @@ To build long text, append pieces to a list and join them once, since each `+` c
 | `RangeInt(start, stop)` | Integers from `start`, not including `stop` | `items.RangeInt(0, 4)` | `[0, 1, 2, 3]` |
 | `SumInt(values)` | Sum, wrapping on overflow | `items.SumInt([4, -2, 7])` | `9` |
 | `SortInt(values)` | Ascending order | `items.SortInt([3, 1, 2])` | `[1, 2, 3]` |
+| `SortText(values)` | Ascending order of code points, so capital letters come first | `items.SortText(["b", "a", "C"])` | `[C, a, b]` |
 | `MinimumInt(values)` | Smallest value as a `MaybeInt` | `items.MinimumInt([3, 1])` | `{present: true, value: 1}` |
 | `MaximumInt(values)` | Largest value as a `MaybeInt` | `items.MaximumInt([3, 1])` | `{present: true, value: 3}` |
 | `ContainsInt(values, item)` | Whether the item occurs | `items.ContainsInt([1, 2], 2)` | `true` |

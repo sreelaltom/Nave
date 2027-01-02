@@ -46,7 +46,7 @@ end
 - There is no `while`, `break` or `continue`. Use `for x in list` (any list expression), count with `for i in items.RangeInt(0, n)` from `std/collections.nave`, return early, or recurse. A unit that directly returns a call to itself uses no extra stack.
 - Operators, tightest first: unary `-` `not`, then `*` `/` `%`, `+` `-`, comparisons (`==` `!=` `<` `<=` `>` `>=`), `and`, `or`. `and` and `or` skip the right side when the left decides. Write `not (a == b)`. Comparisons do not chain.
 - Int `/` truncates and `%` takes the left sign. Int division by zero and an invalid list index stop the program. Int converts to Decimal automatically, never back: use `toInt`.
-- `+` joins two Texts only, so convert numbers with `toText`. `==` works on Int, Decimal, Bool and Text, not on records or lists. `<` works on numbers only.
+- `+` joins two Texts only, so convert numbers with `toText`. `==` works on Int, Decimal, Bool and Text, not on records or lists. `<` works on numbers and on two Texts.
 - `[a, b]` infers its element type. An empty list needs its type: `List[Int]()`. Text escapes: `\" \\ \n \r \t`.
 - Lists index from 0: `values[i]`. Text cannot be indexed: use `splitText(text, "")`.
 - Imports come first and are relative to the file. Use `alias.Name`. Only `export` declarations are visible. An alias cannot also be a variable name.
@@ -55,7 +55,7 @@ end
 - A call that can fail gives a record with `ok`, `value` and `error`. `try` takes the `value`, or returns from the unit:
 
 ```
-let number = try text.ParseInt(part)                          # returns the failure; out can be any record with ok and error
+let number = try text.ParseInt(part)                          # returns the failure; out can be another record type with ok and error
 let number = try text.ParseInt(part) else "bad: " + error     # returns this instead
 do try fs.Write(path, content)                                # only checks
 let name = try http.QueryOf(request, "name") else Missing()   # Maybe records (present, value) always need else
@@ -78,14 +78,89 @@ let name = try http.QueryOf(request, "name") else Missing()   # Maybe records (p
 
 ## Standard library
 
-This page and the library page list every unit and record of the libraries, so their source does not need to be read. Each file is imported by relative path. A final `T` stands for `Int` or `Text`, so `ContainsT` means `ContainsInt` and `ContainsText`.
+This page and [ai-libraries.md](ai-libraries.md) hold the exact contract of every exported unit and record. The test suite compares them with the source, so the library source has nothing to add. Do not open it.
 
-- `text.nave`: `IsEmpty(text)`, `Contains(text, part)`, `StartsWith(text, prefix)`, `EndsWith(text, suffix)`, `IndexOf(text, part)` (-1 if absent), `Count(text, part)`, `Slice(text, start, length)`, `Replace(text, old, new)`, `Trim(text)`, `TrimStart(text)`, `TrimEnd(text)`, `Split(text, separator)`, `Lines(text)`, `Characters(text)`, `Join(values, separator)`, `JoinLines(values)`, `Repeat(text, count)`, `PadLeft(text, width, fill)`, `PadRight(text, width, fill)`, `Surround(text, before, after)`, `Format("{} of {}", values)` (values are `List[Text]`), `FormatDecimal(value, places)`, `ParseInt(text)`, `ParseDecimal(text)` (`ResultT`, no spaces allowed)
-- `math.nave`, Int: `MinInt(a, b)`, `MaxInt(a, b)`, `ClampInt(value, low, high)`, `AbsInt(value)`, `SignInt(value)`, `IsEven(value)`, `IsOdd(value)`, `ModInt(value, divisor)` (divisor's sign), `GcdInt(a, b)`, `LcmInt(a, b)`, `PowInt(base, exponent)`
-- `math.nave`, Decimal: `MinDecimal(a, b)`, `MaxDecimal(a, b)`, `ClampDecimal(value, low, high)`, `AbsDecimal(value)`, `Floor(value)`, `Ceil(value)`, `Round(value)`, `Truncate(value)` (all return Decimal), `PowDecimal(base, exponent)` (Int exponent), `PowReal(base, exponent)`, `Sqrt(value)`, `Exp(value)`, `Log(value)`, `Log10(value)`, `Sin(angle)`, `Cos(angle)`, `Tan(angle)`, `Atan(value)`, `Atan2(y, x)`
-- `collections.nave`: `ContainsT(values, item)`, `IndexOfT(values, item)` (-1 if absent), `CountT(values, item)`, `FirstT(values)`, `LastT(values)`, `ConcatT(first, second)`, `ReverseT(values)`, `SliceT(values, start, length)`, `DistinctT(values)`, `SumInt(values)`, `SortInt(values)`, `MinimumInt(values)`, `MaximumInt(values)`, `RangeInt(start, stop)` (excludes stop)
-- `core.nave`: records `MaybeT` (`present: Bool`, `value: T`) and `ResultT` (`ok: Bool`, `value: T`, `error: Text`), made with `SomeT(value)`, `NoneT()`, `OkT(value)`, `ErrT(error)`. `OrT(item, fallback)` unwraps a `MaybeT`. `First`, `Last`, `Minimum` and `Maximum` return a `MaybeT`. `OkDecimal(value)`, `ErrDecimal(error)`, `OkBool(value)` and `ErrBool(error)` make `ResultDecimal` and `ResultBool`.
-- Also `io.nave` (console, line streams), `fs.nave` (files, paths), `http.nave` (server and client), `url.nave`, `net.nave` (TCP), `sqlite.nave` (databases), `time.nave`, `json.nave`, `exact.nave` (exact decimals) and `encoding.nave` (UTF-8, hex, Base64). Their units are listed in [ai-libraries.md](ai-libraries.md).
+Lines read like the compiler's own contracts: inputs with types, then `uses`, then `out`. Every library is a file that is imported by relative path, and calls need its alias, as in `text.Trim(name)`. A final `T` stands for `Int` or `Text`, so `SortT` means `SortInt` and `SortText`.
+
+```
+# core.nave, import "std/core.nave" as core
+record MaybeT(present: Bool, value: T)
+record ResultT(ok: Bool, value: T, error: Text)  # also ResultDecimal and ResultBool
+SomeT(value: T) out MaybeT
+NoneT() out MaybeT
+OrT(item: MaybeT, fallback: T) out T  # the value, or fallback when absent
+OkT(value: T) out ResultT
+ErrT(error: Text) out ResultT
+OkDecimal(value: Decimal) out ResultDecimal
+ErrDecimal(error: Text) out ResultDecimal
+OkBool(value: Bool) out ResultBool
+ErrBool(error: Text) out ResultBool
+
+# text.nave
+IsEmpty(text: Text) out Bool
+Contains(text: Text, part: Text) out Bool
+StartsWith(text: Text, prefix: Text) out Bool
+EndsWith(text: Text, suffix: Text) out Bool
+IndexOf(text: Text, part: Text) out Int  # in characters, -1 if absent
+Count(text: Text, part: Text) out Int
+Slice(text: Text, start: Int, length: Int) out Text  # positions outside the text are ignored
+Replace(text: Text, old: Text, new: Text) out Text  # every occurrence
+Trim(text: Text) out Text
+TrimStart(text: Text) out Text
+TrimEnd(text: Text) out Text
+Split(text: Text, separator: Text) out List[Text]
+Lines(text: Text) out List[Text]
+Characters(text: Text) out List[Text]
+Join(values: List[Text], separator: Text) out Text
+JoinLines(values: List[Text]) out Text
+Repeat(text: Text, count: Int) out Text
+PadLeft(text: Text, width: Int, fill: Text) out Text
+PadRight(text: Text, width: Int, fill: Text) out Text
+Surround(text: Text, before: Text, after: Text) out Text
+Format(template: Text, values: List[Text]) out Text  # replaces each {}
+FormatDecimal(value: Decimal, places: Int) out Text
+ParseInt(text: Text) out core.ResultInt  # digits with an optional minus, nothing else. Too large is an error
+ParseDecimal(text: Text) out core.ResultDecimal  # 12, -0.5, 1e3
+
+# collections.nave
+ContainsT(values: List[T], item: T) out Bool
+IndexOfT(values: List[T], item: T) out Int  # -1 if absent
+CountT(values: List[T], item: T) out Int
+FirstT(values: List[T]) out core.MaybeT
+LastT(values: List[T]) out core.MaybeT
+ConcatT(first: List[T], second: List[T]) out List[T]
+ReverseT(values: List[T]) out List[T]
+SliceT(values: List[T], start: Int, length: Int) out List[T]
+DistinctT(values: List[T]) out List[T]  # keeps the first of each
+SortT(values: List[T]) out List[T]  # ascending, texts by code point
+SumInt(values: List[Int]) out Int
+MinimumInt(values: List[Int]) out core.MaybeInt
+MaximumInt(values: List[Int]) out core.MaybeInt
+RangeInt(start: Int, stop: Int) out List[Int]  # excludes stop
+
+# math.nave
+MinInt(a: Int, b: Int) out Int
+MaxInt(a: Int, b: Int) out Int
+ClampInt(value: Int, low: Int, high: Int) out Int
+AbsInt(value: Int) out Int
+SignInt(value: Int) out Int
+IsEven(value: Int) out Bool
+IsOdd(value: Int) out Bool
+ModInt(value: Int, divisor: Int) out Int  # the divisor's sign, unlike %
+GcdInt(a: Int, b: Int) out Int
+LcmInt(a: Int, b: Int) out Int
+PowInt(base: Int, exponent: Int) out Int
+MinDecimal(a: Decimal, b: Decimal) out Decimal
+MaxDecimal(a: Decimal, b: Decimal) out Decimal
+ClampDecimal(value: Decimal, low: Decimal, high: Decimal) out Decimal
+PowDecimal(base: Decimal, exponent: Int) out Decimal
+PowReal(base: Decimal, exponent: Decimal) out Decimal
+Atan2(y: Decimal, x: Decimal) out Decimal
+# (value: Decimal) out Decimal: AbsDecimal Floor Ceil Round Truncate Sqrt Exp Log Log10 Atan
+# (angle: Decimal) out Decimal, in radians: Sin Cos Tan
+```
+
+[ai-libraries.md](ai-libraries.md) has `io.nave` (console, line streams), `fs.nave` (files, paths), `http.nave` (server and client), `url.nave`, `net.nave` (TCP), `sqlite.nave` (databases), `time.nave`, `json.nave`, `exact.nave` (exact decimals) and `encoding.nave` (UTF-8, hex, Base64).
 
 ## Commands
 
