@@ -1,0 +1,350 @@
+# Loads the files of a program and finds the names that each of them declares and imports.
+import "std/collections.nave" as items
+import "std/encoding.nave" as encoding
+import "std/fs.nave" as fs
+import "std/text.nave" as text
+import "statements.nave" as statements
+import "tokens.nave" as tokens
+
+export record Problem
+    line: Int
+    message: Text
+end
+
+# path leads to the file from the directory of the user, and name is how contexts show it.
+# The lines are numbered through the whole program, and first is the number of the first one here.
+# symbols has the full name of each declaration, and exports that of the exported ones.
+# failed has the imports that could not be loaded, and last is the line of the last import, or 0.
+export record File
+    path: Text
+    name: Text
+    first: Int
+    last: Int
+    source: List[Text]
+    lines: List[statements.Source]
+    imports: Map[Text, Int]
+    failed: Map[Text, Int]
+    symbols: Map[Text, Text]
+    exports: Map[Text, Text]
+end
+
+# The files are numbered from 0 in the order in which they were reached. ids has their numbers by path,
+# and open those whose imports are being loaded. rows counts the lines of all files.
+export record Loaded
+    files: Map[Int, File]
+    ids: Map[Text, Int]
+    open: Map[Int, Int]
+    rows: Int
+    problems: List[Problem]
+end
+
+# id is the number of the file, or -1 when message says why it could not be loaded.
+record Reached
+    state: Loaded
+    id: Int
+    message: Text
+end
+
+record Import
+    alias: Text
+    target: Text
+    line: Int
+end
+
+record Header
+    file: File
+    imports: List[Import]
+    problems: List[Problem]
+end
+
+# Where a program is, and where the library is.
+export record Places
+    root: Text
+    library: Text
+end
+
+# A path without . and .. parts, except the .. parts at its start.
+export unit Normal
+    path: Text
+    out Text
+    var parts = List[Text]()
+    for part in splitText(path, "/")
+        let count = size(parts)
+        if part == ".." and count > 0 and parts[count - 1] != ".." and parts[count - 1] != ""
+            var kept = List[Text]()
+            for earlier in parts
+                if size(kept) < count - 1
+                    set kept = append(kept, earlier)
+                end
+            end
+            set parts = kept
+        else if part != "." and (part != "" or count == 0)
+            set parts = append(parts, part)
+        end
+    end
+    => joinText(parts, "/")
+end
+
+# A normal path as seen from a normal directory.
+unit Relative
+    path: Text
+    directory: Text
+    out Text
+    if directory == ""
+        => path
+    end
+    let from = splitText(directory, "/")
+    let parts = splitText(path, "/")
+    var same = 0
+    while same < size(from) and same < size(parts) and from[same] == parts[same]
+        set same = same + 1
+    end
+    var result = List[Text]()
+    var index = same
+    while index < size(from)
+        set result = append(result, "..")
+        set index = index + 1
+    end
+    set index = same
+    while index < size(parts)
+        set result = append(result, parts[index])
+        set index = index + 1
+    end
+    => joinText(result, "/")
+end
+
+# The name of a file in contexts. The library is called std wherever it is.
+unit DisplayName
+    path: Text
+    places: Places
+    out Text
+    let shown = Relative(path, places.root)
+    if text.StartsWith(shown, "..") and places.library != "" and text.StartsWith(path, places.library + "/")
+        => "std/" + text.Slice(path, size(places.library) + 1, size(path))
+    end
+    => shown
+end
+
+# Where an import leads. A std folder beside the importing file comes before the library.
+unit Find
+    from: Text
+    target: Text
+    places: Places
+    uses files
+    out Text
+    let local = Normal(fs.JoinPath(fs.Parent(from), target))
+    if places.library == "" or not text.StartsWith(target, "std/") or fs.Exists(local)
+        => local
+    end
+    let library = Normal(places.library + "/" + text.Slice(target, 4, size(target)))
+    if fs.Exists(library)
+        => library
+    end
+    => local
+end
+
+record Importing
+    alias: Text
+    target: Text
+    problem: Text
+end
+
+# Reads import "file" as name.
+unit ReadImport
+    code: Text
+    out Importing
+    let rest = statements.After(code, 7)
+    if not text.StartsWith(rest, "\"")
+        => Importing("", "", "expected import \"file\" as name")
+    end
+    let inside = text.Slice(rest, 1, size(rest))
+    let stop = text.IndexOf(inside, "\"")
+    if stop < 0
+        => Importing("", "", "invalid import path")
+    end
+    let target = text.Slice(inside, 0, stop)
+    let tail = statements.After(inside, stop + 1)
+    if target == "" or text.StartsWith(target, "/") or not text.StartsWith(tail, "as ")
+        => Importing("", "", "expected relative import and alias")
+    end
+    let alias = statements.After(tail, 3)
+    if statements.NameProblem(alias) != "" or text.StartsWith(alias, "__nave_m")
+        => Importing("", "", "invalid import alias " + alias)
+    end
+    => Importing(alias, target, "")
+end
+
+# A line without export before it, or the same line.
+unit Unexported
+    line: tokens.Line
+    out tokens.Line
+    if statements.Starts(line, "export")
+        => tokens.ReadLine(text.Slice(line.code, 7, size(line.code)))
+    end
+    => line
+end
+
+# Finds the imports and declarations of a file.
+unit ReadHeader
+    path: Text
+    id: Int
+    first: Int
+    source: List[Text]
+    places: Places
+    out Header
+    var lines = List[statements.Source]()
+    var imports = List[Import]()
+    var aliases = Map[Text, Int]()
+    var symbols = Map[Text, Text]()
+    var exports = Map[Text, Text]()
+    var tests = Map[Text, Int]()
+    var problems = List[Problem]()
+    var declared = false
+    var last = 0
+    var number = first
+    for raw in source
+        let whole = tokens.ReadLine(raw)
+        let line = Unexported(whole)
+        let exported = line.code != whole.code
+        let word = line.tokens[0].text
+        if line.code == ""
+            # Nothing to read.
+        else if not exported and statements.Starts(line, "import")
+            set last = number
+            if declared
+                set problems = append(problems, Problem(number, "imports must precede declarations"))
+            end
+            let read = ReadImport(line.code)
+            if read.problem != ""
+                set problems = append(problems, Problem(number, read.problem))
+            else if has(aliases, read.alias)
+                set problems = append(problems, Problem(number, "duplicate import " + read.alias))
+            else
+                set aliases = put(aliases, read.alias, number)
+                set imports = append(imports, Import(read.alias, read.target, number))
+            end
+        else
+            set lines = append(lines, statements.Source(number, line, ""))
+            if (word == "unit" or word == "record") and statements.Starts(line, word)
+                set declared = true
+                let name = statements.After(line.code, size(word))
+                if statements.NameProblem(name) != "" or text.StartsWith(name, "__nave_m")
+                    var message = "invalid declaration name " + name
+                    if word == "unit" and text.Contains(name, "(")
+                        set message = "write only the name here, then a line for each input and one for out"
+                    end
+                    set problems = append(problems, Problem(number, message))
+                else if has(symbols, name)
+                    set problems = append(problems, Problem(number, "duplicate name " + name))
+                else
+                    var full = name
+                    if id > 0
+                        set full = "__nave_m" + toText(id) + "_" + name
+                    end
+                    set symbols = put(symbols, name, full)
+                    if exported
+                        set exports = put(exports, name, full)
+                    end
+                end
+            else if exported
+                set problems = append(problems, Problem(number, "export requires a unit or record"))
+            else if text.StartsWith(line.code, "test \"")
+                set declared = true
+                if has(tests, line.code)
+                    set problems = append(problems, Problem(number, "duplicate " + line.code))
+                end
+                set tests = put(tests, line.code, number)
+            end
+        end
+        set number = number + 1
+    end
+    for item in imports
+        if has(symbols, item.alias)
+            set problems = append(problems, Problem(item.line, "import alias conflicts with declaration " + item.alias))
+        end
+    end
+    let file = File(path, DisplayName(path, places), first, last, source, lines, Map[Text, Int](), Map[Text, Int](), symbols, exports)
+    => Header(file, imports, problems)
+end
+
+# The lines of a file, which can start with a byte order mark.
+unit SourceLines
+    content: Text
+    out List[Text]
+    let mark = encoding.FromCodePoints([65279])
+    var lines = splitText(content, "\n")
+    if text.StartsWith(content, mark.value)
+        set lines = splitText(text.Slice(content, 1, size(content)), "\n")
+    end
+    if lines[size(lines) - 1] == ""
+        => items.Slice(lines, 0, size(lines) - 1)
+    end
+    => lines
+end
+
+# Loads a file and then those that it imports.
+unit Reach
+    state: Loaded
+    path: Text
+    places: Places
+    uses files
+    out Reached
+    if has(state.ids, path)
+        let known = state.ids[path]
+        if get(state.open, known, 0) == 1
+            => Reached(state, 0 - 1, "import cycle involving " + Relative(path, places.root))
+        end
+        => Reached(state, known, "")
+    else if fs.IsDirectory(path)
+        => Reached(state, 0 - 1, path + " is a directory, give the file that has the Main unit")
+    end
+    let read = fs.Read(path)
+    if not read.ok
+        => Reached(state, 0 - 1, "cannot read module " + path)
+    end
+    let id = size(state.ids)
+    let header = ReadHeader(path, id, state.rows + 1, SourceLines(read.value), places)
+    var problems = state.problems
+    for problem in header.problems
+        set problems = append(problems, problem)
+    end
+    let rows = state.rows + size(header.file.source)
+    var now = Loaded(put(state.files, id, header.file), put(state.ids, path, id), put(state.open, id, 1), rows, problems)
+    var imports = Map[Text, Int]()
+    var failed = Map[Text, Int]()
+    for item in header.imports
+        let target = Find(path, item.target, places)
+        let child = Reach(now, target, places)
+        set now = child.state
+        if child.message == ""
+            set imports = put(imports, item.alias, child.id)
+        else
+            set failed = put(failed, item.alias, item.line)
+            set now = Loaded(now, problems: append(now.problems, Problem(item.line, child.message)))
+        end
+    end
+    let file = File(header.file, imports: imports, failed: failed)
+    => Reached(Loaded(now, files: put(now.files, id, file), open: put(now.open, id, 0)), id, "")
+end
+
+export record ResultLoaded
+    ok: Bool
+    value: Loaded
+    error: Text
+end
+
+# Fails when the file itself cannot be read. Everything else is in the problems.
+export unit Load
+    path: Text
+    library: Text
+    uses files
+    out ResultLoaded
+    let entry = Normal(path)
+    let places = Places(fs.Parent(entry), library: Normal(library))
+    let empty = Loaded(Map[Int, File](), Map[Text, Int](), Map[Int, Int](), 0, List[Problem]())
+    let reached = Reach(empty, entry, places)
+    if reached.message != ""
+        => fail reached.message
+    end
+    => reached.state
+end

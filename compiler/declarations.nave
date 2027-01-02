@@ -1,0 +1,579 @@
+# Parses the units, records and tests of a file.
+import "std/collections.nave" as items
+import "std/text.nave" as text
+import "files.nave" as files
+import "statements.nave" as statements
+import "tokens.nave" as tokens
+
+export record Field
+    name: Text
+    type: Text
+end
+
+# A record of the program. stop is the line of its end, or the last one that belongs to it.
+export record Record
+    name: Text
+    line: Int
+    stop: Int
+    fields: List[Field]
+end
+
+# What an external unit calls. library is nave for an operation of Nave itself.
+export record External
+    library: Text
+    kind: Text
+    symbol: Text
+end
+
+# test is the title of a test, in quotes, and the name of a test is empty.
+# When cut is true, a mistake kept the rest of the unit from being read.
+export record Unit
+    name: Text
+    test: Text
+    line: Int
+    stop: Int
+    inputs: List[Field]
+    effects: List[Text]
+    output: Text
+    external: List[External]
+    body: List[statements.Statement]
+    cut: Bool
+end
+
+export record Tree
+    units: List[Unit]
+    records: List[Record]
+    problems: List[files.Problem]
+end
+
+# A declaration, of which one list has one element, or none has when its first line is wrong.
+# at is the place after it. When message is not empty, the lines after it could not be read.
+record Part
+    units: List[Unit]
+    records: List[Record]
+    at: Int
+    line: Int
+    message: Text
+end
+
+# The start of a declaration. name and full are empty when the name cannot be used.
+record Named
+    name: Text
+    full: Text
+    message: Text
+end
+
+record Uses
+    names: List[Text]
+    nothing: Bool
+    message: Text
+end
+
+record Called
+    external: External
+    message: Text
+end
+
+unit Is
+    lines: List[statements.Source]
+    at: Int
+    word: Text
+    out Bool
+    => at < size(lines) and lines[at].line.code == word
+end
+
+unit IsElse
+    lines: List[statements.Source]
+    at: Int
+    out Bool
+    => at < size(lines) and (lines[at].line.code == "else" or statements.Starts(lines[at].line, "else"))
+end
+
+unit ReadName
+    file: files.File
+    line: tokens.Line
+    word: Text
+    seen: Map[Text, Int]
+    out Named
+    let name = statements.After(line.code, size(word))
+    let problem = statements.NameProblem(name)
+    if problem != ""
+        => Named("", "", problem)
+    else if has(seen, name) or not has(file.symbols, name)
+        => Named("", "", "duplicate name " + name)
+    end
+    => Named(name, file.symbols[name], "")
+end
+
+unit ReadRecord
+    file: files.File
+    at: Int
+    named: Named
+    out Part
+    let lines = file.lines
+    let start = lines[at].number
+    var fields = List[Field]()
+    var names = Map[Text, Int]()
+    var next = at + 1
+    while not statements.IsBoundary(lines, next) and not Is(lines, next, "end")
+        let source = lines[next]
+        let colon = text.IndexOf(source.line.code, ":")
+        let name = text.Trim(text.Slice(source.line.code, 0, colon))
+        var message = statements.NameProblem(name)
+        if colon < 0
+            set message = "expected field: Type"
+        else if message == "" and has(names, name)
+            set message = "duplicate field " + name
+        end
+        set next = next + 1
+        if message != ""
+            => Part(List[Unit](), [Record(named.full, start, source.number, fields)], next, source.number, message)
+        end
+        set names = put(names, name, next)
+        set fields = append(fields, Field(name, TypeOf(source, colon + 1)))
+    end
+    if not Is(lines, next, "end")
+        => Part(List[Unit](), [Record(named.full, start, lines[next - 1].number, fields)], next, start, "record " + named.name + " has no end")
+    end
+    let whole = Record(named.full, start, lines[next].number, fields)
+    if size(fields) == 0
+        => Part(List[Unit](), [whole], next + 1, start, "record needs at least one field")
+    end
+    => Part(List[Unit](), [whole], next + 1, 0, "")
+end
+
+# The type at a place in a line.
+unit TypeOf
+    source: statements.Source
+    at: Int
+    out Text
+    if source.type != ""
+        => source.type
+    end
+    => statements.After(source.line.code, at)
+end
+
+unit ReadUses
+    code: Text
+    out Uses
+    let known = ["console", "files", "network", "clock", "native"]
+    var given = List[Text]()
+    for part in splitText(text.Slice(code, 5, size(code)), ",")
+        let name = text.Trim(part)
+        if name != "nothing" and not items.Contains(known, name)
+            => Uses(given, false, "unknown capability " + name + ", expected console, files, network, clock or native")
+        else if items.Contains(given, name)
+            => Uses(given, false, "capability " + name + " is given twice")
+        end
+        set given = append(given, name)
+    end
+    if items.Contains(given, "nothing")
+        if size(given) > 1
+            => Uses(List[Text](), true, "uses nothing cannot name a capability")
+        end
+        => Uses(List[Text](), true, "")
+    end
+    var names = List[Text]()
+    for name in known
+        if items.Contains(given, name)
+            set names = append(names, name)
+        end
+    end
+    => Uses(names, false, "")
+end
+
+unit IsLibraryName
+    name: Text
+    out Bool
+    for character in splitText(name, "")
+        if not (tokens.IsLetter(character) or tokens.IsDigit(character) or text.Contains(".+-", character))
+            => false
+        end
+    end
+    => name != ""
+end
+
+# The output types that a kind of C result can become.
+unit KindTypes
+    kind: Text
+    out List[Text]
+    if kind == "int"
+        => ["Int", "Bool"]
+    else if kind == "unsigned" or kind == "long"
+        => ["Int"]
+    else if kind == "double"
+        => ["Decimal"]
+    else if kind == "text"
+        => ["Text"]
+    else if kind == "void"
+        => ["Bool"]
+    end
+    => []
+end
+
+unit ExternalProblem
+    external: External
+    inputs: List[Field]
+    output: Text
+    out Text
+    let types = KindTypes(external.kind)
+    if not IsLibraryName(external.library)
+        => "expected a library file name such as libm.so.6"
+    else if not tokens.IsName(external.symbol)
+        => "expected from \"library\" call KIND symbol"
+    else if size(types) == 0
+        => "unknown result kind " + external.kind + ", expected int, unsigned, long, double, text or void"
+    else if not items.Contains(types, output)
+        => "kind " + external.kind + " cannot give " + output
+    end
+    var decimals = 0
+    for input in inputs
+        if not items.Contains(["Int", "Decimal", "Bool", "Text"], input.type)
+            => "external unit inputs must be Int, Decimal, Bool or Text"
+        else if input.type == "Decimal"
+            set decimals = decimals + 1
+        end
+    end
+    if decimals > 8 or size(inputs) - decimals > 6
+        => "external units can have at most 8 Decimal and 6 other inputs"
+    end
+    => ""
+end
+
+# Reads from "nave" call OPERATION, or from "LIBRARY" call KIND SYMBOL.
+unit ReadExternal
+    code: Text
+    inputs: List[Field]
+    output: Text
+    out Called
+    let parts = splitText(statements.After(code, 5), "\"")
+    var words = List[Text]()
+    if size(parts) == 3 and parts[0] == ""
+        for word in splitText(parts[2], " ")
+            if word != ""
+                set words = append(words, word)
+            end
+        end
+    end
+    if size(words) < 2 or size(words) > 3 or words[0] != "call"
+        => Called(External("", "", ""), "expected from \"library\" call KIND symbol")
+    else if parts[1] == "nave"
+        if size(words) == 3
+            => Called(External("", "", ""), "expected from \"nave\" call operation")
+        end
+        => Called(External("nave", "", words[1]), "")
+    end
+    var symbol = ""
+    if size(words) == 3
+        set symbol = words[2]
+    end
+    let external = External(parts[1], words[1], symbol)
+    => Called(external, ExternalProblem(external, inputs, output))
+end
+
+unit Indent
+    file: files.File
+    line: Int
+    out Int
+    let raw = file.source[line - file.first]
+    => size(raw) - size(text.TrimStart(raw))
+end
+
+# The line of the first block whose end is indented less than its start, or 0.
+unit Unclosed
+    file: files.File
+    body: List[statements.Statement]
+    out Int
+    for statement in body
+        let yes = Unclosed(file, statement.yes)
+        if yes > 0
+            => yes
+        end
+        let no = Unclosed(file, statement.no)
+        if no > 0
+            => no
+        else if statement.stop > 0 and Indent(file, statement.stop) < Indent(file, statement.line)
+            => statement.line
+        end
+    end
+    => 0
+end
+
+# A unit or test whose statements start at a place. word is unit or test.
+unit ReadBody
+    file: files.File
+    at: Int
+    head: Unit
+    word: Text
+    out Part
+    let lines = file.lines
+    let scope = statements.Scope(lines, file.imports, word == "test")
+    let body = statements.Block(scope, at, 0)
+    let whole = Unit(head, body: body.statements)
+    if body.message != ""
+        => Part([whole], List[Record](), body.at, body.line, body.message)
+    end
+    => ReadEnd(file, body.at, whole, word)
+end
+
+# The end of a unit or test.
+unit ReadEnd
+    file: files.File
+    at: Int
+    whole: Unit
+    word: Text
+    out Part
+    var name = file.name
+    if word == "test"
+        set name = whole.test
+    else
+        set name = statements.After(file.lines[PlaceOf(file.lines, at, whole.line)].line.code, 5)
+    end
+    if Is(file.lines, at, "end")
+        let stop = file.lines[at].number
+        if word == "test" and size(whole.body) == 0
+            => Part([Unit(whole, stop: stop)], List[Record](), at + 1, whole.line, "test " + name + " has no line that must be true")
+        end
+        => Part([Unit(whole, stop: stop)], List[Record](), at + 1, 0, "")
+    else if IsElse(file.lines, at)
+        => Part([whole], List[Record](), at, file.lines[at].number, "else without a matching if")
+    end
+    let unclosed = Unclosed(file, whole.body)
+    if unclosed > 0
+        => Part([whole], List[Record](), at, unclosed, "this block seems to have no end, so " + word + " " + name + " is not closed")
+    end
+    => Part([whole], List[Record](), at, whole.line, word + " " + name + " has no end")
+end
+
+# The place of the line with a number, at or before a place.
+unit PlaceOf
+    lines: List[statements.Source]
+    at: Int
+    number: Int
+    out Int
+    var place = at - 1
+    while lines[place].number > number
+        set place = place - 1
+    end
+    => place
+end
+
+unit ReadTest
+    file: files.File
+    at: Int
+    out Part
+    let source = file.lines[at]
+    let title = statements.After(source.line.code, 5)
+    let head = Unit("", title, source.number, source.number, [], [], "Text", [], [], false)
+    if size(title) < 3 or text.IndexOf(text.Slice(title, 1, size(title)), "\"") != size(title) - 2
+        => Part([head], List[Record](), at + 1, source.number, "expected test \"name\"")
+    end
+    => ReadBody(file, at + 1, head, "test")
+end
+
+# The message about the name of an input, or "".
+unit InputProblem
+    name: Text
+    file: files.File
+    names: Map[Text, Int]
+    out Text
+    if statements.NameProblem(name) != ""
+        => statements.NameProblem(name)
+    else if statements.AliasProblem(name, file.imports) != ""
+        => statements.AliasProblem(name, file.imports)
+    else if has(names, name)
+        => "duplicate input " + name
+    end
+    => ""
+end
+
+# Where the name of an input ends, or -1 when the line is none.
+unit InputColon
+    lines: List[statements.Source]
+    at: Int
+    out Int
+    if statements.IsBoundary(lines, at)
+        => 0 - 1
+    end
+    let code = lines[at].line.code
+    let colon = text.IndexOf(code, ":")
+    let open = text.IndexOf(code, "(")
+    if text.StartsWith(code, "=>") or open >= 0 and open < colon
+        => 0 - 1
+    end
+    => colon
+end
+
+unit ReadUnit
+    file: files.File
+    at: Int
+    named: Named
+    out Part
+    let lines = file.lines
+    let start = lines[at].number
+    let none = List[Record]()
+    var inputs = List[Field]()
+    var names = Map[Text, Int]()
+    var next = at + 1
+    var head = Unit(named.full, "", start, start, [], [], "", [], [], false)
+    var colon = InputColon(lines, next)
+    while colon >= 0
+        let name = text.Trim(text.Slice(lines[next].line.code, 0, colon))
+        let problem = InputProblem(name, file, names)
+        if problem != ""
+            => Part([Unit(head, inputs: inputs)], none, next + 1, lines[next].number, problem)
+        end
+        set names = put(names, name, next)
+        set inputs = append(inputs, Field(name, TypeOf(lines[next], colon + 1)))
+        set next = next + 1
+        set colon = InputColon(lines, next)
+    end
+    set head = Unit(head, inputs: inputs)
+    var effects = 0
+    var nothing = false
+    if not statements.IsBoundary(lines, next) and statements.Starts(lines[next].line, "uses")
+        set effects = lines[next].number
+        let given = ReadUses(lines[next].line.code)
+        if given.message != ""
+            => Part([head], none, next + 1, effects, given.message)
+        end
+        set head = Unit(head, effects: given.names)
+        set nothing = given.nothing
+        set next = next + 1
+    end
+    if statements.IsBoundary(lines, next) or not statements.Starts(lines[next].line, "out")
+        => Part([head], none, next, start, "unit " + named.name + " needs an out line with its output type after its inputs")
+    end
+    set head = Unit(head, output: TypeOf(lines[next], 4))
+    set next = next + 1
+    if not statements.IsBoundary(lines, next) and statements.Starts(lines[next].line, "from")
+        let line = lines[next].number
+        if effects == 0
+            => Part([head], none, next + 1, line, "an external unit must state its effects, add a uses line or uses nothing")
+        end
+        let called = ReadExternal(lines[next].line.code, inputs, head.output)
+        if called.message != ""
+            => Part([head], none, next + 1, line, called.message)
+        end
+        => ReadEnd(file, next + 1, Unit(head, external: [called.external]), "unit")
+    else if nothing
+        => Part([head], none, next, effects, "uses nothing is only for external units, leave it out")
+    end
+    => ReadBody(file, next, head, "unit")
+end
+
+# The message about a line that starts no declaration.
+unit Unexpected
+    code: Text
+    after: Bool
+    out Text
+    let message = "expected unit or record Name"
+    let word = splitText(code, " ")[0]
+    if items.Contains(["func", "fn", "def", "function", "fun", "sub", "proc"], word)
+        => message + ", use unit instead of " + word
+    else if items.Contains(["struct", "class", "type", "data"], word)
+        => message + ", use record instead of " + word
+    else if after
+        => message + ", check for an extra end above"
+    end
+    => message
+end
+
+# The mistakes in the form of statements.
+unit StatementProblems
+    body: List[statements.Statement]
+    found: List[files.Problem]
+    out List[files.Problem]
+    var problems = found
+    for statement in body
+        if statement.problem != ""
+            set problems = append(problems, files.Problem(statement.line, statement.problem))
+        end
+        if size(statement.yes) > 0
+            set problems = StatementProblems(statement.yes, problems)
+        end
+        if size(statement.no) > 0
+            set problems = StatementProblems(statement.no, problems)
+        end
+    end
+    => problems
+end
+
+# The unit that was read last, which has lines that could not be read.
+unit CutLast
+    units: List[Unit]
+    stop: Int
+    out List[Unit]
+    let count = size(units) - 1
+    => append(items.Slice(units, 0, count), Unit(units[count], stop: stop, cut: true))
+end
+
+# Reads the declarations of a file after those in tree. Gives a tree whose last unit belongs to lines that
+# start no declaration, if after is true.
+export record Parsed
+    tree: Tree
+    after: Bool
+end
+
+export unit ParseFile
+    file: files.File
+    before: Parsed
+    out Parsed
+    let lines = file.lines
+    var units = before.tree.units
+    var records = before.tree.records
+    var problems = before.tree.problems
+    var after = before.after
+    # Lines after a unit in another file do not belong to it.
+    var inside = false
+    var seen = Map[Text, Int]()
+    var at = 0
+    while at < size(lines)
+        let line = lines[at].line
+        let code = line.code
+        var part = Part([], [], at + 1, lines[at].number, "")
+        var unit_line = false
+        var record_line = false
+        if text.StartsWith(code, "test \"")
+            set unit_line = true
+            set part = ReadTest(file, at)
+        else if statements.Starts(line, "unit") or statements.Starts(line, "record")
+            set unit_line = line.tokens[0].text == "unit"
+            set record_line = not unit_line
+            let named = ReadName(file, line, line.tokens[0].text, seen)
+            if named.message != ""
+                set part = Part(part, message: named.message)
+            else if unit_line
+                set part = ReadUnit(file, at, named)
+            else
+                set part = ReadRecord(file, at, named)
+            end
+            set seen = put(seen, named.name, at)
+        else
+            set part = Part(part, message: Unexpected(code, after))
+        end
+        for one in part.units
+            set units = append(units, one)
+            set problems = StatementProblems(one.body, problems)
+        end
+        for one in part.records
+            set records = append(records, one)
+        end
+        set at = part.at
+        if part.message == ""
+            set after = unit_line
+        else
+            # Continue at the next declaration. The lines up to there belong to the unit with the mistake.
+            set problems = append(problems, files.Problem(part.line, part.message))
+            while not statements.IsBoundary(lines, at)
+                set at = at + 1
+            end
+            set after = size(part.units) > 0 or not unit_line and not record_line and after and inside
+            if after
+                set units = CutLast(units, lines[at - 1].number)
+            end
+        end
+        set inside = after
+    end
+    => Parsed(Tree(units, records, problems), after)
+end

@@ -50,11 +50,33 @@ nave build examples/order.nave --backend native -o order
 
 ## Implementation
 
-`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/corrections.hpp` finds the [corrections](#corrections) for mistakes, `src/edit.hpp` makes the changes of `nave edit`, and `src/tests.hpp` runs tests. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets, TLS through OpenSSL and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
+`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/corrections.hpp` finds the [corrections](#corrections) for mistakes, `src/edit.hpp` makes the changes of `nave edit`, `src/tests.hpp` runs tests, and `src/syntax.hpp` prints trees for the [compiler in Nave](#the-compiler-in-nave). `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets, TLS through OpenSSL and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
 
 Direct executables report exhausted stack space as `nave: stack overflow` on standard error and exit with status 1. A signal handler installed at startup detects the fault, so calls carry no extra check. The available depth depends on the operating system's stack limit and the size of each call frame. A unit that directly returns a call to itself does not consume stack on either backend. The C backend does not provide the diagnostic, and the depth of its other recursion depends on the C compiler's optimizations.
 
 The optional Python reference in `nave/` covers the original v0.1 subset and does not implement v0.3. Other operating systems and architectures currently require the C backend. Direct executables do not require a C compiler, though the compiler itself is built with C++17.
+
+## The compiler in Nave
+
+Nave is being moved to a compiler that is written in Nave, one part at a time. The C++ compiler stays the one to use until the new one passes every test. The first part is done: it loads a program with its imports, finds what each name stands for and parses units, records, tests, statements and expressions.
+
+| File in `compiler/` | Work |
+| --- | --- |
+| `tokens.nave` | Splits a line into names, numbers, texts and signs. |
+| `expressions.nave` | Parses tokens into a tree. |
+| `statements.nave` | Parses the blocks of a unit, and explains statements of other languages. |
+| `files.nave` | Loads the files and finds their declarations and imports. |
+| `names.nave` | Gives types and calls the names that the whole program uses. |
+| `declarations.nave` | Parses units, records and tests. |
+| `main.nave` | Prints how a program was read. |
+
+```sh
+build/nave run compiler/main.nave --allow files examples/order.nave std
+```
+
+It checks the form of a program, not its types, and it makes no executable yet. Its messages have no corrections.
+
+`nave syntax FILE` prints the same from the C++ compiler. It is only for this comparison, which `tests/nave_parser.py` makes for every program in the repository and for 600 with random damage. Set `NAVE_PARSER_DAMAGED` and `NAVE_PARSER_FIRST` to try more programs or others. Trees and messages must be the same. Differences remain in files that are not valid UTF-8, which the new parser refuses as a whole, and in a few messages about a type that has other words in it. The table of [runtime operations](interoperability.md#runtime-operations) is not checked yet. See the [measurements](../benchmarks/README.md#the-parser-in-nave).
 
 ## Corrections
 

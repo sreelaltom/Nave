@@ -1,0 +1,384 @@
+# Finds the declarations that the names in a file stand for.
+import "std/collections.nave" as items
+import "std/fs.nave" as fs
+import "std/text.nave" as text
+import "files.nave" as files
+import "statements.nave" as statements
+import "tokens.nave" as tokens
+
+# full is the name in the whole program. Without one, it is the name as written, and problem says why.
+# The problem has an empty message when it was already reported.
+record Found
+    full: Text
+    declared: Bool
+    problems: List[files.Problem]
+end
+
+record Read
+    tokens: List[tokens.Token]
+    at: Int
+    problems: List[files.Problem]
+end
+
+export record Lines
+    lines: List[statements.Source]
+    problems: List[files.Problem]
+end
+
+unit Known
+    full: Text
+    out Found
+    => Found(full, true, List[files.Problem]())
+end
+
+unit Unknown
+    name: Text
+    line: Int
+    message: Text
+    out Found
+    => Found(name, false, [files.Problem(line, message)])
+end
+
+# The small letters and digits of a name, for comparing names.
+unit Plain
+    name: Text
+    out List[Text]
+    let capitals = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    var result = List[Text]()
+    for character in splitText(name, "")
+        let place = text.IndexOf(capitals, character)
+        if place >= 0
+            set result = append(result, text.Slice("abcdefghijklmnopqrstuvwxyz", place, 1))
+        else if character != "_"
+            set result = append(result, character)
+        end
+    end
+    => result
+end
+
+unit Least
+    first: Int
+    second: Int
+    out Int
+    if second < first
+        => second
+    end
+    => first
+end
+
+# The changes between two names, counting neighbours in the wrong order once.
+unit Distance
+    first: List[Text]
+    second: List[Text]
+    out Int
+    var before = List[Int]()
+    var row = items.RangeInt(0, size(second) + 1)
+    for i in items.RangeInt(0, size(first))
+        var next = [i + 1]
+        for j in items.RangeInt(0, size(second))
+            var changed = row[j]
+            if first[i] != second[j]
+                set changed = changed + 1
+            end
+            var least = Least(Least(row[j + 1] + 1, next[j] + 1), changed)
+            if i > 0 and j > 0 and first[i] == second[j - 1] and first[i - 1] == second[j]
+                set least = Least(least, before[j - 1] + 1)
+            end
+            set next = append(next, least)
+        end
+        set before = row
+        set row = next
+    end
+    => row[size(second)]
+end
+
+# The one name that was probably meant, or "". Case and _ do not count.
+export unit Closest
+    name: Text
+    names: List[Text]
+    out Text
+    let wanted = Plain(name)
+    # One more than allowed.
+    var best = 3
+    if size(wanted) < 4
+        set best = 1
+    else if size(wanted) < 8
+        set best = 2
+    end
+    var found = ""
+    var tied = false
+    for item in names
+        let now = Distance(wanted, Plain(item))
+        if now < best
+            set best = now
+            set found = item
+            set tied = false
+        else if now == best and found != "" and item != found
+            set tied = true
+        end
+    end
+    if tied
+        => ""
+    end
+    => found
+end
+
+# The message about a member that a file does not export.
+unit NotExported
+    alias: Text
+    member: Text
+    exports: List[Text]
+    out Text
+    let message = "module " + alias + " does not export " + member
+    var near = Closest(member, exports)
+    # One unit for every type stands in for SliceText and its like.
+    for type in ["Int", "Text", "Decimal", "Bool"]
+        let general = text.Slice(member, 0, size(member) - size(type))
+        if text.EndsWith(member, type) and items.Contains(exports, general)
+            set near = general
+        end
+    end
+    if near != ""
+        => message + ", use " + alias + "." + near
+    end
+    # Sort could be SortInt, SortText or SortBy.
+    var longer = List[Text]()
+    for name in items.SortText(exports)
+        if text.StartsWith(name, member)
+            set longer = append(longer, alias + "." + name)
+        end
+    end
+    if size(longer) > 0
+        => message + ", use " + joinText(longer, " or ")
+    end
+    => message
+end
+
+# Asks for an import when a name is used like a module and there is such a file.
+unit Unimported
+    file: files.File
+    alias: Text
+    name: Text
+    library: Text
+    line: Int
+    uses files
+    out Found
+    var target = ""
+    var short = alias
+    if text.StartsWith(alias, "std_")
+        set short = text.Slice(alias, 4, size(alias))
+    end
+    let inside = library != "" and fs.Exists(library + "/" + short + ".nave")
+    let beside = fs.Exists(fs.JoinPath(fs.Parent(file.path), alias + ".nave"))
+    if inside
+        set target = "std/" + short + ".nave"
+    else if beside
+        set target = alias + ".nave"
+    end
+    if target == ""
+        => Unknown(name, line, "unknown import " + alias)
+    end
+    var place = file.first
+    if file.last > 0
+        set place = file.last
+    end
+    => Unknown(name, place, alias + " is not imported, add import \"" + target + "\" as " + alias)
+end
+
+# The declaration of a name such as Total or pricing.Total.
+unit Resolve
+    program: files.Loaded
+    id: Int
+    name: Text
+    library: Text
+    line: Int
+    uses files
+    out Found
+    let file = program.files[id]
+    if text.StartsWith(name, "__nave_m")
+        => Unknown(name, line, "reserved module name " + name)
+    end
+    let dot = text.IndexOf(name, ".")
+    if dot < 0
+        if has(file.symbols, name)
+            => Known(file.symbols[name])
+        end
+        => Found(name, false, List[files.Problem]())
+    end
+    let alias = text.Slice(name, 0, dot)
+    let member = text.Slice(name, dot + 1, size(name))
+    if has(file.failed, alias)
+        => Found(name, false, List[files.Problem]())
+    else if not has(file.imports, alias)
+        => Unimported(file, alias, name, library, line)
+    end
+    let exports = program.files[file.imports[alias]].exports
+    if has(exports, member)
+        => Known(exports[member])
+    end
+    => Unknown(name, line, NotExported(alias, member, keys(exports)))
+end
+
+# The type in a line such as name: Type.
+unit TypeName
+    program: files.Loaded
+    id: Int
+    type: Text
+    library: Text
+    line: Int
+    uses files
+    out Found
+    let count = size(type)
+    if count > 6 and text.StartsWith(type, "List[") and text.EndsWith(type, "]")
+        let element = TypeName(program, id, text.Slice(type, 5, count - 6), library, line)
+        => Found(element, full: "List[" + element.full + "]")
+    else if text.StartsWith(type, "Map[") and text.EndsWith(type, "]")
+        let comma = text.IndexOf(type, ",")
+        if comma < 0
+            => Unknown(type, line, "a map needs the types of its keys and values, as in Map[Text, Int]")
+        end
+        let key = TypeName(program, id, text.Trim(text.Slice(type, 4, comma - 4)), library, line)
+        let value = TypeName(program, id, text.Trim(text.Slice(type, comma + 1, count - comma - 2)), library, line)
+        => Found("Map[" + key.full + ", " + value.full + "]", true, items.Concat(key.problems, value.problems))
+    end
+    => Resolve(program, id, type, library, line)
+end
+
+# The place after the bracket that closes the one at a place, or -1.
+unit Closing
+    given: List[tokens.Token]
+    at: Int
+    out Int
+    var depth = 1
+    var next = at + 1
+    while next < size(given)
+        if given[next].text == "["
+            set depth = depth + 1
+        else if given[next].text == "]"
+            set depth = depth - 1
+        end
+        set next = next + 1
+        if depth == 0
+            => next
+        end
+    end
+    => 0 - 1
+end
+
+unit HasComma
+    given: List[tokens.Token]
+    from: Int
+    stop: Int
+    out Bool
+    var at = from
+    while at < stop
+        if given[at].text == ","
+            => true
+        end
+        set at = at + 1
+    end
+    => false
+end
+
+# Gives a line the full names of the declarations that it uses. Only the names of types and calls have one.
+# A name such as pricing.Total becomes one token.
+unit ResolveTokens
+    program: files.Loaded
+    id: Int
+    line: tokens.Line
+    library: Text
+    number: Int
+    uses files
+    out Read
+    let file = program.files[id]
+    let given = line.tokens
+    var result = List[tokens.Token]()
+    var problems = List[files.Problem]()
+    var at = 0
+    var typed = 0
+    while at < size(given)
+        let token = given[at]
+        var next = at + 1
+        var whole = token
+        if token.kind == "name" and not (at > 0 and given[at - 1].text == "." and given[at - 1].at == token.at - 1)
+            let imported = token.after == "." and given[next].text == "." and (has(file.imports, token.text) or has(file.failed, token.text))
+            if (token.text == "List" or token.text == "Map") and token.after == "["
+                let stop = Closing(given, next)
+                if stop < 0
+                    => Read(given, 0, [files.Problem(number, "unterminated " + token.text + " type")])
+                else if token.text == "Map" and not HasComma(given, next, stop)
+                    => Read(given, 0, [files.Problem(number, "a map needs the types of its keys and values, as in Map[Text, Int]")])
+                else if stop > typed
+                    set typed = stop
+                end
+            else if imported and (given[next].after == "" or given[next + 1].kind != "name" or given[next + 1].at != given[next].at + 1)
+                => Read(given, 0, [files.Problem(number, "expected imported name")])
+            else if imported or given[next].text == "(" or at < typed
+                var name = token.text
+                var last = token
+                if imported or at < typed and token.after == "." and given[next + 1].kind == "name"
+                    set last = given[next + 1]
+                    set name = name + "." + last.text
+                    set next = next + 2
+                end
+                let found = Resolve(program, id, name, library, number)
+                for problem in found.problems
+                    set problems = append(problems, problem)
+                end
+                if found.declared
+                    set whole = tokens.Token("name", name, token.at, last.after, found.full, true)
+                else
+                    set next = at + 1
+                end
+            end
+        end
+        set result = append(result, whole)
+        set at = next
+    end
+    => Read(result, 0, problems)
+end
+
+# True for a line such as name: Type. A colon inside an expression names an argument instead.
+unit IsTyped
+    line: tokens.Line
+    out Bool
+    => line.tokens[0].kind == "name" and line.tokens[1].text == ":" and not text.Contains(line.code, "\"")
+end
+
+# The lines of a file with the full names of the declarations.
+export unit ResolveLines
+    program: files.Loaded
+    id: Int
+    library: Text
+    uses files
+    out Lines
+    var lines = List[statements.Source]()
+    var problems = List[files.Problem]()
+    for source in program.files[id].lines
+        let line = source.line
+        let word = line.tokens[0].text
+        var now = source
+        if text.StartsWith(line.code, "test \"") or (word == "unit" or word == "record") and statements.Starts(line, word)
+            # Its name was read with the file.
+        else if IsTyped(line) or statements.Starts(line, "out")
+            var start = "out "
+            var written = statements.After(line.code, 4)
+            if IsTyped(line)
+                set start = word + ": "
+                set written = statements.After(line.code, line.tokens[1].at + 1)
+            end
+            let type = TypeName(program, id, written, library, source.number)
+            set problems = items.Concat(problems, type.problems)
+            set now = statements.Source(source, type: type.full)
+            if line.code != start + written
+                set now = statements.Source(now, line: tokens.ReadLine(start + written))
+            end
+        else
+            let read = ResolveTokens(program, id, line, library, source.number)
+            set problems = items.Concat(problems, read.problems)
+            set now = statements.Source(source, line: tokens.Line(line, tokens: read.tokens))
+        end
+        set lines = append(lines, now)
+    end
+    => Lines(lines, problems)
+end

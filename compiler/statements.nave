@@ -1,0 +1,612 @@
+# Parses the statements of a unit or test, and explains those that are wrong.
+import "std/collections.nave" as items
+import "std/text.nave" as text
+import "expressions.nave" as expressions
+import "tokens.nave" as tokens
+
+# A line with its number in the whole program. In a line such as name: Type or out Type, type is the type
+# in the names of the whole program.
+export record Source
+    number: Int
+    line: tokens.Line
+    type: Text
+end
+
+# kind is let, var, set, do, return, if, for, while or check, a line of a test that must be true.
+# stop is the line of its end, or 0. problem is a mistake in the form of the statement, which keeps its
+# expression from being read, and mistake is one in the expression.
+export record Statement
+    kind: Text
+    name: Text
+    expression: expressions.Expression
+    line: Int
+    stop: Int
+    yes: List[Statement]
+    no: List[Statement]
+    problem: Text
+    mistake: Text
+end
+
+# The lines of a file, and the names of its imports.
+export record Scope
+    lines: List[Source]
+    aliases: Map[Text, Int]
+    test: Bool
+end
+
+# at is the place of the line after the statements. When message is not empty, the lines after it could not
+# be read, and line has the mistake.
+export record Body
+    statements: List[Statement]
+    at: Int
+    line: Int
+    message: Text
+end
+
+export unit Starts
+    line: tokens.Line
+    word: Text
+    out Bool
+    let first = line.tokens[0]
+    => first.text == word and first.after == " " and line.tokens[1].kind != "end"
+end
+
+unit Is
+    scope: Scope
+    at: Int
+    word: Text
+    out Bool
+    => at < size(scope.lines) and scope.lines[at].line.code == word
+end
+
+unit IsElse
+    scope: Scope
+    at: Int
+    out Bool
+    => at < size(scope.lines) and (scope.lines[at].line.code == "else" or Starts(scope.lines[at].line, "else"))
+end
+
+# True where a declaration or file ends, whether or not its end was written.
+export unit IsBoundary
+    lines: List[Source]
+    at: Int
+    out Bool
+    if at >= size(lines)
+        => true
+    end
+    let word = lines[at].line.tokens[0].text
+    if word == "unit" or word == "record"
+        => Starts(lines[at].line, word)
+    end
+    => word == "test" and text.StartsWith(lines[at].line.code, "test \"")
+end
+
+# The letters, digits and _ at the start.
+export unit LeadingName
+    code: Text
+    out Text
+    var count = 0
+    for character in splitText(code, "")
+        if not (tokens.IsLetter(character) or tokens.IsDigit(character))
+            => text.Slice(code, 0, count)
+        end
+        set count = count + 1
+    end
+    => code
+end
+
+# The word that a line starts with, which can be a name such as pricing.Total.
+unit FirstWord
+    line: tokens.Line
+    out Text
+    if line.tokens[0].declared
+        => line.tokens[0].text
+    end
+    => LeadingName(line.code)
+end
+
+export unit After
+    code: Text
+    at: Int
+    out Text
+    => text.Trim(text.Slice(code, at, size(code)))
+end
+
+# The tokens from a place in the line on.
+unit TokensFrom
+    line: tokens.Line
+    at: Int
+    out List[tokens.Token]
+    var index = 0
+    while line.tokens[index].at < at and line.tokens[index].kind != "end"
+        set index = index + 1
+    end
+    if index > 0 and line.tokens[index - 1].at + size(line.tokens[index - 1].text) > at
+        => tokens.ReadLine(text.Slice(line.code, at, size(line.code))).tokens
+    end
+    => items.Slice(line.tokens, index, size(line.tokens))
+end
+
+# Statements are single lines, so an open bracket is a mistake on this line.
+unit BracketProblem
+    given: List[tokens.Token]
+    out Text
+    var open = ""
+    for token in given
+        if token.text == "("
+            set open = ")" + open
+        else if token.text == "["
+            set open = "]" + open
+        else if open != "" and token.text == text.Slice(open, 0, 1)
+            set open = text.Slice(open, 1, size(open))
+        end
+    end
+    if open == ""
+        => ""
+    end
+    => "missing " + text.Slice(open, 0, 1) + ", a statement must fit on one line"
+end
+
+# Where a line has = or an operator such as +=, outside texts and brackets, or -1.
+unit Assignment
+    line: tokens.Line
+    out Int
+    var depth = 0
+    var last = ""
+    var stop = 0
+    for token in line.tokens
+        if token.text == "(" or token.text == "["
+            set depth = depth + 1
+        else if token.text == ")" or token.text == "]"
+            set depth = depth - 1
+        else if depth == 0 and text.EndsWith(token.text, "=") and token.kind == "sign"
+            if token.text != "=" or token.after == ">"
+                => 0 - 1
+            else if stop == token.at and text.Contains("+-*/%", last)
+                => stop - 1
+            end
+            => token.at
+        end
+        set last = token.text
+        set stop = token.at + size(token.text)
+    end
+    => 0 - 1
+end
+
+# x -= a + b as set x = x - (a + b).
+unit Changed
+    code: Text
+    at: Int
+    out Text
+    if at < 0 or at + 2 >= size(code)
+        => ""
+    end
+    let target = text.Trim(text.Slice(code, 0, at))
+    let sign = text.Slice(code, at, 1)
+    var value = After(code, at + 2)
+    if sign != "+" and text.Contains(value, " ")
+        set value = "(" + value + ")"
+    end
+    => "set " + target + " = " + target + " " + sign + " " + value
+end
+
+# Without the signs that open or end a block or statement elsewhere.
+unit Plain
+    code: Text
+    out Text
+    if text.EndsWith(code, ":") or text.EndsWith(code, "{") or text.EndsWith(code, ";")
+        => Plain(text.Trim(text.Slice(code, 0, size(code) - 1)))
+    end
+    => code
+end
+
+unit IsOneOf
+    word: Text
+    words: Text
+    out Bool
+    => word != "" and text.Contains(" " + words + " ", " " + word + " ")
+end
+
+# Explains statements that other languages have and Nave does not.
+unit Unknown
+    line: tokens.Line
+    out Text
+    let code = line.code
+    let word = FirstWord(line)
+    let rest = After(code, size(word))
+    let first = text.Slice(rest, 0, 1)
+    let signs = text.Slice(rest, 0, 2)
+    let change = Assignment(line)
+    if text.StartsWith(code, "//") or text.StartsWith(code, "/*")
+        => "a comment starts with #"
+    else if word == "append" and text.Contains(rest, " ") and tokens.IsName(splitText(rest, " ")[0])
+        => "append gives a new list"
+    else if word == "const"
+        => "use let for a value that does not change"
+    else if (word == "print" or word == "println") and first == "("
+        => "import std/io.nave for io.WriteLine, or return the text from Main"
+    else if word != "" and IsOneOf(signs, "+= -= *= /=")
+        => "use " + Changed(code, change)
+    else if word != "" and (rest == "++" or rest == "--")
+        => "use set " + word + " = " + word + " " + first + " 1"
+    else if IsOneOf(word, "loop repeat until do")
+        => "use while and a condition, or for over a list"
+    else if IsOneOf(word, "break continue")
+        => "there is no " + word + ", use if, or return from a separate unit"
+    else if IsOneOf(word, "elif elseif elsif")
+        => "use else if instead of " + word
+    else if Plain(code) == "else"
+        => "write only else"
+    else if code == "}" or code == "};"
+        => "blocks close with end"
+    else if word == "return"
+        => "use => to return a value"
+    else if word == "fail"
+        => "use => fail to return a failure"
+    else if word == "import"
+        => "imports must precede declarations"
+    else if word == "uses"
+        => "uses must come after the inputs and before out"
+    else if word == "from"
+        => "a from line must be the only statement of a unit"
+    else if word != "" and first == "=" and signs != "=="
+        => "use let for a new value or set to change a var"
+    else if word != "" and first == "[" and change >= 0
+        => "an element cannot be changed, use put for a map, or build a new list with append"
+    else if word != "" and first == "." and change >= 0
+        => "a field cannot be changed, copy the record with set " + word + " = RecordName(" + word + ", field: value)"
+    else if word != "" and (first == "(" or first == ".")
+        => "the result of this expression is not used, start the line with let, set or =>"
+    end
+    => "expected let, var, set, do, for, if, or =>"
+end
+
+# The message about a name that cannot be used, or "".
+export unit NameProblem
+    name: Text
+    out Text
+    if not tokens.IsName(name) or tokens.IsReserved(name)
+        => "invalid or reserved name " + name
+    end
+    => ""
+end
+
+export unit AliasProblem
+    name: Text
+    aliases: Map[Text, Int]
+    out Text
+    if text.StartsWith(name, "__nave_m")
+        => "reserved module name " + name
+    else if has(aliases, name)
+        => "binding conflicts with import alias " + name
+    end
+    => ""
+end
+
+# The message about the name that let, var, set or for gives a value, or "".
+unit BoundProblem
+    header: Text
+    word: Text
+    out Text
+    let name = LeadingName(header)
+    let rest = After(header, size(name))
+    let first = text.Slice(rest, 0, 1)
+    if rest == ""
+        => NameProblem(name)
+    else if name == "mut" and word == "let"
+        => "use var for a value that changes"
+    else if word == "for" and first == ","
+        => "for takes one name, use RangeInt from std/collections.nave for positions"
+    else if word != "set" and first == ":"
+        => "types are inferred, so leave out " + rest
+    else if word == "set" and first == "["
+        => "an element cannot be changed, use set " + name + " = put(" + name + ", key, value) for a map, or build a new list with append"
+    else if word == "set" and first == "."
+        var field = After(rest, 1)
+        if not tokens.IsName(field)
+            set field = "field"
+        end
+        let shown = Ellipsis(field)
+        => "a field cannot be changed, copy the record instead: set " + name + " = RecordName(" + name + ", " + shown
+    else if word == "set" and IsOneOf(rest, "+ - * / %")
+        => "use set " + name + " = " + name + " " + rest + " ..."
+    end
+    => NameProblem(header)
+end
+
+unit Ellipsis
+    field: Text
+    out Text
+    => field + ": ...)"
+end
+
+unit NoExpression
+    out expressions.Expression
+    => expressions.Expression("", "", [], [])
+end
+
+# The place of a word after try that is not a field or the name of an argument, or -1.
+unit ElseAt
+    given: List[tokens.Token]
+    out Int
+    var index = 0
+    for token in given
+        if token.text == "else" and given[index + 1].text != ":" and (index == 0 or given[index - 1].text != ".")
+            => index
+        end
+        set index = index + 1
+    end
+    => 0 - 1
+end
+
+# The expression of a statement, which can start with try.
+unit ReadExpression
+    given: List[tokens.Token]
+    kind: Text
+    out expressions.ResultNode
+    if given[0].text != "try" or IsOneOf(kind, "if for while check")
+        => expressions.Parse(given, kind == "return")
+    else if kind == "return"
+        => fail "=> cannot use try, return the result itself or take its value with let first"
+    end
+    let split = ElseAt(given)
+    var call = items.Slice(given, 1, size(given))
+    if split >= 0
+        set call = append(items.Slice(given, 1, split - 1), given[size(given) - 1])
+        if given[split + 1].kind == "end"
+            => fail "else after try needs the value to return"
+        end
+    end
+    if size(call) == 1
+        => fail "try needs a call that can fail"
+    end
+    let read = try expressions.Parse(call, false)
+    if split < 0
+        => expressions.Node(expressions.Expression("try", "", [read.value], []), 0)
+    end
+    let other = try expressions.Parse(items.Slice(given, split + 1, size(given)), true)
+    => expressions.Node(expressions.Expression("try", "", [read.value, other.value], []), 0)
+end
+
+# A statement without the ones inside it.
+unit Single
+    kind: Text
+    name: Text
+    given: List[tokens.Token]
+    line: Int
+    problem: Text
+    out Statement
+    var wrong = problem
+    if wrong == ""
+        set wrong = BracketProblem(given)
+    end
+    if wrong != ""
+        => Statement(kind, name, NoExpression(), line, 0, [], [], wrong, "")
+    end
+    let read = ReadExpression(given, kind)
+    => Statement(kind, name, read.value.value, line, 0, [], [], "", read.error)
+end
+
+# let, var and set.
+unit Binding
+    source: Source
+    aliases: Map[Text, Int]
+    out Statement
+    let line = source.line
+    let word = line.tokens[0].text
+    let name = line.tokens[1].text
+    if line.tokens[1].kind == "name" and line.tokens[2].text == "=" and not tokens.IsReserved(name)
+        var problem = ""
+        if word != "set"
+            set problem = AliasProblem(name, aliases)
+        end
+        => Single(word, name, items.Slice(line.tokens, 3, size(line.tokens)), source.number, problem)
+    end
+    let found = text.IndexOf(text.Slice(line.code, 4, size(line.code)), "=")
+    if found < 0
+        let header = After(line.code, 4)
+        => Single(word, LeadingName(header), [], source.number, "expected " + word + " name = expression")
+    end
+    let header = text.Trim(text.Slice(line.code, 4, found))
+    var problem = BoundProblem(header, word)
+    if problem == "" and word != "set"
+        set problem = AliasProblem(header, aliases)
+    end
+    => Single(word, LeadingName(header), TokensFrom(line, found + 5), source.number, problem)
+end
+
+# The first line of a for.
+unit Loop
+    source: Source
+    aliases: Map[Text, Int]
+    out Statement
+    let code = source.line.code
+    let found = text.IndexOf(text.Slice(code, 4, size(code)), " in ")
+    if found < 0
+        => Single("for", LeadingName(After(code, 4)), [], source.number, "expected for name in expression")
+    end
+    let header = text.Trim(text.Slice(code, 4, found))
+    var problem = BoundProblem(header, "for")
+    if problem == ""
+        set problem = AliasProblem(header, aliases)
+    end
+    => Single("for", LeadingName(header), TokensFrom(source.line, found + 8), source.number, problem)
+end
+
+# Lines that go on with a statement above are part of its mistake. Gives the place after them.
+unit RestEnd
+    scope: Scope
+    at: Int
+    out Int
+    let line = scope.lines[at - 1].line
+    let code = line.code
+    if not (text.Contains("+-*/%,([", text.Slice(code, size(code) - 1, 1)) or text.EndsWith(code, " and") or text.EndsWith(code, " or") or BracketProblem(line.tokens) != "")
+        => at
+    end
+    var next = at
+    while not IsBoundary(scope.lines, next) and not text.StartsWith(scope.lines[next].line.code, "=>") and not IsOneOf(LeadingName(scope.lines[next].line.code), "let var set do for while if else end return")
+        set next = next + 1
+    end
+    => next
+end
+
+# In a test, a line that is no statement must be true.
+unit IsCheck
+    line: tokens.Line
+    out Bool
+    let first = line.tokens[0]
+    let word = FirstWord(line)
+    if IsOneOf(word, "end else elif elseif elsif return print println const break continue loop switch match unless until repeat try catch with do append") or Assignment(line) >= 0 or text.EndsWith(line.code, "{")
+        => false
+    end
+    => word != "" or text.StartsWith(line.code, "(") or text.StartsWith(line.code, "[") or text.StartsWith(line.code, "\"") or first.text == "-"
+end
+
+# A statement with the block after it, which needs an end.
+unit Opened
+    scope: Scope
+    at: Int
+    head: Statement
+    word: Text
+    depth: Int
+    out Body
+    let inner = Block(scope, at, depth + 1)
+    let whole = Statement(head, yes: inner.statements)
+    if inner.message != ""
+        => Body([whole], inner.at, inner.line, inner.message)
+    else if not Is(scope, inner.at, "end")
+        => Body([whole], inner.at, head.line, "this " + word + " has no end")
+    end
+    => Body([Statement(whole, stop: scope.lines[inner.at].number)], inner.at + 1, 0, "")
+end
+
+# An if whose condition is in given. An else-if chain nests in no and shares one end.
+unit Conditional
+    scope: Scope
+    at: Int
+    given: List[tokens.Token]
+    line: Int
+    depth: Int
+    out Body
+    let head = Single("if", "", given, line, "")
+    let yes = Block(scope, at, depth + 1)
+    let first = Statement(head, yes: yes.statements)
+    if yes.message != ""
+        => Body([first], yes.at, yes.line, yes.message)
+    end
+    var whole = first
+    var next = yes.at
+    if Is(scope, next, "else")
+        let no = Block(scope, next + 1, depth + 1)
+        set whole = Statement(first, no: no.statements)
+        set next = no.at
+        if no.message != ""
+            => Body([whole], next, no.line, no.message)
+        end
+    else if IsElse(scope, next)
+        let other = scope.lines[next]
+        if not (other.line.tokens[1].text == "if" and other.line.tokens[1].after == " ")
+            => Body([first], next + 1, other.number, "expected else or else if condition")
+        end
+        let no = Conditional(scope, next + 1, items.Slice(other.line.tokens, 2, size(other.line.tokens)), other.number, depth)
+        => Body([Statement(first, no: no.statements)], no.at, no.line, no.message)
+    end
+    if IsElse(scope, next)
+        => Body([whole], next, scope.lines[next].number, "the if already has an else")
+    else if not Is(scope, next, "end")
+        => Body([whole], next, line, "this if has no end")
+    end
+    => Body([Statement(whole, stop: scope.lines[next].number)], next + 1, 0, "")
+end
+
+# A line that is no statement of Nave.
+unit Foreign
+    scope: Scope
+    at: Int
+    depth: Int
+    out Body
+    let source = scope.lines[at]
+    let code = source.line.code
+    let word = FirstWord(source.line)
+    let rest = After(code, size(word))
+    let problem = Unknown(source.line)
+    # Lines that end or go on with a block leave the ones after them unclear.
+    if text.StartsWith(code, "}") or IsOneOf(word, "elif elseif elsif end else")
+        => Body([], at + 1, source.number, problem)
+    end
+    var kind = "var"
+    if word == "return"
+        set kind = "return"
+    end
+    let assigns = text.StartsWith(rest, "=")
+    var name = ""
+    if assigns and not text.StartsWith(rest, "==")
+        set name = word
+    end
+    let head = Single(kind, name, [], source.number, problem)
+    if IsOneOf(word, "loop switch match unless until repeat try catch with") and not assigns and not text.StartsWith(rest, "(")
+        => Opened(scope, at + 1, head, word, depth)
+    end
+    => Body([head], at + 1, 0, "")
+end
+
+# The statement at a place, with those inside it.
+unit StatementAt
+    scope: Scope
+    at: Int
+    depth: Int
+    out Body
+    let source = scope.lines[at]
+    let given = source.line.tokens
+    let word = given[0].text
+    let next = at + 1
+    if given[0].after == " " and given[1].kind != "end"
+        if word == "let" or word == "var" or word == "set"
+            => Body([Binding(source, scope.aliases)], RestEnd(scope, next), 0, "")
+        else if word == "if"
+            => Conditional(scope, next, items.Slice(given, 1, size(given)), source.number, depth)
+        else if word == "for"
+            => Opened(scope, next, Loop(source, scope.aliases), word, depth)
+        else if word == "while"
+            => Opened(scope, next, Single(word, "", items.Slice(given, 1, size(given)), source.number, ""), word, depth)
+        end
+    end
+    let returns = text.StartsWith(source.line.code, "=>")
+    if scope.test
+        if returns
+            => Body([], next, source.number, "a test returns nothing, write a line that must be true, such as Total(2) == 10")
+        else if IsCheck(source.line)
+            => Body([Single("check", "", given, source.number, "")], next, 0, "")
+        end
+    end
+    if returns
+        => Body([Single("return", "", TokensFrom(source.line, 2), source.number, "")], RestEnd(scope, next), 0, "")
+    else if word == "do" and given[0].after == " " and given[1].kind != "end"
+        => Body([Single("do", "", items.Slice(given, 1, size(given)), source.number, "")], RestEnd(scope, next), 0, "")
+    end
+    => Foreign(scope, at, depth)
+end
+
+# The statements up to an end, an else or the end of the declaration.
+export unit Block
+    scope: Scope
+    start: Int
+    depth: Int
+    out Body
+    var statements = List[Statement]()
+    var at = start
+    if depth >= 1000
+        => Body(statements, at, scope.lines[at - 1].number, "blocks are nested too deeply, move some into another unit")
+    end
+    while not IsBoundary(scope.lines, at) and not Is(scope, at, "end") and not IsElse(scope, at)
+        let part = StatementAt(scope, at, depth)
+        for statement in part.statements
+            set statements = append(statements, statement)
+        end
+        if part.message != ""
+            => Body(statements, part.at, part.line, part.message)
+        end
+        set at = part.at
+    end
+    => Body(statements, at, 0, "")
+end
