@@ -36,11 +36,15 @@
     }
     void print_type(const string &t, const Program &p) {
         label("runtime:print:" + t);
-        if (t == "Int" || t == "Decimal" || t == "Text") {
-            if (t == "Decimal") b({0x66,0x48,0x0f,0x6e,0xc0});
-            else b({0x48,0x89,0xc6}); // second printf argument
-            text_address(t == "Int" ? "%lld" : t == "Decimal" ? "%.17g" : "%s");
-            b({0x48,0x89,0xc7,0xb8}); number(t == "Decimal" ? 1 : 0,4);
+        if (t == "Decimal") {
+            b({0x50,0x48,0x89,0xe7}); call("runtime:decimal_text"); // the operation reads the number from the stack
+            adjust_stack(8); call("runtime:print:Text"); b({0xc3});
+            return;
+        }
+        if (t == "Int" || t == "Text") {
+            b({0x48,0x89,0xc6}); // second printf argument
+            text_address(t == "Int" ? "%lld" : "%s");
+            b({0x48,0x89,0xc7,0xb8}); number(0,4);
             call("runtime:printf"); b({0xc3});
             return;
         }

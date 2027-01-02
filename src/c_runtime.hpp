@@ -31,15 +31,17 @@ static const char *n_text_fixed(double x, long long places, const char *location
     return n_places_text(&n_runtime,x,(int)places);
 }
 static void n_print_p_Int(long long x) { printf("%lld",x); }
-static void n_print_p_Decimal(double x) { printf("%.17g",x); }
+static void n_print_p_Decimal(double x) { char text[32]; n_decimal_digits(&n_runtime,x,text); fputs(text,stdout); }
 static void n_print_p_Bool(int x) { fputs(x ? "true" : "false",stdout); }
 static void n_print_p_Text(const char *x) { fputs(x,stdout); }
 )NAVE";
 }
 struct TypeEmitter {
     Program &p;
-    std::set<string> active, done;
-    string code;
+    std::set<string> done = {}, placed = {};
+    // Structures come before functions. Lists only point to their elements, so
+    // that a record can hold a list of its own type.
+    string names = "", lists = "", structures = "", functions = "";
 
     // Whether values of a type can refer to allocated memory.
     bool allocated(const string &t) const {
@@ -48,19 +50,27 @@ struct TypeEmitter {
         for (const auto &field : p.records.at(t).fields) if (allocated(field.second)) return true;
         return false;
     }
+    // Write the structure of a record after those of the records it contains.
+    void place(const string &t) {
+        if (!p.records.count(t) || !placed.insert(t).second) return;
+        const Record &r = p.records.at(t);
+        for (const auto &field : r.fields) place(field.second);
+        structures += "struct s_" + ctype(t) + " {\n";
+        for (const auto &field : r.fields)
+            structures += "    " + ctype(field.second) + " f_" + field.first + ";\n";
+        structures += "};\n";
+    }
     void emit(const string &t) {
         if (primitive(t) || done.count(t)) return;
-        if (!active.insert(t).second) {
-            string record = t;
-            while (list_type(record)) record = element_type(record);
-            fail(p.records.at(record).line,"record " + record + " cannot contain itself");
-        }
+        string &code = functions;
+        done.insert(t);
+        names += "typedef struct s_" + ctype(t) + " " + ctype(t) + ";\nstatic void n_print_" + mangle(t) + "(" + ctype(t) + " x);\n";
         if (list_type(t)) {
             string elem = element_type(t);
             emit(elem);
             string name = ctype(t), tag = mangle(t), e = "n_elem_" + tag, plain = allocated(elem) ? "0" : "1";
-            code += "typedef " + ctype(elem) + " " + e + ";\n";
-            code += "typedef struct { long long len; " + e + " *data; } " + name + ";\n";
+            names += "typedef " + ctype(elem) + " " + e + ";\n";
+            lists += "struct s_" + name + " { long long len; " + e + " *data; };\n";
             code += "static " + name + " n_make_" + tag + "(long long len, const " + e + " *items) {\n";
             code += "    " + name + " r; r.len = len; r.data = NULL;\n";
             code += "    if (len) { r.data = (" + e + " *)n_list_alloc(&n_runtime, len, len, sizeof(" + e + "), " + plain + "); ";
@@ -89,10 +99,6 @@ struct TypeEmitter {
         } else {
             const Record &r = p.records.at(t);
             for (const auto &field : r.fields) emit(field.second);
-            code += "typedef struct {\n";
-            for (const auto &field : r.fields)
-                code += "    " + ctype(field.second) + " f_" + field.first + ";\n";
-            code += "} " + ctype(t) + ";\n";
             code += "static void n_print_" + mangle(t) + "(" + ctype(t) + " x) {\n    putchar('{');\n";
             for (size_t i = 0; i < r.fields.size(); ++i) {
                 const auto &field = r.fields[i];
@@ -101,13 +107,12 @@ struct TypeEmitter {
             }
             code += "    putchar('}');\n}\n";
         }
-        active.erase(t);
-        done.insert(t);
     }
     string emit_all() {
         // Validate and declare all records, including unused ones.
         for (const auto &record : p.records) emit(record.first);
         for (const auto &type : p.used_types) emit(type);
-        return c_runtime() + code;
+        for (const auto &record : p.records) place(record.first);
+        return c_runtime() + names + lists + structures + functions;
     }
 };

@@ -88,6 +88,30 @@ const std::set<string> reserved = {"unit","out","end","let","if","else","uses","
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
 }
+// What a name or type from another language is called here, or an empty text.
+string other_name(const string &name) {
+    static const std::map<string,string> names = {
+        {"null","there is no null, use a record with present and value, such as core.MaybeInt"},
+        {"len","use size"},{"length","use size"},{"count","use size"},{"str","use toText"},{"string","use Text"},{"String","use Text"},
+        {"print","import std/io.nave for io.WriteLine, or return the text from Main"},
+        {"range","import std/collections.nave for RangeInt(start, stop)"},
+        {"int","use toInt for a Decimal, or ParseInt from std/text.nave for a Text"},
+        {"parseInt","use ParseInt from std/text.nave"},{"float","use ParseDecimal from std/text.nave"},
+        {"Map","there is no map, use a list of records"},{"True","use true"},{"False","use false"},
+        {"abs","import std/math.nave for AbsInt or AbsDecimal"},{"split","use splitText"},{"join","use joinText"},{"push","use append"},
+        {"match","there is no match, use if and else if"},{"switch","there is no switch, use if and else if"},
+        {"if","there is no if inside an expression, use an if block"},{"lambda","there are no lambdas, write a unit"}};
+    static const std::map<string,string> same = {{"nil","null"},{"None","null"},{"undefined","null"},{"NULL","null"},{"println","print"},
+        {"Dict","Map"},{"dict","Map"},{"Integer","Int"},{"integer","Int"},{"double","Decimal"},{"Double","Decimal"},{"Float","Decimal"},
+        {"bool","Bool"},{"boolean","Bool"},{"Boolean","Bool"},{"text","Text"},{"list","List"}};
+    auto direct = names.find(name);
+    if (direct != names.end()) return direct->second;
+    auto other = same.find(name);
+    if (other == same.end()) return "";
+    direct = names.find(other->second);
+    return direct != names.end() ? direct->second : "use " + other->second;
+}
+string with_hint(const string &message, const string &hint) { return hint.empty() ? message : message + ", " + hint; }
 bool primitive(const string &s) { return s == "Int" || s == "Decimal" || s == "Bool" || s == "Text"; }
 bool list_type(const string &s) { return s.size() > 6 && s.rfind("List[",0) == 0 && s.back() == ']'; }
 string element_type(const string &s) { return s.substr(5,s.size()-6); }
@@ -155,6 +179,7 @@ struct Stmt {
     string kind, name, expr;
     int line;
     vector<Stmt> yes, no;
+    bool broken = false; // It has a reported mistake. Its name may still be used.
 };
 #include "operations.hpp"
 #include "network.hpp"
@@ -180,7 +205,9 @@ struct Unit {
     bool generated = false;   // Made by the compiler, without source.
     bool needs_runtime = false;
     bool broken = false; // A mistake in the contract was reported.
-    bool failed = false; // The body could not be checked to its end.
+    bool cut = false;    // The rest of the body could not be read after a mistake.
+    bool failed = false; // The unit has a mistake.
+    std::set<string> reported; // Unknown names and missing capabilities that need no second message.
 };
 // The part of the runtime that an external unit needs beyond the common one: 1 for network, 2 for database.
 int operation_part(const Unit &u) {
@@ -201,6 +228,7 @@ struct Program {
     size_t pos = 0;
     size_t temp_id = 0;
     Unit *open = nullptr; // The unit being parsed.
+    int nesting = 0;      // Blocks around the current line, counting each else if.
     int unclosed = 0;     // An if or for whose end seems to close an outer block.
 
     Modules modules;
@@ -257,7 +285,13 @@ struct Program {
         size_t length = 0;
         while (length < l.text.size() && ident_char(l.text[length])) ++length;
         string word = l.text.substr(0,length), rest = trim(l.text.substr(length)), hint;
-        if (word == "while") hint = "there is no while, use for with RangeInt or a unit that calls itself";
+        string first = rest.substr(0,2);
+        if (l.text.rfind("//",0) == 0 || l.text.rfind("/*",0) == 0) hint = "a comment starts with #";
+        else if (word == "const") hint = "use let for a value that does not change";
+        else if (word == "print" || word == "println") hint = other_name("print");
+        else if (!word.empty() && (first == "+=" || first == "-=" || first == "*=" || first == "/="))
+            hint = "use set " + word + " = " + word + " " + rest[0] + " " + trim(rest.substr(2));
+        else if (word == "while") hint = "there is no while, use for with RangeInt or a unit that calls itself";
         else if (word == "break" || word == "continue") hint = "there is no " + word + ", use if, or return from a separate unit";
         else if (word == "elif" || word == "elseif" || word == "elsif") hint = "use else if instead of " + word;
         else if (word == "return") hint = "use => to return a value";
@@ -272,9 +306,45 @@ struct Program {
         else hint = "expected let, var, set, do, for, if, or =>";
         fail(l.number,hint);
     }
+    // Report a mistake in a statement, so that the lines after it are still read.
+    void checked(Stmt &s, const std::function<void()> &read) {
+        try { read(); }
+        catch (const SourceError &e) { report(e); s.broken = true; }
+    }
+    // The name that let, var, set or for gives a value.
+    string bound_name(const string &text, int line, const string &word) {
+        size_t length = 0;
+        while (length < text.size() && ident_char(text[length])) ++length;
+        string name = text.substr(0,length), rest = trim(text.substr(length));
+        if (rest.empty()) name_check(name,line);
+        else if (word == "for" && rest[0] == ',') fail(line,"for takes one name, use RangeInt from std/collections.nave for positions");
+        else if (word != "set" && rest[0] == ':') fail(line,"types are inferred, so leave out " + rest);
+        else if (word == "set" && rest[0] == '[') fail(line,"a list element cannot be changed, build a new list with append");
+        else if (word == "set" && rest[0] == '.') {
+            string field = trim(rest.substr(1));
+            fail(line,"a field cannot be changed, copy the record instead: set " + name + " = " + (identifier(field) ? "RecordName(" + name + ", " + field + ": ...)" : "RecordName(" + name + ", field: ...)"));
+        } else if (word == "set" && rest.size() == 1 && string("+-*/%").find(rest[0]) != string::npos)
+            fail(line,"use set " + name + " = " + name + " " + rest + " ...");
+        else name_check(text,line);
+        return name;
+    }
+    // Lines that go on with a statement above are part of its mistake.
+    void skip_rest(const string &text) {
+        string last = text.size() > 3 ? text.substr(text.size()-4) : text;
+        bool open = text.find_last_of("+-*/%,([") == text.size()-1 || last == " and" || last.substr(last.size()-3) == " or";
+        if (!open) try { complete(text,0); } catch (const SourceError &) { open = true; }
+        static const std::set<string> starts = {"let","var","set","do","for","if","else","end","return"};
+        while (open && !at_boundary() && lines[pos].text.rfind("=>",0) != 0 && !starts.count(leading_name(lines[pos].text))) ++pos;
+    }
+    static string leading_name(const string &text) {
+        size_t length = 0;
+        while (length < text.size() && ident_char(text[length])) ++length;
+        return text.substr(0,length);
+    }
     // Parse after an if line. An else-if chain nests in no and shares one end.
     Stmt conditional(const string &condition, int line) {
-        Stmt s{"if","",complete(condition,line),line,{},{}};
+        Stmt s{"if","",condition,line,{},{}};
+        checked(s,[&] { complete(condition,line); });
         s.yes = block();
         if (at("else")) {
             ++pos;
@@ -293,33 +363,65 @@ struct Program {
     }
     vector<Stmt> block() {
         vector<Stmt> body;
+        struct Level {
+            int &depth;
+            Level(int &count, int line) : depth(count) {
+                if (depth >= 1000) fail(line,"blocks are nested too deeply, move some into another unit");
+                ++depth;
+            }
+            ~Level() { --depth; }
+        } level(nesting,lines[pos ? pos-1 : 0].number);
         while (!at_boundary() && !at("end") && !at_else()) {
             Line l = lines[pos++];
             if (l.text.rfind("if ",0) == 0) {
                 body.push_back(conditional(trim(l.text.substr(3)),l.number));
             } else if (l.text.rfind("for ",0) == 0) {
                 auto sep = l.text.find(" in ",4);
-                if (sep == string::npos) fail(l.number,"expected for name in expression");
-                string name = trim(l.text.substr(4,sep-4));
-                name_check(name,l.number);
-                check_alias(name,l.number);
-                Stmt s{"for",name,complete(trim(l.text.substr(sep+4)),l.number),l.number,{},{}};
+                string header = trim(l.text.substr(4,sep == string::npos ? sep : sep-4));
+                Stmt s{"for",leading_name(header),sep == string::npos ? "" : trim(l.text.substr(sep+4)),l.number,{},{}};
+                checked(s,[&] {
+                    if (sep == string::npos) fail(l.number,"expected for name in expression");
+                    check_alias(bound_name(header,l.number,"for"),l.number);
+                    complete(s.expr,l.number);
+                });
                 s.yes = block();
                 if (!at("end")) fail(l.number,"this for has no end");
                 close(l.number);
                 body.push_back(std::move(s));
             } else if (l.text.rfind("let ",0) == 0 || l.text.rfind("var ",0) == 0 || l.text.rfind("set ",0) == 0) {
                 auto eq = l.text.find('=', 4);
-                if (eq == string::npos) fail(l.number,"expected let name = expression");
-                string name = trim(l.text.substr(4, eq - 4));
-                name_check(name,l.number);
-                if (l.text.rfind("set ",0) != 0) check_alias(name,l.number);
-                body.push_back({l.text.substr(0,3),name,complete(trim(l.text.substr(eq+1)),l.number),l.number,{},{}});
-            } else if (l.text.rfind("=>",0) == 0) {
-                body.push_back({"return","",complete(trim(l.text.substr(2)),l.number),l.number,{},{}});
-            } else if (l.text.rfind("do ",0) == 0) {
-                body.push_back({"do","",complete(trim(l.text.substr(3)),l.number),l.number,{},{}});
-            } else unknown_statement(l);
+                string word = l.text.substr(0,3), header = trim(l.text.substr(4,eq == string::npos ? eq : eq-4));
+                Stmt s{word,leading_name(header),eq == string::npos ? "" : trim(l.text.substr(eq+1)),l.number,{},{}};
+                checked(s,[&] {
+                    if (eq == string::npos) fail(l.number,"expected " + word + " name = expression");
+                    string name = bound_name(header,l.number,word);
+                    if (word != "set") check_alias(name,l.number);
+                    complete(s.expr,l.number);
+                });
+                skip_rest(l.text);
+                body.push_back(std::move(s));
+            } else if (l.text.rfind("=>",0) == 0 || l.text.rfind("do ",0) == 0) {
+                bool returns = l.text[0] == '=';
+                Stmt s{returns ? "return" : "do","",trim(l.text.substr(returns ? 2 : 3)),l.number,{},{}};
+                checked(s,[&] { complete(s.expr,l.number); });
+                skip_rest(l.text);
+                body.push_back(std::move(s));
+            } else {
+                string word = leading_name(l.text), rest = trim(l.text.substr(word.size()));
+                // A statement that may open a block leaves the lines after it unclear.
+                static const std::set<string> blocks = {"elif","elseif","elsif","end"};
+                static const std::set<string> openers = {"while","loop","switch","match","unless","until","repeat","try","catch","with"};
+                if (blocks.count(word)) unknown_statement(l);
+                Stmt s{word == "return" ? "return" : "var","","",l.number,{},{}};
+                if (rest[0] == '=' && rest.rfind("==",0) != 0) s.name = word;
+                checked(s,[&] { unknown_statement(l); });
+                if (openers.count(word) && rest.rfind("=",0) != 0 && rest.rfind("(",0) != 0) {
+                    s.yes = block();
+                    if (!at("end")) fail(l.number,"this " + word + " has no end");
+                    close(l.number);
+                }
+                body.push_back(std::move(s));
+            }
         }
         return body;
     }
@@ -327,8 +429,33 @@ struct Program {
         if (primitive(t) || records.count(t)) return true;
         return list_type(t) && known_type(element_type(t));
     }
+    // A record can hold a list of its own type, which may be empty, but not itself.
+    bool check_finite(Record &r, std::map<string,int> &visited) {
+        int &state = visited[r.name];
+        if (state == 2) return !r.broken;
+        if (state == 1) {
+            report(r.line,readable(r.line,"record " + r.name + " cannot contain itself, use a field of type List[" + r.name + "]"));
+            r.broken = true;
+            return false;
+        }
+        state = 1;
+        for (const auto &field : r.fields) {
+            auto inner = records.find(field.second);
+            if (inner != records.end() && !check_finite(inner->second,visited)) r.broken = true;
+        }
+        state = 2;
+        return !r.broken;
+    }
     void require_type(const string &t, int line) {
-        if (!known_type(t)) fail(line,"unknown type " + t);
+        if (std::count(t.begin(),t.end(),'[') > 50) fail(line,"this type is nested too deeply");
+        if (!known_type(t)) {
+            string name = t;
+            while (list_type(name)) name = element_type(name);
+            string hint = name == "int" ? "use Int" : name == "float" ? "use Decimal" : name == "str" ? "use Text" : other_name(name);
+            if (!name.empty() && (name.back() == ',' || name.back() == ';')) hint = string("leave out the ") + (name.back() == ',' ? "comma" : "semicolon");
+            else if (!name.empty() && name.back() == '?') hint = "use a record with present and value, such as core.MaybeInt";
+            fail(line,with_hint("unknown type " + t,hint));
+        }
         used_types.insert(t);
     }
     void parse_record(const Line &l) {
@@ -466,8 +593,14 @@ struct Program {
             try {
                 if (unit) parse_unit(l);
                 else if (l.text.rfind("record ",0) == 0) parse_record(l);
-                else fail(l.number,last.empty() ? "expected unit or record Name"
-                                                : "expected unit or record Name, check for an extra end above");
+                else {
+                    string word = l.text.substr(0,l.text.find(' '));
+                    static const std::set<string> units_elsewhere = {"func","fn","def","function","fun","sub","proc"}, records_elsewhere = {"struct","class","type","data"};
+                    if (units_elsewhere.count(word)) fail(l.number,"expected unit or record Name, use unit instead of " + word);
+                    if (records_elsewhere.count(word)) fail(l.number,"expected unit or record Name, use record instead of " + word);
+                    fail(l.number,last.empty() ? "expected unit or record Name"
+                                               : "expected unit or record Name, check for an extra end above");
+                }
                 if (unit) last = open->name;
                 else last.clear();
             } catch (const SourceError &e) {
@@ -480,12 +613,15 @@ struct Program {
                     && lines[start].text.rfind("record ",0) != 0) open = &units.at(last);
                 if (open) {
                     open->end = end;
-                    open->failed = true;
+                    open->cut = true;
                     last = open->name;
                 } else last.clear();
             }
         }
-        if (order.empty()) fail(1,"expected at least one unit");
+        if (order.empty()) {
+            if (!problems.empty()) fail_with_problems();
+            fail(1,"expected at least one unit");
+        }
         auto require = [&](const string &type, int line, bool &broken) {
             try { require_type(type,line); }
             catch (const SourceError &e) {
@@ -499,6 +635,8 @@ struct Program {
             for (const auto &field : r.fields)
                 if (!r.broken) require(field.second,declared_at(r.line,field.first),r.broken);
         }
+        std::map<string,int> visited; // 1 while the fields of a record are followed, then 2.
+        for (auto &pair : records) check_finite(pair.second,visited);
         for (auto &pair : units) {
             Unit &u = pair.second;
             for (const auto &input : u.inputs)
@@ -753,6 +891,7 @@ struct Expression {
     Unit &unit;
     Program &program;
     int effects = 0; // Calls to units that use a capability.
+    int depth = 0;   // Of the brackets and unary operators around the current value.
 
     Expression(const string &s, int l, const Env &e, Unit &u, Program &p)
         : line(l), env(e), unit(u), program(p) {
@@ -786,7 +925,13 @@ struct Expression {
                 }
             } else if (string("+-*/%(),:<>=![].").find(c) != string::npos) {
                 if (i < s.size() && s[i] == '=' && string("<>!=").find(c) != string::npos) ++i;
-            } else fail(line,"unexpected expression character");
+            } else {
+                static const std::map<char,string> hints = {{'&',"use and"},{'|',"use or"},{'\'',"a Text needs double quotes"},
+                    {'`',"a Text needs double quotes"},{';',"a statement ends with its line"},{'{',"create a record with Name(field: value)"},
+                    {'}',"blocks close with end"},{'?',"use an if block"},{'$',"join texts with +"},{'^',"use PowInt from std/math.nave for powers"}};
+                auto hint = hints.find(c);
+                fail(line,with_hint(static_cast<unsigned char>(c) < 128 ? string("unexpected character ") + c : "unexpected character outside a Text",hint == hints.end() ? "" : hint->second));
+            }
             tokens.push_back({s.substr(start,i-start)});
         }
         tokens.push_back({""});
@@ -797,13 +942,14 @@ struct Expression {
         ++pos; return true;
     }
     void expect(const string &s) { if (!take(s)) fail(line,"expected " + s); }
-    string type_name() {
+    string type_name(int nested = 0) {
         string t = peek();
+        if (nested > 50) fail(line,"this type is nested too deeply");
         if (!identifier(t)) fail(line,"expected type");
         ++pos;
         if (t == "List") {
             expect("[");
-            t += "[" + type_name() + "]";
+            t += "[" + type_name(nested + 1) + "]";
             expect("]");
         }
         if (!program.known_type(t)) fail(line,"unknown type " + t);
@@ -1097,14 +1243,20 @@ struct Expression {
         return {t,"(" + code + "}; }))",ir};
     }
     Value primary() {
+        if (++depth > 200) fail(line,"this expression is nested too deeply, name parts of it with let");
         Value v = atom();
+        --depth;
         while (true) {
             if (take(".")) {
                 string field = peek();
                 if (!identifier(field)) fail(line,"expected field name");
                 ++pos;
                 auto record = program.records.find(v.type);
-                if (record == program.records.end()) fail(line,"field access requires a record");
+                if (record == program.records.end()) {
+                    static const std::set<string> sizes = {"size","length","len","count"};
+                    bool measured = sizes.count(field) && (v.type == "Text" || list_type(v.type));
+                    fail(line,measured ? "use size(value) for the length of a Text or List" : v.type + " has no fields or methods, call a unit such as Name(value)");
+                }
                 if (record->second.broken) give_up(line);
                 program.field_lines[v.type].insert(line);
                 bool found = false;
@@ -1124,6 +1276,7 @@ struct Expression {
                 }
             } else if (take("[")) {
                 Value index = compare();
+                if (peek() == ":") fail(line,"there are no slices, use SliceInt or SliceText from std/collections.nave, or Slice from std/text.nave");
                 expect("]");
                 if (!list_type(v.type) || index.type != "Int") fail(line,"indexing requires a List and Int");
                 program.used_types.insert(v.type);
@@ -1140,6 +1293,9 @@ struct Expression {
         }
         if (peek() == "-" || peek() == "+" || peek() == "not") {
             string op = tokens[pos++].text;
+            // The smallest Int has no positive counterpart. Backends read constants without sign.
+            if (op == "-" && take("9223372036854775808"))
+                return {"Int","(-9223372036854775807LL - 1)",{{"const","9223372036854775808"}}};
             Value v = primary();
             if (op == "not") {
                 if (v.type != "Bool") fail(line,"not requires Bool");
@@ -1149,7 +1305,7 @@ struct Expression {
             return {v.type,"(" + op + "(" + v.code + "))",unary_ir(v,op == "-" ? (v.type == "Decimal" ? "fneg" : "neg") : "pos")};
         }
         string t = peek();
-        if (t.empty()) fail(line,"expected expression");
+        if (t.empty()) fail(line,pos ? "expected expression after " + tokens[pos-1].text + ", a statement must fit on one line" : "expected expression");
         ++pos;
         if (t.front() == '"') {
             string value = decode_text(t,line);
@@ -1220,7 +1376,10 @@ struct Expression {
                 auto rec = program.records.find(t);
                 if (rec != program.records.end()) return construct(rec->second);
                 auto it = program.units.find(t);
-                if (it == program.units.end()) fail(line,"unknown unit " + t);
+                if (it == program.units.end()) {
+                    if (!unit.reported.insert(t + "(").second) give_up(line);
+                    fail(line,with_hint("unknown unit " + t,other_name(t)));
+                }
                 Unit &target = it->second;
                 vector<Argument> given = arguments();
                 if (target.broken) give_up(line);
@@ -1229,7 +1388,8 @@ struct Expression {
                 bool missing = false;
                 for (const auto &name : target.uses) {
                     unit.used.insert(name);
-                    missing = missing || std::find(unit.uses.begin(),unit.uses.end(),name) == unit.uses.end();
+                    bool absent = std::find(unit.uses.begin(),unit.uses.end(),name) == unit.uses.end();
+                    if (absent && unit.reported.insert("uses " + name).second) missing = true;
                 }
                 if (missing) {
                     Unit wanted;
@@ -1258,21 +1418,20 @@ struct Expression {
             if (t == "fail") fail(line,"fail must follow => or else");
             if (t == "try") fail(line,"try must start the right side of let, var, set or do");
             auto it = env.find(t);
-            if (it == env.end())
-                fail(line,"unknown value " + t + (peek() == "." ? ", import a file as " + t + " if it is a module" : ""));
+            if (it == env.end()) {
+                if (!unit.reported.insert(t).second) give_up(line);
+                fail(line,with_hint("unknown value " + t,peek() == "." ? "import a file as " + t + " if it is a module" : other_name(t)));
+            }
+            if (it->second.empty()) give_up(line); // Its own line has a mistake.
             vector<Op> ir;
             ir.push_back({"load",t});
             return {it->second,"n_" + t,std::move(ir)};
         }
         if (std::isdigit(static_cast<unsigned char>(t[0])) || t[0] == '.') {
             if (t.find_first_of(".eE") != string::npos) {
-                try {
-                    size_t used = 0;
-                    double d = std::stod(t,&used);
-                    if (used != t.size() || !std::isfinite(d)) fail(line,"invalid decimal");
-                } catch (const std::exception &) { fail(line,"invalid decimal"); }
-                // Avoid C interpreting leading zeroes as octal for integer literals.
-                double value = std::stod(t);
+                double value = std::strtod(t.c_str(),nullptr);
+                bool zero = t.substr(0,t.find_first_of("eE")).find_first_not_of("0.") == string::npos;
+                if (!std::isfinite(value) || (value == 0 && !zero)) fail(line,"decimal outside Decimal range");
                 uint64_t bits;
                 std::memcpy(&bits,&value,sizeof(bits));
                 return {"Decimal",t,{{"float",std::to_string(bits)}}};
@@ -1284,7 +1443,8 @@ struct Expression {
                 return {"Int",std::to_string(n) + "LL",{{"const",std::to_string(n)}}};
             } catch (const std::exception &) { fail(line,"integer outside Int range"); }
         }
-        fail(line,"unexpected token " + t);
+        --pos;
+        fail(line,with_hint("unexpected token " + t,token_hint()));
     }
     string here() const { return c_text(source_location(line)); }
     vector<Op> located(vector<Op> ir) const {
@@ -1365,7 +1525,7 @@ struct Expression {
                 a = {"Text","n_concat(&n_runtime, " + a.code + ", " + b.code + ")",raw_ir(a,b,"concat")};
                 continue;
             }
-            if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text");
+            if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text, got " + a.type + " and " + b.type + (a.type == "Text" || b.type == "Text" ? ", use toText for a number" : ""));
             a = {a.type == "Decimal" || b.type == "Decimal" ? "Decimal" : "Int","(" + a.code + " " + op + " " + b.code + ")",binary_ir(a,b,op)};
         }
         return a;
@@ -1397,22 +1557,41 @@ struct Expression {
         static const std::set<string> ops = {"==","!=","<","<=",">",">="};
         if (ops.count(peek())) {
             string op = tokens[pos++].text;
+            if (peek() == "=") fail(line,"unexpected token =, use " + op.substr(0,2));
             Value b = sum();
             if (a.type == "Text" && b.type == "Text") {
                 unit.needs_runtime = true;
                 return {"Bool","(strcmp(" + a.code + ", " + b.code + ") " + op + " 0)",raw_ir(a,b,"text" + op)};
             }
             if ((!primitive(a.type) || !primitive(b.type) || a.type == "Text" || b.type == "Text"))
-                fail(line,"invalid comparison");
+                fail(line,"cannot compare " + a.type + " and " + b.type + (primitive(a.type) && primitive(b.type) ? "" : ", compare their fields or elements"));
             if ((a.type == "Bool" || b.type == "Bool") &&
-                !(a.type == b.type && (op == "==" || op == "!="))) fail(line,"invalid comparison");
+                !(a.type == b.type && (op == "==" || op == "!="))) fail(line,"cannot compare " + a.type + " and " + b.type + " with " + op);
             return {"Bool","(" + a.code + " " + op + " " + b.code + ")",binary_ir(a,b,op)};
         }
         return a;
     }
+    // Explain a token that other languages allow where it stands.
+    string token_hint() const {
+        const string &t = tokens[pos].text;
+        bool last = tokens[pos+1].text.empty();
+        if (t == "=") return "compare with ==";
+        if (t == "!") return "use not";
+        if (t == ":" && last) return "a block starts without a colon";
+        if (t == "then") return "a block starts without then";
+        if (t == ">" && pos && tokens[pos-1].text == "=") return "there are no lambdas, write a unit";
+        if (t == "if") return other_name("if");
+        if (t == "?") return "use an if block";
+        if (t[0] == '.') return "import std/collections.nave for RangeInt(start, stop)";
+        static const std::set<string> comparisons = {"==","!=","<","<=",">",">="};
+        if (comparisons.count(t)) return "comparisons do not chain, join two with and";
+        if (t == "/" && pos && tokens[pos-1].text == "/") return "/ between Ints already gives an Int";
+        if (t == "*" && pos && tokens[pos-1].text == "*") return "use PowInt from std/math.nave for powers";
+        return "";
+    }
     Value evaluate() {
         Value result = compare();
-        if (!peek().empty()) fail(line,"unexpected token " + peek());
+        if (!peek().empty()) fail(line,with_hint("unexpected token " + peek(),token_hint()));
         if (effects > 1) fail(line,"only one call in a statement may use a capability, so that their order is clear");
         return result;
     }
@@ -1481,69 +1660,90 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                      bool &returned, int depth, std::set<string> mutable_vars = {}) {
     string code, pad(depth * 4,' ');
     returned = false;
+    const size_t known = problems.size() + skipped.size();
     for (size_t at = 0; at < body.size(); ++at) {
-        if (returned) fail(body[at].line,"unreachable statement");
-        if (tries(body[at])) {
-            auto steps = expand_try(body[at],env,u,p);
-            body.erase(body.begin() + static_cast<std::ptrdiff_t>(at));
-            body.insert(body.begin() + static_cast<std::ptrdiff_t>(at),steps.begin(),steps.end());
+        if (returned) {
+            // After a mistake the statement before may not be what was meant.
+            if (!u.cut && !body[at].broken && !body[at-1].broken && problems.size() + skipped.size() == known) report(body[at].line,readable(body[at].line,"unreachable statement"));
+            return code;
         }
-        auto &s = body[at];
-        Expression expression(s.expr,s.line,env,u,p);
-        Value v = expression.statement(s);
-        p.used_types.insert(v.type);
-        track_type(u,v.type,p);
-        if (s.kind == "let" || s.kind == "var") {
-            if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
-            env[s.name] = v.type;
-            if (s.kind == "var") mutable_vars.insert(s.name);
-            code += pad + ctype(v.type) + " n_" + s.name + " = " + v.code + ";\n";
-        } else if (s.kind == "set") {
-            if (!mutable_vars.count(s.name)) fail(s.line,"cannot set immutable or unknown value " + s.name);
-            if (!compatible(v.type,env.at(s.name))) fail(s.line,"cannot assign " + v.type + " to " + env.at(s.name));
-            code += pad + "n_" + s.name + " = " + v.code + ";\n";
-        } else if (s.kind == "do") {
-            if (!expression.effects) fail(s.line,"do needs a call that uses a capability, this expression has no effect");
-            auto record = p.records.find(v.type);
-            if (record != p.records.end())
-                for (const auto &field : record->second.fields)
-                    if (field.first == "ok" && field.second == "Bool")
-                        fail(s.line,"do would ignore a possible failure, use do try to return it or let to check ok");
-            code += pad + "(void)(" + v.code + ");\n";
-        } else if (s.kind == "return") {
-            if (!compatible(v.type,u.output)) fail(s.line,"expected " + u.output + ", got " + v.type);
-            if (v.again) {
-                // Start over instead of calling, so that the stack does not grow.
-                string values, copies;
-                for (size_t i = 0; i < u.inputs.size(); ++i) {
-                    string id = std::to_string(p.temp_id++);
-                    values += ctype(u.inputs[i].second) + " g_next_" + id + " = " + v.inputs[i] + "; ";
-                    copies += "n_" + u.inputs[i].first + " = g_next_" + id + "; ";
-                }
-                code += pad + "{ " + values + copies + "goto g_again; }\n";
-                u.repeats = true;
-            } else code += pad + "return " + v.code + ";\n";
-            returned = true;
-        } else if (s.kind == "for") {
-            if (!list_type(v.type)) fail(s.line,"for requires a List");
-            if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
-            string elem = element_type(v.type), id = std::to_string(p.temp_id++);
-            string collection = "g_tmp_list_" + id, index = "g_tmp_index_" + id;
+        try {
+            if (body[at].broken || has_problem(body[at].line,body[at].line)) give_up(body[at].line);
+            if (tries(body[at])) {
+                auto steps = expand_try(body[at],env,u,p);
+                body.erase(body.begin() + static_cast<std::ptrdiff_t>(at));
+                body.insert(body.begin() + static_cast<std::ptrdiff_t>(at),steps.begin(),steps.end());
+            }
+            auto &s = body[at];
+            Expression expression(s.expr,s.line,env,u,p);
+            Value v = expression.statement(s);
+            p.used_types.insert(v.type);
+            track_type(u,v.type,p);
+            if (s.kind == "let" || s.kind == "var") {
+                if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
+                env[s.name] = v.type;
+                if (s.kind == "var") mutable_vars.insert(s.name);
+                code += pad + ctype(v.type) + " n_" + s.name + " = " + v.code + ";\n";
+            } else if (s.kind == "set") {
+                if (!mutable_vars.count(s.name)) fail(s.line,"cannot set immutable or unknown value " + s.name);
+                if (env.at(s.name).empty()) give_up(s.line);
+                if (!compatible(v.type,env.at(s.name))) fail(s.line,"cannot assign " + v.type + " to " + env.at(s.name));
+                code += pad + "n_" + s.name + " = " + v.code + ";\n";
+            } else if (s.kind == "do") {
+                if (!expression.effects) fail(s.line,"do needs a call that uses a capability, this expression has no effect");
+                auto record = p.records.find(v.type);
+                if (record != p.records.end())
+                    for (const auto &field : record->second.fields)
+                        if (field.first == "ok" && field.second == "Bool")
+                            fail(s.line,"do would ignore a possible failure, use do try to return it or let to check ok");
+                code += pad + "(void)(" + v.code + ");\n";
+            } else if (s.kind == "return") {
+                if (!compatible(v.type,u.output)) fail(s.line,"expected " + u.output + ", got " + v.type);
+                if (v.again) {
+                    // Start over instead of calling, so that the stack does not grow.
+                    string values, copies;
+                    for (size_t i = 0; i < u.inputs.size(); ++i) {
+                        string id = std::to_string(p.temp_id++);
+                        values += ctype(u.inputs[i].second) + " g_next_" + id + " = " + v.inputs[i] + "; ";
+                        copies += "n_" + u.inputs[i].first + " = g_next_" + id + "; ";
+                    }
+                    code += pad + "{ " + values + copies + "goto g_again; }\n";
+                    u.repeats = true;
+                } else code += pad + "return " + v.code + ";\n";
+                returned = true;
+            } else if (s.kind == "for") {
+                if (!list_type(v.type)) fail(s.line,"for requires a List");
+                if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
+                string elem = element_type(v.type), id = std::to_string(p.temp_id++);
+                string collection = "g_tmp_list_" + id, index = "g_tmp_index_" + id;
+                auto inner = env;
+                inner[s.name] = elem;
+                bool ignored;
+                string loop = compile_block(s.yes,inner,u,p,ignored,depth+2,mutable_vars);
+                code += pad + "{\n" + pad + "    " + ctype(v.type) + " " + collection + " = " + v.code + ";\n";
+                code += pad + "    for (long long " + index + " = 0; " + index + " < " + collection + ".len; ++" + index + ") {\n";
+                code += pad + "        " + ctype(elem) + " n_" + s.name + " = n_at_" + mangle(v.type) + "(" + collection + ", " + index + ");\n";
+                code += loop + pad + "    }\n" + pad + "}\n";
+            } else {
+                if (v.type != "Bool") fail(s.line,"if requires Bool");
+                bool a, b;
+                string yes = compile_block(s.yes,env,u,p,a,depth+1,mutable_vars);
+                string no = compile_block(s.no,env,u,p,b,depth+1,mutable_vars);
+                code += pad + "if (" + v.code + ") {\n" + yes + pad + "} else {\n" + no + pad + "}\n";
+                returned = a && b;
+            }
+        } catch (const SourceError &e) {
+            // Go on with the next statement. A value without a type stands for one that is not known.
+            report(e);
+            const Stmt &s = body[at];
+            bool a = false, b = false;
             auto inner = env;
-            inner[s.name] = elem;
-            bool ignored;
-            string loop = compile_block(s.yes,inner,u,p,ignored,depth+2,mutable_vars);
-            code += pad + "{\n" + pad + "    " + ctype(v.type) + " " + collection + " = " + v.code + ";\n";
-            code += pad + "    for (long long " + index + " = 0; " + index + " < " + collection + ".len; ++" + index + ") {\n";
-            code += pad + "        " + ctype(elem) + " n_" + s.name + " = n_at_" + mangle(v.type) + "(" + collection + ", " + index + ");\n";
-            code += loop + pad + "    }\n" + pad + "}\n";
-        } else {
-            if (v.type != "Bool") fail(s.line,"if requires Bool");
-            bool a, b;
-            string yes = compile_block(s.yes,env,u,p,a,depth+1,mutable_vars);
-            string no = compile_block(s.no,env,u,p,b,depth+1,mutable_vars);
-            code += pad + "if (" + v.code + ") {\n" + yes + pad + "} else {\n" + no + pad + "}\n";
-            returned = a && b;
+            if (s.kind == "for") inner.insert({s.name,""});
+            compile_block(body[at].yes,inner,u,p,a,depth+1,mutable_vars);
+            compile_block(body[at].no,env,u,p,b,depth+1,mutable_vars);
+            if (s.kind == "return") returned = true;
+            if (s.kind == "if") returned = a && b;
+            if ((s.kind == "let" || s.kind == "var") && !s.name.empty() && env.insert({s.name,""}).second && s.kind == "var") mutable_vars.insert(s.name);
         }
     }
     return code;
@@ -1582,7 +1782,7 @@ void scan_dependencies(Program &p, Unit &u) {
         }
     }
 }
-// Generate C code. Mistakes are added to problems, one for each unit.
+// Generate C code. Mistakes are added to problems.
 string external_code(const Unit &u, const string &signature) {
     string types, args;
     for (const auto &input : u.inputs) {
@@ -1623,7 +1823,8 @@ string compile(Program &p) {
             env[input.first] = input.second;
         }
         if (params.empty()) params = "void";
-        if (u.broken || u.failed || has_problem(u.line,u.end)) {
+        // A mistake in the body does not hide others, but generated units stand on the line of their caller.
+        if (u.broken || (u.generated && has_problem(u.line,u.end))) {
             u.failed = true;
             scan_dependencies(p,u);
             continue;
@@ -1638,8 +1839,14 @@ string compile(Program &p) {
         }
         bool returned;
         string body;
+        size_t known = problems.size() + skipped.size();
         try {
             body = compile_block(u.body,env,u,p,returned,1);
+            if (u.cut || problems.size() + skipped.size() != known || has_problem(u.line,u.end)) {
+                u.failed = true;
+                scan_dependencies(p,u);
+                continue;
+            }
             if (!returned) fail(u.line,name + " does not return on every path");
             for (const auto &capability : u.uses)
                 if (!u.used.count(capability)) fail(u.uses_line,name + " declares " + capability + " but calls nothing that uses it");
@@ -1655,7 +1862,7 @@ string compile(Program &p) {
     if (!problems.empty()) return "";
     for (const auto &item : p.units)
         if (item.second.failed) throw Error("internal error: a mistake in " + item.first + " was not reported");
-    TypeEmitter types{p, {}, {}, {}};
+    TypeEmitter types{p};
     try {
         return types.emit_all() + "\n" + (external ? operations_source() : "") + (parts & 1 ? network_source() : "") + (parts & 2 ? database_source() : "") + declarations + "\n" + bodies;
     } catch (const SourceError &e) {
@@ -2344,7 +2551,15 @@ fs::path compiler_path(const string &argv0) {
             if (fs::exists(candidate)) return fs::absolute(candidate);
         }
     }
-    throw Error("cannot locate compiler for incremental cache");
+    throw Error("cannot locate the compiler");
+}
+// The library is next to the compiler, in the repository, or installed in lib/nave.
+void find_library(const string &argv0) {
+    try {
+        fs::path bin = fs::canonical(compiler_path(argv0)).parent_path();
+        for (const char *place : {"std","../std","../lib/nave/std"})
+            if (fs::exists(bin / place / "core.nave")) { library_dir = fs::canonical(bin / place); return; }
+    } catch (const std::exception &) {} // Imports then only find files beside the program.
 }
 string project_fingerprint(const Program &p, const string &argv0, const string &options) {
     Fingerprint hash;
@@ -2384,7 +2599,7 @@ class RunCache {
     string options;
     bool usable = false;
     static constexpr size_t limit = 50;
-    static constexpr const char *mark = "nave-run-1";
+    static constexpr const char *mark = "nave-run-2";
 
     static string field(const string &text) { return std::to_string(text.size()) + ":" + text; }
     static bool next(const string &data, size_t &at, string &value) {
@@ -2446,7 +2661,7 @@ public:
         try {
             while (at < inputs.size()) {
                 if (!next(inputs,at,kind) || !next(inputs,at,first) || !next(inputs,at,second)) return {};
-                if (kind == "path" ? fs::weakly_canonical(first).string() != second : !read(first,now) || now != second) return {};
+                if (kind == "none" ? fs::exists(first) : kind == "path" ? fs::weakly_canonical(first).string() != second : !read(first,now) || now != second) return {};
             }
         } catch (const std::exception &) { return {}; }
         if (access(file.c_str(),X_OK)) return {};
@@ -2465,6 +2680,7 @@ public:
         try {
             string data, inputs = options;
             if (!read(program,data)) return;
+            for (const auto &item : p.modules.missing) inputs += field("none") + field(item) + field("");
             for (const auto &item : p.modules.requests) inputs += field("path") + field(item.first) + field(item.second);
             for (const auto &module : p.modules.files) inputs += field("file") + field(module.path.string()) + field(module.text);
             string size = std::to_string(inputs.size());
@@ -2526,7 +2742,7 @@ void build_via_c(const Program &p, const string &source, const fs::path &output,
     if (!file) throw Error("cannot write temporary C source");
     const char *env = std::getenv("CC");
     string cc = env ? env : "cc";
-    string command = shell_arg(cc) + " -std=gnu11 -O2 -fwrapv -fno-strict-aliasing " + shell_arg(c.string()) +
+    string command = shell_arg(cc) + " -std=gnu11 -O2 -w -fwrapv -fno-strict-aliasing " + shell_arg(c.string()) +
                      " -o " + shell_arg(output.string());
     std::set<string> libraries;
     for (const auto &item : p.units) if (!item.second.code.kind.empty()) libraries.insert(item.second.code.library);
@@ -2547,8 +2763,10 @@ void check_allowed(const Unit &entry, const string &name, const string &list) {
     for (const auto &capability : entry.uses)
         if (!allowed.count(capability)) throw Error(name + " uses " + capability + ", which --allow does not permit");
 }
+const char *const version = "0.6.0";
 void usage() {
     std::cout << "Nave standalone compiler\n"
+              << "  nave --version\n"
               << "  nave check FILE [--incremental]\n"
               << "  nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]\n"
               << "  nave context FILE NAME... [--source | --lines] [--also FILE] [--json]\n"
@@ -2622,6 +2840,7 @@ int main(int argc, char **argv) {
         if (argc < 2 || string(argv[1]) == "--help" || string(argv[1]) == "-h") {
             usage(); return argc < 2 ? 1 : 0;
         }
+        if (string(argv[1]) == "--version") { std::cout << "nave " << version << "\n"; return 0; }
         string command = argv[1];
         if (command != "check" && command != "context" && command != "run" && command != "build")
             throw Error("unknown command " + command);
@@ -2660,6 +2879,7 @@ int main(int argc, char **argv) {
                 for (const auto &value : values) cmd += " " + shell_arg(value);
                 return execute(cmd);
             };
+            find_library(argv[0]);
             std::optional<RunCache> kept;
             if (command == "run" && backend != "c") {
                 kept.emplace(path,argv[0],entry + ":" + backend + (limited ? ":" + allow : ""));

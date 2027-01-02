@@ -14,7 +14,9 @@ export PATH="$PWD/build:$PATH"
 nave --help
 ```
 
-Save the programs below in the repository root, so that imports such as `"std/text.nave"` resolve.
+To install Nave for all users instead, run `sudo make install`. It copies the compiler to `/usr/local/bin` and the standard library to `/usr/local/lib/nave`. `PREFIX` chooses another place, as in `make install PREFIX="$HOME/.local"`.
+
+You can save the programs below in any folder. Imports such as `"std/text.nave"` find the library that came with the compiler.
 
 ## First program
 
@@ -282,11 +284,11 @@ nave build hello.nave -o hello
 
 `check` only looks for mistakes. `build` writes a program you can run without Nave. On Linux x86-64, Nave creates it directly. Elsewhere it uses a C compiler.
 
-When something is wrong, the message gives the file and line, such as `hello.nave:3: unknown value nmae`. The [language reference](language.md#error-messages) explains common messages.
+When something is wrong, the message gives the file and line, such as `hello.nave:3: unknown value nmae`. One check shows all mistakes it can find. The [language reference](language.md#error-messages) explains common messages.
 
 ## What Nave cannot do yet
 
-Programs cannot open windows, use HTTPS or start other programs, unless they call a C library through an [external unit](interoperability.md). There are no generic types, and library units exist separately for `Int` and `Text`. The [roadmap](../README.md#development-roadmap) lists what is planned.
+Programs cannot open windows, use HTTPS or start other programs, unless they call a C library through an [external unit](interoperability.md). There are no generic types, and library units exist separately for `Int` and `Text`. There are no maps, so look values up in a list of records or in an [SQLite](standard-library.md#sqlite) database. Records and lists cannot be compared with `==`. The [roadmap](../README.md#development-roadmap) lists what is planned.
 
 ## Next steps
 

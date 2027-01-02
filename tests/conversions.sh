@@ -139,7 +139,7 @@ broken: no such table: missing
 [{"title":"Tea","done":false},{"title":"Bread","done":true}]{"title":"x","done":false}
 [null,"n"]
 {"ok":true,"value":2,"error":""}
-{"x":0.33333333333333331,"near":[{"x":null},{"x":-2}]}
+{"x":0.3333333333333333,"near":[{"x":null},{"x":-2}]}
 "\t\r\n\"\\/"
 {"ok":true,"value":"","error":""}
 [1,2]

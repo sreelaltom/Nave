@@ -19,7 +19,7 @@ The standard library is a set of modules in the `std` directory. They are writte
 
 Units marked with a capability, such as `files`, reach outside the program. A unit that calls them needs a matching `uses` line. See [Capabilities](language.md#capabilities).
 
-Import a module by its path relative to your file. Named imports such as `"std.text"` are not available yet.
+Import a module by a path that starts with `std/`, such as `"std/text.nave"`, from any folder. A path relative to your file works too. Named imports such as `"std.text"` are not available.
 
 ```nave
 import "std/collections.nave" as items
@@ -112,8 +112,8 @@ To build long text, append pieces to a list and join them once, since each `+` c
 | `Sin(angle)` | Sine of an angle in radians | `math.Sin(0)` | `0` |
 | `Cos(angle)` | Cosine | `math.Cos(0)` | `1` |
 | `Tan(angle)` | Tangent | `math.Tan(0)` | `0` |
-| `Atan(value)` | Angle with this tangent | `math.Atan(1)` | `0.78539816339744828` |
-| `Atan2(y, x)` | Angle of the point (x, y), from -pi to pi | `math.Atan2(1, -1)` | `2.3561944901923448` |
+| `Atan(value)` | Angle with this tangent | `math.Atan(1)` | `0.7853981633974483` |
+| `Atan2(y, x)` | Angle of the point (x, y), from -pi to pi | `math.Atan2(1, -1)` | `2.356194490192345` |
 
 `MinDecimal` and `MaxDecimal` return the second argument when either is NaN. `Sqrt` uses Newton's method, so the last digit may differ from a correctly rounded result. `ModInt` stops the program when the divisor is zero. The units from `PowReal` on call the C mathematics library, `libm.so.6`. Random numbers are not included.
 

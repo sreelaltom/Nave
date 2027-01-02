@@ -7,6 +7,24 @@ struct Module {
     std::set<string> exports, failed_imports;
     bool loading = true;
 };
+// The standard library that came with the compiler, or an empty path.
+fs::path library_dir;
+bool valid_utf8(const string &text) {
+    for (size_t i=0; i<text.size();) {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        size_t more = c < 0x80 ? 0 : c >= 0xc2 && c < 0xe0 ? 1 : c >= 0xe0 && c < 0xf0 ? 2 : c >= 0xf0 && c < 0xf5 ? 3 : 4;
+        if (more == 4 || more >= text.size() - i) return false;
+        uint32_t point = more ? c & (0x3fu >> more) : c;
+        for (size_t j=1; j<=more; ++j) {
+            unsigned char next = static_cast<unsigned char>(text[i+j]);
+            if ((next & 0xc0) != 0x80) return false;
+            point = point << 6 | (next & 0x3f);
+        }
+        if ((more == 2 && point < 0x800) || (more == 3 && (point < 0x10000 || point > 0x10ffff)) || (point >= 0xd800 && point < 0xe000)) return false;
+        i += more + 1;
+    }
+    return true;
+}
 struct Modules {
     vector<Module> files;
     vector<string> source;
@@ -15,6 +33,8 @@ struct Modules {
     std::map<string,string> display_names;
     // Paths as they were asked for, with the files they led to.
     std::map<string,string> requests;
+    // Files that were looked for first and do not exist.
+    std::set<string> missing;
     fs::path root_dir;
 
     fs::path given_dir;
@@ -36,6 +56,25 @@ struct Modules {
     string display_path(const fs::path &path) const {
         return path.lexically_relative(root_dir).generic_string();
     }
+    // The name of a file in contexts. The library is called std wherever it is.
+    string display_name_of(const fs::path &path) const {
+        string shown = display_path(path);
+        if (library_dir.empty() || shown.rfind("..",0) != 0) return shown;
+        string inside = path.lexically_relative(library_dir).generic_string();
+        if (inside.rfind("..",0) == 0) return shown;
+        inside = "std/" + inside;
+        for (const auto &file : files) if (file.display == inside) return shown;
+        return inside;
+    }
+    // Where an import leads. A std folder beside the importing file comes before the library.
+    fs::path find(const fs::path &from, const string &target) {
+        fs::path local = from.parent_path() / target;
+        if (library_dir.empty() || target.rfind("std/",0) != 0 || fs::exists(local)) return local;
+        fs::path library = library_dir / target.substr(4);
+        if (!fs::exists(library)) return local;
+        missing.insert(fs::absolute(local).string());
+        return library;
+    }
     size_t load(const fs::path &requested) {
         fs::path path = fs::weakly_canonical(fs::absolute(requested));
         string key = path.string();
@@ -45,13 +84,14 @@ struct Modules {
             if (files[found->second].loading) throw Error("import cycle involving " + display_path(path));
             return found->second;
         }
+        if (fs::is_directory(path)) throw Error(message_path(path) + " is a directory, give the file that has the Main unit");
         std::ifstream file(path,std::ios::binary);
         if (!file) throw Error("cannot read module " + message_path(path));
         std::stringstream input;
         input << file.rdbuf();
         size_t id = files.size();
         by_path[key] = id;
-        files.push_back({path,display_path(path),input.str(),{},{},{},{},true});
+        files.push_back({path,display_name_of(path),input.str(),{},{},{},{},true});
         struct Import { string alias, target; int line; };
         vector<Import> imports;
         string raw;
@@ -60,10 +100,12 @@ struct Modules {
         bool declared = false;
         while (std::getline(input,raw)) {
             if (!raw.empty() && raw.back() == '\r') raw.pop_back();
+            if (!local && raw.rfind("\xef\xbb\xbf",0) == 0) raw.erase(0,3); // A byte order mark.
             source.push_back(raw);
             owners.push_back(id);
             locations.push_back({shown_path,++local});
             int line = static_cast<int>(source.size());
+            if (!valid_utf8(raw)) report(line,"this line is not valid UTF-8, save the file as UTF-8");
             string clean = trim(strip_comment(raw));
             if (clean.rfind("import ",0) == 0) {
                 if (declared) report(line,"imports must precede declarations");
@@ -91,7 +133,8 @@ struct Modules {
                 auto space = clean.find(' ');
                 string name = trim(clean.substr(space+1));
                 if (!identifier(name) || reserved.count(name) || name.rfind("__nave_m",0) == 0) {
-                    report(line,"invalid declaration name " + name);
+                    bool contract = clean.rfind("unit ",0) == 0 && name.find('(') != string::npos;
+                    report(line,contract ? "write only the name here, then a line for each input and one for out" : "invalid declaration name " + name);
                     continue;
                 }
                 if (files[id].symbols.count(name)) { report(line,"duplicate name " + name); continue; }
@@ -104,7 +147,7 @@ struct Modules {
         for (const auto &item : imports) {
             if (files[id].symbols.count(item.alias)) report(item.line,"import alias conflicts with declaration " + item.alias);
             try {
-                size_t child = load(path.parent_path() / item.target);
+                size_t child = load(find(path,item.target));
                 files[id].imports[item.alias] = child;
             } catch (const Error &e) {
                 report(item.line,e.what());
