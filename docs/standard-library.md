@@ -15,6 +15,7 @@ The standard library is a set of modules in the `std` directory. They are writte
 - [Time](#time) reads clocks and converts dates and durations.
 - [JSON](#json) parses and writes JSON.
 - [SQLite](#sqlite) stores and searches data in a database file.
+- [Postgres](#postgres) works with a PostgreSQL server.
 - [Crypto](#crypto) hashes, signs, checks passwords and gives random values.
 - [Accounts](#accounts) keeps users and logins for a server.
 - [Exact](#exact) calculates with exact base-10 numbers, such as amounts of money.
@@ -730,6 +731,31 @@ Fields can be Text, Int, Decimal, Bool, or a record such as `core.MaybeText`, wh
 - A program can have 16 open databases. A change is lost if the program stops before `COMMIT`.
 - Store amounts of money as an Int of cents, or as the text of an [exact](#exact) number.
 
+## Postgres
+
+Connects to a [PostgreSQL](https://www.postgresql.org) server over the network. The library is written in Nave and needs no PostgreSQL library. It is tested with PostgreSQL 18. It needs the OpenSSL libraries of [HTTP](#libraries-and-certificates) and [Crypto](#crypto) for the login.
+
+Values, rows and the units that read them are those of [SQLite](#sqlite), so `sqlite.TextOf(row, "name")` and `List[Item](rows)` work the same way. Write `$1`, `$2` and so on in the SQL for the values.
+
+`Database` has the field `timeout: Int`, the longest wait for an answer in milliseconds, which is 30000 at first. `postgres.Database(database, timeout: 5000)` changes it. In the examples, `database` is an open one.
+
+| Unit | Behavior | Example | Result |
+| --- | --- | --- | --- |
+| `Open(url)` | Connects and logs in. Another computer is only reached with encryption and a valid certificate, unless the address ends with `?sslmode=disable` | `postgres.Open("postgres://ann:secret@localhost:5432/shop")` | The database as a `ResultDatabase` |
+| `Close(database)` | Ends the connection. Gives false when it was closed before | `postgres.Close(database)` | Closes, then gives true |
+| `Script(database, sql)` | Runs one or more statements without values | `postgres.Script(database, "CREATE TABLE notes (name TEXT)")` | Whether all worked, as a `ResultBool` |
+| `Begin(database)` | Starts a transaction | `postgres.Begin(database)` | A `ResultBool` |
+| `Finish(database, keep)` | Stores the changes since `Begin` when `keep` is true and every statement worked. Undoes them otherwise | `postgres.Finish(database, true)` | A `ResultBool` |
+| `Run(database, sql, values)` | Runs one statement and gives the number of rows it changed | `postgres.Run(database, "UPDATE items SET price = $1", [3])` | A `ResultInt` |
+| `Query(database, sql, values)` | Runs one statement and gives all its rows | `postgres.Query(database, "INSERT INTO items (name) VALUES ($1) RETURNING id", ["Tea"])` | The rows as a `sqlite.ResultRows` |
+
+- An error holds the message of the server and its code, as in `duplicate key value violates unique constraint "items_name_key" (23505)`.
+- Integer types become `int`, `NUMERIC` and floating-point types `decimal`, `BOOLEAN` 1 or 0, and `BYTEA` bytes. All others, such as dates and JSON, become text. A `decimal` has about 16 digits. Write `price::text` in the SQL to get all digits of a `NUMERIC`, for example for [Exact](#exact).
+- When an error starts with `connection lost`, the connection is closed. Open the database again, or let the program end and start again.
+- With [workers](#several-requests-at-once), open the database after `Workers`, so that each has its own connection.
+- To trust the authority of a hosted database, give its file when starting the program, as in `SSL_CERT_FILE=ca.pem ./program`.
+- `COPY` and notifications are not supported. Passwords with letters outside ASCII work when they are in the usual composed form.
+
 ## Crypto
 
 Hashes, signatures, passwords and random values. The calculations come from OpenSSL. The computer that runs the program needs the library `libcrypto.so.3`, which is part of the package `libssl3` or `libssl3t64` on Debian and Ubuntu, and the program stops with a message when it is missing. Units that end with `Hex` take bytes as hexadecimal digits with small letters, and [Encoding](#encoding) converts them.
@@ -744,6 +770,7 @@ Hashes, signatures, passwords and random values. The calculations come from Open
 | `Sign(key, value)` | A signature that only someone with the key can make, HMAC with SHA-256 | `crypto.Sign("key", "abc")` | `9c196e32dc0175f86f4b1cb89289d6619de6bee699e4c378e68309ed97a1a6ab` |
 | `HashHex(algorithm, hex)` | The hash of bytes with `SHA256`, `SHA512`, `SHA1` or another algorithm that OpenSSL has. Gives empty text when it is unknown or the digits are not valid | `crypto.HashHex("SHA1", "00")` | `5ba93c9db0cff93f52b521d7420e43f6eda2784f` |
 | `SignHex(key, hex)` | HMAC with SHA-256 of bytes | `crypto.SignHex("00", "ff")` | `4985f8759521234ca18940b2ed17fadf89364a4d07c7259ca1aa42942861a61e` |
+| `XorHex(first, second)` | Combines two texts of digits with the same size bit by bit | `crypto.XorHex("0f", "ff")` | `f0` |
 | `StretchHex(password, salt, rounds)` | A key of 32 bytes from a password, PBKDF2 with SHA-256 | `crypto.StretchHex("a", "00", 1000)` | `7a48f8f454871a5f66fafb01d31cc89883aabcdefa7ae9534f50f5f9370a4594` |
 
 `Random` and `HashPassword` need `uses clock`, because their results differ between runs.

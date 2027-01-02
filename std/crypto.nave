@@ -1,4 +1,3 @@
-import "encoding.nave" as encoding
 import "text.nave" as text
 
 unit RandomBytes
@@ -70,8 +69,9 @@ end
 
 unit Hex
     value: Text
+    uses nothing
     out Text
-    => encoding.ToHex(encoding.ToUtf8(value))
+    from "nave" call text_hex
 end
 
 # The SHA-256 hash of a text, as 64 hexadecimal digits. Too fast for passwords.
@@ -104,6 +104,30 @@ export unit SignHex
     hex: Text
     out Text
     => CodeBytes("SHA256", key, hex)
+end
+
+# Each bit is 1 where only one of two texts of hexadecimal digits has a 1. Both have the same size.
+export unit XorHex
+    first: Text
+    second: Text
+    out Text
+    let digits = splitText("0123456789abcdef", "")
+    let right = splitText(second, "")
+    var output = List[Text]()
+    for digit in splitText(first, "")
+        var a = text.IndexOf("0123456789abcdef", digit)
+        var b = text.IndexOf("0123456789abcdef", right[size(output)])
+        var value = 0
+        for bit in [1, 2, 4, 8]
+            if a % 2 != b % 2
+                set value = value + bit
+            end
+            set a = a / 2
+            set b = b / 2
+        end
+        set output = append(output, digits[value])
+    end
+    => joinText(output, "")
 end
 
 # PBKDF2 with SHA-256, which gives a key of 32 bytes. salt is in hexadecimal digits.

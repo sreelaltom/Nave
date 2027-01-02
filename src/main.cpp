@@ -1381,7 +1381,7 @@ struct Expression {
     }
     // The module of the library that has an exported unit, or an empty text.
     static string library_home(const string &name) {
-        static const vector<string> files = {"collections","core","math","text","io","fs","json","time","url","http","encoding","exact","net","sqlite"};
+        static const vector<string> files = {"collections","core","math","text","io","fs","json","time","url","http","encoding","exact","net","sqlite","crypto","accounts"};
         string found;
         for (const auto &file : files) {
             std::ifstream input(library_dir / (file + ".nave"));

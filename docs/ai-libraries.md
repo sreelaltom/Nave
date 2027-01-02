@@ -187,6 +187,17 @@ SignHex(key: Text, hex: Text) out Text
 StretchHex(password: Text, salt: Text, rounds: Int) out Text  # PBKDF2
 HashPassword(password: Text) uses clock out Text  # store this text, never the password
 CheckPassword(password: Text, stored: Text) out Bool
+XorHex(first: Text, second: Text) out Text
+
+# postgres.nave. Values, rows, ResultRows and the units that read them are those of sqlite.nave. Write $1, $2 for values
+record Database(id: Int, timeout: Int)
+Open(url: Text) uses network, clock out ResultDatabase  # "postgres://user:password@host:5432/name". Encrypted unless local or with ?sslmode=disable
+Close(database: Database) uses network out Bool
+Script(database: Database, sql: Text) uses network out core.ResultBool
+Begin(database: Database) uses network out core.ResultBool
+Finish(database: Database, keep: Bool) uses network out core.ResultBool
+Run(database: Database, sql: Text, values: List[sqlite.Value]) uses network out core.ResultInt
+Query(database: Database, sql: Text, values: List[sqlite.Value]) uses network out sqlite.ResultRows  # also INSERT ... RETURNING id
 
 # accounts.nave, users and logins in an SQLite database
 record User(id: Int, name: Text)

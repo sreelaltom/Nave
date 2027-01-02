@@ -170,7 +170,7 @@ Atan2(y: Decimal, x: Decimal) out Decimal
 # (angle: Decimal) out Decimal, in radians: Sin Cos Tan
 ```
 
-[ai-libraries.md](ai-libraries.md) has `io.nave` (console, line streams), `fs.nave` (files, paths), `http.nave` (server and client), `url.nave`, `net.nave` (TCP), `sqlite.nave` (databases), `time.nave`, `json.nave`, `exact.nave` (exact decimals), `crypto.nave` (hashes, passwords, random tokens), `accounts.nave` (users and logins) and `encoding.nave` (UTF-8, hex, Base64).
+[ai-libraries.md](ai-libraries.md) has `io.nave` (console, line streams), `fs.nave` (files, paths), `http.nave` (server and client), `url.nave`, `net.nave` (TCP), `sqlite.nave` (databases), `postgres.nave` (PostgreSQL servers), `time.nave`, `json.nave`, `exact.nave` (exact decimals), `crypto.nave` (hashes, passwords, random tokens), `accounts.nave` (users and logins) and `encoding.nave` (UTF-8, hex, Base64).
 
 ## Commands
 

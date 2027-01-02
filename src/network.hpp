@@ -461,6 +461,46 @@ N_OP(const char *) n_op_net_receive(n_ops *r, long long id, long long limit, lon
         }
     }
 }
+// Wait for a number of bytes that is known, as in protocols that state the size of each part.
+static n_socket *n_whole(n_ops *r, long long id, long long size, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    long long deadline = n_now(r) + timeout;
+    if (s && (size < 0 || size > 1ll << 30)) { r->error = "invalid size"; return NULL; }
+    while (s && s->in.size < (size_t)size) if (!n_more(r, s, deadline)) return NULL;
+    return s;
+}
+N_OP(const char *) n_op_net_take(n_ops *r, long long id, long long size, long long timeout) {
+    n_socket *s = n_whole(r, id, size, timeout);
+    if (!s || !size) return "";
+    const char *text = n_valid(r, s->in.data, (size_t)size) ? n_piece(r, s->in.data, (size_t)size) : "";
+    n_consume(r, s, (size_t)size);
+    return text;
+}
+// A text that ends with a null byte, which is removed.
+N_OP(const char *) n_op_net_take_zero(n_ops *r, long long id, long long timeout) {
+    n_socket *s = n_socket_at(r, id, N_OPEN);
+    long long deadline = n_now(r) + timeout;
+    size_t size = 0;
+    if (!s) return "";
+    for (;; ++size) {
+        if (size > 1048576) { r->error = "too long"; return ""; }
+        if (size == s->in.size && !n_more(r, s, deadline)) return "";
+        if (!s->in.data[size]) break;
+    }
+    const char *text = !size ? "" : n_valid(r, s->in.data, size) ? n_piece(r, s->in.data, size) : "";
+    n_consume(r, s, size + 1);
+    return text;
+}
+// A number of 1 to 7 bytes, the highest first, or the lowest first when size is negative. -1 for a failure.
+N_OP(long long) n_op_net_take_int(n_ops *r, long long id, long long size, long long timeout) {
+    long long count = size < 0 ? -size : size, value = 0;
+    if (count < 1 || count > 7) { r->error = "invalid size"; return -1; }
+    n_socket *s = n_whole(r, id, count, timeout);
+    if (!s) return -1;
+    for (long long i = 0; i < count; ++i) value = value << 8 | (unsigned char)s->in.data[size < 0 ? count - 1 - i : i];
+    n_consume(r, s, (size_t)count);
+    return value;
+}
 N_OP(const char *) n_op_net_receive_hex(n_ops *r, long long id, long long limit, long long timeout) {
     n_socket *s = n_socket_at(r, id, N_OPEN);
     if (!s || (!s->in.size && !n_more(r, s, n_now(r) + timeout))) return "";

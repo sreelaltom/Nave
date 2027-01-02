@@ -51,6 +51,7 @@ import "std/time.nave" as time
 import "std/json.nave" as json
 import "std/exact.nave" as exact
 import "std/crypto.nave" as crypto
+import "std/postgres.nave" as postgres
 import "std/accounts.nave" as accounts
 '
 # Table cells are separated by " | " and wrapped in backquotes.
@@ -63,6 +64,8 @@ evaluate() {
     let made = accounts.Setup(opened.value)
     let ann = accounts.Register(opened.value, "ann", "correct horse")
     let token = accounts.Login(opened.value, "ann", "correct horse")';;
+        *postgres.*) before='let opened = postgres.Open("postgres://me@localhost/shop")
+    let database = opened.value';;
         *document*) before='let parsed = json.Parse("{\"a\": {\"b\": [1, 2.5, true, \"x\"]}}")
     let document = parsed.value';;
         *opened.value*|*'(row'*) before='let opened = sqlite.Open("shop.db")
@@ -79,7 +82,8 @@ evaluate() {
         *file.value*) before='let file = io.OpenRead("notes.txt")';;
         *log.value*) before='let log = io.OpenAppend("log.txt")';;
     esac
-    case $before in *accounts.*) set -- "$1" "$2" "$3" '    uses files, clock
+    case $before in *postgres.Open*) set -- "$1" "$2" "$3" '    uses network, clock
+';; *accounts.*) set -- "$1" "$2" "$3" '    uses files, clock
 ';; *sqlite.Open*) set -- "$1" "$2" "$3" '    uses files
 ';; esac
     printf '%sunit Main\n%s    out %s\n    %s\n    => %s\nend\n' "$imports" "${4:-}" "$1" "$before" "$2" > "$tmp/row.nave"
@@ -95,7 +99,7 @@ evaluate() {
 # Library rows: unit, behavior, example, result. The unit gives the result type.
 rows=0
 : > "$tmp/documented"
-for module in text math items core encoding io fs net url http time json sqlite exact crypto accounts; do
+for module in text math items core encoding io fs net url http time json sqlite exact crypto accounts postgres; do
     file=$module
     if [ "$module" = items ]; then file=collections; fi
     cells standard-library "| \`$module." > "$tmp/rows"
@@ -125,7 +129,7 @@ for module in text math items core encoding io fs net url http time json sqlite 
         rows=$((rows+1))
     done < "$tmp/rows"
 done
-for file in text math collections core encoding io fs net url http time json sqlite exact crypto accounts; do
+for file in text math collections core encoding io fs net url http time json sqlite exact crypto accounts postgres; do
     sed -n "s/^export unit /$file /p" "std/$file.nave"
 done | sort > "$tmp/exported"
 sort "$tmp/documented" | diff - "$tmp/exported"

@@ -36,6 +36,9 @@ const vector<Operation> operations = {
     {"net_peer",{"Int"},"Text","network"},
     {"net_receive",{"Int","Int","Int"},"Text","network"},
     {"net_receive_hex",{"Int","Int","Int"},"Text","network"},
+    {"net_take",{"Int","Int","Int"},"Text","network"},
+    {"net_take_zero",{"Int","Int"},"Text","network"},
+    {"net_take_int",{"Int","Int","Int"},"Int","network"},
     {"net_receive_line",{"Int","Int","Int"},"Text","network"},
     {"net_send",{"Int","Text","Int"},"Bool","network"},
     {"net_send_hex",{"Int","Text","Int"},"Bool","network"},
@@ -89,6 +92,8 @@ const vector<Operation> operations = {
     {"json_nodes",{"Text"},"List[Node]","nothing"},
     {"json_places",{"List[Node]"},"List[Int]","nothing"},
     {"byte_size",{"Text"},"Int","nothing"},
+    {"text_hex",{"Text"},"Text","nothing"},
+    {"int_hex",{"Int","Int"},"Text","nothing"},
     {"code_point",{"Text"},"Int","nothing"},
     {"from_code_point",{"Int"},"Text","nothing"},
     {"is_decimal",{"Text"},"Bool","nothing"},
@@ -259,6 +264,17 @@ static const char *n_unhex(n_ops *r, const char *hex, size_t *count) {
     }
     *count = size;
     return data;
+}
+N_OP(const char *) n_op_text_hex(n_ops *r, const char *text) {
+    n_bytes b = {NULL, 0, 0};
+    n_add(r, &b, text, N_C(strlen)(text));
+    return n_hex(r, &b);
+}
+// The low bytes of a number, the highest first.
+N_OP(const char *) n_op_int_hex(n_ops *r, long long value, long long count) {
+    n_bytes b = {NULL, 0, 0};
+    for (long long i = count - 1; i >= 0 && count <= 8; --i) { char byte = (char)((unsigned long long)value >> (8 * i)); n_add(r, &b, &byte, 1); }
+    return n_hex(r, &b);
 }
 N_OP(long long) n_op_write_file_hex(n_ops *r, const char *path, const char *hex) {
     size_t size;

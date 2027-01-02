@@ -154,7 +154,7 @@ unit Total
 E
 ```
 
-Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, SQLite, time, JSON and exact numbers.
+Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, SQLite, PostgreSQL, time, JSON and exact numbers.
 
 Without `--edit`, the command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
 
@@ -252,7 +252,8 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] `std.net`, `std.url` and `std.http` — TCP connections, URLs, and an HTTP server and client.
 - [x] `std.sqlite` — SQLite databases through the existing library.
 - [x] `std.crypto` and `std.accounts` — hashes, signatures, passwords and random values, and users with logins.
-- [ ] `db` packages — drivers for database servers such as PostgreSQL.
+- [x] `std.postgres` — PostgreSQL servers, written in Nave and tested with PostgreSQL 18.
+- [ ] More database servers, such as MySQL.
 - [ ] `web` packages — browser integration and frontend utilities for v0.7.
 - [ ] `ui` packages — desktop interface bindings and application components for v0.8.
 - [ ] Mobile packages — platform integration after the desktop milestone.
