@@ -1,0 +1,32 @@
+unit Merge
+    left: List
+    right: List
+    out List
+    var result = []
+    var i = 0
+    var j = 0
+    while i < length(left) and j < length(right)
+        if left[i] <= right[j]
+            append result left[i]
+            set i = i + 1
+        else
+            append result right[j]
+            set j = j + 1
+        end
+    end
+    while i < length(left)
+        append result left[i]
+        set i = i + 1
+    end
+    while j < length(right)
+        append result right[j]
+        set j = j + 1
+    end
+    => result
+end
+
+unit Main
+    out Text
+    let merged = Merge([1, 4, 9], [2, 3, 10])
+    => join(merged, " ")
+end

@@ -1,0 +1,32 @@
+import "std/math.nave" as math
+
+record Point
+    x: Decimal
+    y: Decimal
+end
+
+record Line
+    from: Point
+    to: Point
+end
+
+unit Length
+    line: Line
+    out Decimal
+    let dx = line.to.x - line.from.x
+    let dy = line.to.y - line.from.y
+    => math.Sqrt(dx * dx + dy * dy)
+end
+
+unit Middle
+    line: Line
+    out Point
+    => Point((line.from.x + line.to.x) / 2, (line.from.y + line.to.y) / 2)
+end
+
+unit Main
+    out Text
+    let line = Line(Point(0, 0), Point(3, 4))
+    let mid = Middle(line)
+    => toText(Length(line)) + " at " + toText(mid.x) + "," + toText(mid.y)
+end

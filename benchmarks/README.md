@@ -423,6 +423,48 @@ Programs are not larger in proportion: Fibonacci went from 4.8 to 4.9 KB, a smal
 
 These are small programs on one machine, chosen to cover common work. They do not show how an application with files, networks or databases compares.
 
+### Error messages
+
+`python3 benchmarks/error_messages.py` makes the same six mistakes in a small program in Nave, C and Python, and measures what each prints. `-v` shows the texts. The results are in [error-messages-results.json](error-messages-results.json).
+
+| Mistake | Nave | GCC 15 | Python 3.14 |
+| --- | --- | --- | --- |
+| Misspelled field | 154 bytes, right line | 278 bytes | 475 bytes |
+| Misspelled name | 60 bytes, right line | 310 bytes | 419 bytes |
+| Missing argument | 131 bytes | 347 bytes | 334 bytes |
+| Text for a number | 106 bytes | 336 bytes | 467 bytes |
+| Number joined to a text | 151 bytes, right line | – | 315 bytes |
+| Changed a fixed value | 75 bytes, right line | 183 bytes | – |
+
+Over the five mistakes that both languages have, Nave prints 36 percent of the bytes of GCC and 30 percent of those of Python. In four of the six it also prints the whole right line, which the others never do. GCC and Python name the right word for a misspelled field or name. Nave finds all six before the program runs, Python when it reaches the line. Bytes are not tokens. Rust, TypeScript and Go, whose messages are often praised, were not installed and have not been compared.
+
+A check with two mistakes in the example backend takes 27 ms, compared with 14 ms for the earlier messages, because the corrected program is checked again. A check without mistakes took 16 ms and 15 ms before, which is within the noise.
+
+#### Programs written without a guide
+
+Claude Haiku wrote ten small programs knowing one short example of Nave, three times with other tasks. `nave check --fix` then corrected them without a model. The first two sets were used to improve the corrections, so only the [third](error_trial) shows what to expect.
+
+| Set | Right as written | Right after `--fix` |
+| --- | --- | --- |
+| First, after improving on it | 1 of 10 | 7 of 10 |
+| Second, after improving on it | not counted | 7 of 10 |
+| Third, not seen before | 1 of 10 | 2 of 10 |
+
+In the third set, 7 of 32 mistakes were corrected. Three programs used `while`, which Nave did not have. Others used `List` without the type of its elements, `{"pen": 10}` for a map, `in` as a test, and units that Nave has under another name.
+
+#### Repair trial
+
+Eight new agents then repaired the third set with the AI guide at hand, four with the earlier messages and four with the new ones. All of them got all ten programs right.
+
+| Model | Messages | Tokens | Written tokens | Time |
+| --- | --- | --- | --- | --- |
+| Haiku | Earlier | 61,516 and 62,152 | 9,257 and 9,377 | 48 and 48 s |
+| Haiku | New | 62,255 and 61,709 | 9,074 and 8,240 | 40 and 46 s |
+| Sonnet | Earlier | 53,768 and 52,881 | 2,413 and 1,981 | 23 and 14 s |
+| Sonnet | New | 54,787 and 52,428 | 2,595 and 2,187 | 18 and 16 s |
+
+The new messages saved no tokens that this trial can show. Most tokens went into the guide and the programs, the agents rewrote whole files, and only one used `--fix`. Haiku was a little faster, but two runs each are too few to tell. So the messages are shorter and hold the correction, but a benefit for models has not been shown. Larger programs with few mistakes, where the messages are a larger share, have not been tried.
+
 ### Code placement
 
 On one AMD Ryzen 7 5800H, shifting otherwise identical native code by nine different offsets changed the median time of recursive `fib(31)` and a self-tail-call loop by about 2 ms, or 15 to 20 percent. With each unit aligned to 64 bytes, the spread fell to 0.44 ms and 0.28 ms. Alignment to 16 or 32 bytes was less consistent. These are medians of 58 interleaved runs of two small workloads on one machine, including process startup. Treat small timing differences between compiler versions with caution.

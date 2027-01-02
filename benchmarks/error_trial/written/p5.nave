@@ -1,0 +1,20 @@
+unit ToFahrenheit
+    celsius: Decimal
+    out Int
+    => round(celsius * 1.8 + 32)
+end
+
+unit Main
+    out Text
+    let readings = [20, 22, 19, 25]
+    var converted = []
+    var highest = 0
+    for c in readings
+        let f = ToFahrenheit(c)
+        append converted f
+        if f > highest
+            set highest = f
+        end
+    end
+    => join(converted, " ") + " max " + toText(highest)
+end
