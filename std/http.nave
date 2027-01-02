@@ -27,6 +27,15 @@ unit StartConnect
     from "nave" call net_connect
 end
 
+unit StartSecure
+    id: Int
+    host: Text
+    timeout: Int
+    uses network
+    out Bool
+    from "nave" call net_secure
+end
+
 unit PutText
     id: Int
     value: Text
@@ -489,7 +498,7 @@ unit HostLine
     if text.Contains(host, ":")
         set host = "[" + host + "]"
     end
-    if place.port == 80
+    if place.port == 80 and place.scheme == "http" or place.port == 443 and place.scheme == "https"
         => "Host: " + host + "\r\n"
     end
     => "Host: " + host + ":" + toText(place.port) + "\r\n"
@@ -526,8 +535,8 @@ unit Exchange
     => ToResponse(head, body)
 end
 
-# Sends a request and waits for the response. Any status is ok: true. Redirects are not followed, and
-# https is not supported.
+# Sends a request and waits for the response. Any status is ok: true. Redirects are not followed. For
+# https, the server must have a valid certificate for its host.
 export unit Send
     outgoing: Call
     uses network
@@ -537,8 +546,6 @@ export unit Send
     let fields = Fields(outgoing.headers)
     if not parsed.ok
         => Failed(parsed.error)
-    else if place.scheme == "https"
-        => Failed("https is not supported")
     else if not IsToken(outgoing.method)
         => Failed("invalid method")
     else if not fields.ok
@@ -547,6 +554,14 @@ export unit Send
     let id = StartConnect(place.host, place.port, outgoing.timeout)
     if id == 0
         => Failed(place.host + ":" + toText(place.port) + ": " + Problem())
+    end
+    if place.scheme == "https"
+        let secure = StartSecure(id, place.host, outgoing.timeout)
+        if not secure
+            let problem = Problem()
+            do End(id)
+            => Failed(place.host + ":" + toText(place.port) + ": " + problem)
+        end
     end
     let first = outgoing.method + " " + place.target + " HTTP/1.1\r\n" + HostLine(place) + "Connection: close\r\n"
     let message = first + LengthLine(outgoing) + fields.value + "\r\n" + outgoing.body

@@ -66,7 +66,7 @@ typedef struct {
 typedef struct { struct n_table *table; long long key; uint64_t hash, *slot; } n_found;
 // Connections by place, the number of places in use, the place that was served
 // last and the number of connections so far.
-#define N_NETWORK struct n_socket **sockets; int socket_top, turn; long long socket_count;
+#define N_NETWORK struct n_socket **sockets; int socket_top, turn; long long socket_count; struct n_tls *tls;
 // The SQLite library and its open databases, or NULL.
 #define N_DATABASE struct n_sqlite *sqlite;
 #ifdef N_TABLE
