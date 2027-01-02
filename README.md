@@ -128,7 +128,7 @@ unit Main
 end
 ```
 
-The [example backend](examples/backend) is a JSON API that keeps tasks in an [SQLite](docs/standard-library.md#sqlite) database and answers with four [worker processes](docs/standard-library.md#several-requests-at-once). Programs can request `https://` addresses and [serve HTTPS](docs/standard-library.md#serve-https) themselves, without another server in front. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits.
+The [example backend](examples/backend) is a JSON API that keeps tasks in an [SQLite](docs/standard-library.md#sqlite) database and answers with four [worker processes](docs/standard-library.md#several-requests-at-once). Programs can request `https://` addresses and [serve HTTPS](docs/standard-library.md#serve-https) themselves, without another server in front. See the [HTTP library](docs/standard-library.md#http) for what it checks and its limits. The [accounts library](docs/standard-library.md#accounts) adds users, passwords and logins, as in the [accounts example](examples/accounts).
 
 ## AI context
 
@@ -249,6 +249,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 - [x] `std.net`, `std.url` and `std.http` — TCP connections, URLs, and an HTTP server and client.
 - [x] `std.sqlite` — SQLite databases through the existing library.
+- [x] `std.crypto` and `std.accounts` — hashes, signatures, passwords and random values, and users with logins.
 - [ ] `db` packages — drivers for database servers such as PostgreSQL.
 - [ ] `web` packages — browser integration and frontend utilities for v0.7.
 - [ ] `ui` packages — desktop interface bindings and application components for v0.8.
@@ -291,6 +292,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Request `https://` addresses, with certificates checked by OpenSSL.
 - [x] Serve HTTPS, with a certificate and key from PEM files.
 - [x] Answer several requests at once with worker processes, and replace workers that fail.
+- [x] Add user accounts with hashed passwords, logins that end and a limit for wrong passwords.
 - [ ] Add binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications

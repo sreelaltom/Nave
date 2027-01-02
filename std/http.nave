@@ -231,6 +231,21 @@ export unit QueryOf
     => core.NoneText()
 end
 
+# The value of a cookie that the client sent.
+export unit CookieOf
+    request: Request
+    name: Text
+    out core.MaybeText
+    let header = core.OrText(HeaderOf(request.headers, "cookie"), "")
+    for part in splitText(header, ";")
+        let cookie = text.Trim(part)
+        if text.StartsWith(cookie, name + "=")
+            => core.SomeText(text.Slice(cookie, size(name) + 1, size(cookie)))
+        end
+    end
+    => core.NoneText()
+end
+
 # The lines after the first hold name:value.
 unit Headers
     lines: List[Text]

@@ -1,0 +1,132 @@
+import "../../std/accounts.nave" as accounts
+import "../../std/http.nave" as http
+import "../../std/io.nave" as io
+import "../../std/json.nave" as json
+import "../../std/sqlite.nave" as sqlite
+
+record Form
+    name: Text
+    password: Text
+end
+
+record ResultForm
+    ok: Bool
+    value: Form
+    error: Text
+end
+
+unit Problem
+    status: Int
+    message: Text
+    out http.Response
+    => http.ReplyJson(status, toJson(error: message))
+end
+
+# The name and password that a client sent as JSON.
+unit ReadForm
+    request: http.Request
+    out ResultForm
+    let body = try json.Parse(request.body)
+    let name = try json.TextAt(body, "name")
+    let password = try json.TextAt(body, "password")
+    => Form(name, password)
+end
+
+# What was wrong, or that the database does not work, whose reason stays on the server.
+unit Refuse
+    error: Text
+    out http.Response
+    if error == "wrong name or password" or error == "not logged in"
+        => Problem(401, error)
+    else if error == "too many attempts, wait a minute"
+        => Problem(429, error)
+    else if error == "the name is taken"
+        => Problem(409, error)
+    else if error == "the name must have 1 to 100 characters" or error == "the password must have 8 to 200 characters"
+        => Problem(422, error)
+    end
+    => Problem(500, "the database does not work")
+end
+
+unit Register
+    form: Form
+    database: sqlite.Database
+    uses files, clock
+    out http.Response
+    let id = try accounts.Register(database, form.name, form.password) else Refuse(error)
+    => http.ReplyJson(201, toJson(id: id))
+end
+
+unit Login
+    form: Form
+    database: sqlite.Database
+    uses files, clock
+    out http.Response
+    let token = try accounts.Login(database, form.name, form.password) else Refuse(error)
+    => accounts.WithLogin(http.ReplyJson(200, toJson(token: token)), token)
+end
+
+# Everything that only a user who is logged in can do.
+unit ForUser
+    request: http.Request
+    database: sqlite.Database
+    user: accounts.User
+    uses files
+    out http.Response
+    if request.path == "/me" and request.method == "GET"
+        => http.ReplyJson(200, toJson(user))
+    else if request.path == "/logout" and request.method == "POST"
+        do try accounts.Logout(database, accounts.TokenOf(request)) else Refuse(error)
+        => accounts.WithLogout(http.Response(204, [], ""))
+    end
+    => Problem(404, "not found")
+end
+
+export unit Route
+    request: http.Request
+    database: sqlite.Database
+    uses files, clock
+    out http.Response
+    if request.method == "POST" and (request.path == "/register" or request.path == "/login")
+        let form = try ReadForm(request) else Problem(400, error)
+        if request.path == "/register"
+            => Register(form, database)
+        end
+        => Login(form, database)
+    end
+    let user = try accounts.UserOf(database, accounts.TokenOf(request)) else Refuse(error)
+    => ForUser(request, database, user)
+end
+
+unit Serve
+    server: http.Server
+    database: sqlite.Database
+    uses files, network, clock
+    out Text
+    let request = try http.Next(server) else error
+    let response = Route(request, database)
+    do http.Respond(request, response)
+    => Serve(server, database)
+end
+
+unit Open
+    path: Text
+    uses files
+    out sqlite.ResultDatabase
+    let database = try sqlite.Open(path)
+    do try sqlite.Script(database, "PRAGMA journal_mode = WAL")
+    do try accounts.Setup(database)
+    => database
+end
+
+unit Main
+    port: Int
+    path: Text
+    uses console, files, network, clock
+    out Text
+    let server = try http.Listen("127.0.0.1", port) else error
+    do io.WriteLine("Listening on http://127.0.0.1:" + toText(server.port))
+    do try http.Workers(server, 4) else error
+    let database = try Open(path) else error
+    => Serve(server, database)
+end

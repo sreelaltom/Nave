@@ -83,7 +83,7 @@ On 3,000 random programs, the direct backend printed the values that a Python mo
 
 One Claude Sonnet agent, which was told to use only [docs/ai-guide.md](../docs/ai-guide.md), wrote the eight programs in [guide_trial](guide_trial) without running a compiler. It saw the task descriptions but not the test cases. All eight compiled and passed on the first attempt. After `make`, run `python3 benchmarks/guide_trial.py` to grade them again, or pass a directory of new candidates. See the [recorded results](guide_trial/results.json).
 
-The guide is now 10,205 bytes, and its [library page](../docs/ai-libraries.md) 13,669 bytes, compared with 74,754 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
+The guide is now 12,707 bytes, and its [library page](../docs/ai-libraries.md) 16,594 bytes, compared with 96,302 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
 
@@ -172,6 +172,10 @@ A [program in Nave](../docs/standard-library.md#http) and one with Python's `url
 ### HTTPS server
 
 One client asked a small [server](../docs/standard-library.md#serve-https) on the same computer, which kept the connection open. A request takes 37 µs over HTTPS and 24 µs over HTTP. With a new connection for each request it takes 1.13 ms and 0.09 ms, because the client and server first agree on a key. These times include the client, which is written in Python, and the key of the certificate has the type P-256. An RSA key makes new connections slower. An idle connection keeps 58 KB with HTTPS and 4 KB with HTTP, so 1,000 of them need about 58 MB. Letting OpenSSL release its buffers reduced this from 69 KB. All numbers are from single runs on one machine, with the native backend.
+
+### Accounts
+
+With the [accounts example](../examples/accounts) on a machine with 16 processors, one login takes 0.22 seconds, almost all of it for the password hash, which is slow on purpose. Eight clients at once got 15 logins per second from four workers. Asking who a token belongs to takes 0.3 ms with a new connection. All processes together used 10 MB after 100 logins, and each password check takes 32 MB while it runs. The executable has 170 KB. These are single runs with the direct backend.
 
 ### SQLite library
 

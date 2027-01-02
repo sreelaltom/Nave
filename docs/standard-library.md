@@ -15,6 +15,8 @@ The standard library is a set of modules in the `std` directory. They are writte
 - [Time](#time) reads clocks and converts dates and durations.
 - [JSON](#json) parses and writes JSON.
 - [SQLite](#sqlite) stores and searches data in a database file.
+- [Crypto](#crypto) hashes, signs, checks passwords and gives random values.
+- [Accounts](#accounts) keeps users and logins for a server.
 - [Exact](#exact) calculates with exact base-10 numbers, such as amounts of money.
 
 Units marked with a capability, such as `files`, reach outside the program. A unit that calls them needs a matching `uses` line. See [Capabilities](language.md#capabilities).
@@ -345,6 +347,7 @@ A server waits for requests with `Next` and answers each one with `Respond`. Uni
 | `Respond(request, response)` | Sends the answer. Gives false when the client has gone or the request was answered before | `http.Respond(request.value, http.Reply(200, "hi"))` | Sends a response, then gives true |
 | `Close(server)` | Stops the server and closes its connections | `http.Close(server.value)` | Stops, then gives true |
 | `QueryOf(request, name)` | The first decoded value of a name in the query, as a `MaybeText` | `http.QueryOf(http.Request(1, "GET", "/find", "q=a+b", List[http.Header](), ""), "q")` | `{present: true, value: a b}` |
+| `CookieOf(request, name)` | The value of a cookie that the client sent, as a `MaybeText` | `http.CookieOf(http.Request(1, "GET", "/", "", [http.Header("cookie", "a=1; b=2")], ""), "b")` | `{present: true, value: 2}` |
 | `HeaderOf(headers, name)` | The first header with a name in any case, as a `MaybeText` | `http.HeaderOf([http.Header("accept", "text/html")], "Accept")` | `{present: true, value: text/html}` |
 | `Reply(status, body)` | A response with plain text | `http.Reply(200, "hi")` | `{status: 200, headers: [{name: Content-Type, value: text/plain; charset=utf-8}], body: hi}` |
 | `ReplyJson(status, json)` | A response with a finished JSON document | `http.ReplyJson(404, "{}")` | `{status: 404, headers: [{name: Content-Type, value: application/json}], body: {}}` |
@@ -489,7 +492,7 @@ For `https://`, the client and server use OpenSSL. The computer that runs the pr
 - Bodies and headers are UTF-8 text without null characters. Images and other binary uploads get status 400, and a client gets an error for such a response.
 - Requests are answered one after another in each process. Use [workers](#several-requests-at-once) so that a long calculation does not delay all clients.
 - A program cannot react to being stopped, for example with Ctrl+C. Store data before answering, in a database or with `fs.Replace`.
-- There is no support for cookies, compression, HTTP/2 or WebSocket. The client opens a connection for each request and does not follow redirects. Looking up a host name can take longer than the timeout.
+- There is no support for compression, HTTP/2 or WebSocket. The client opens a connection for each request and does not follow redirects. Looking up a host name can take longer than the timeout.
 
 ## URL
 
@@ -726,6 +729,85 @@ Fields can be Text, Int, Decimal, Bool, or a record such as `core.MaybeText`, wh
 - Text that is not valid UTF-8 or holds a null character is read as `bytes`.
 - A program can have 16 open databases. A change is lost if the program stops before `COMMIT`.
 - Store amounts of money as an Int of cents, or as the text of an [exact](#exact) number.
+
+## Crypto
+
+Hashes, signatures, passwords and random values. The calculations come from OpenSSL. The computer that runs the program needs the library `libcrypto.so.3`, which is part of the package `libssl3` or `libssl3t64` on Debian and Ubuntu, and the program stops with a message when it is missing. Units that end with `Hex` take bytes as hexadecimal digits with small letters, and [Encoding](#encoding) converts them.
+
+| Unit | Behavior | Example | Result |
+| --- | --- | --- | --- |
+| `HashPassword(password)` | A text to store instead of a password, made with scrypt and a random salt. Takes about a quarter of a second and 32 MB, so that guessing is slow | `crypto.HashPassword("correct horse")` | Another text for each call |
+| `CheckPassword(password, stored)` | Whether a password belongs to a text from `HashPassword`. Takes as long | `crypto.CheckPassword("correct horse", "unknown")` | `false` |
+| `Random(bytes)` | 1 to 256 random bytes as hexadecimal digits, for tokens and keys that nobody can guess. Gives empty text for another number | `crypto.Random(32)` | 64 digits |
+| `Same(first, second)` | Compares in a time that does not show how much is the same. Use it for tokens and signatures | `crypto.Same("a1", "a2")` | `false` |
+| `Sha256(value)` | The SHA-256 hash of a text. It is too fast for passwords | `crypto.Sha256("abc")` | `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` |
+| `Sign(key, value)` | A signature that only someone with the key can make, HMAC with SHA-256 | `crypto.Sign("key", "abc")` | `9c196e32dc0175f86f4b1cb89289d6619de6bee699e4c378e68309ed97a1a6ab` |
+| `HashHex(algorithm, hex)` | The hash of bytes with `SHA256`, `SHA512`, `SHA1` or another algorithm that OpenSSL has. Gives empty text when it is unknown or the digits are not valid | `crypto.HashHex("SHA1", "00")` | `5ba93c9db0cff93f52b521d7420e43f6eda2784f` |
+| `SignHex(key, hex)` | HMAC with SHA-256 of bytes | `crypto.SignHex("00", "ff")` | `4985f8759521234ca18940b2ed17fadf89364a4d07c7259ca1aa42942861a61e` |
+| `StretchHex(password, salt, rounds)` | A key of 32 bytes from a password, PBKDF2 with SHA-256 | `crypto.StretchHex("a", "00", 1000)` | `7a48f8f454871a5f66fafb01d31cc89883aabcdefa7ae9534f50f5f9370a4594` |
+
+`Random` and `HashPassword` need `uses clock`, because their results differ between runs.
+
+## Accounts
+
+Users, passwords and logins for a server, kept in an [SQLite](#sqlite) database. It needs the libraries of SQLite and [Crypto](#crypto). `Setup` creates the tables `nave_users`, `nave_sessions` and `nave_attempts`, and other tables can refer to `nave_users(id)`.
+
+`User` has the fields `id: Int` and `name: Text`, and `ResultUser` the fields `ok`, `value` and `error`. In the examples, `opened` is a database after `Setup`, in which `ann` has registered with the password `correct horse`, and `token` is the result of that login.
+
+| Unit | Behavior | Example | Result |
+| --- | --- | --- | --- |
+| `Setup(database)` | Creates the tables when they are missing | `accounts.Setup(opened.value)` | `{ok: true, value: true, error: }` |
+| `Register(database, name, password)` | Adds a user and gives the id. Names have 1 to 100 characters and passwords 8 to 200. Capital letters make no other name | `accounts.Register(opened.value, "Ann", "another horse")` | `{ok: false, value: 0, error: the name is taken}` |
+| `Login(database, name, password)` | Checks a password and gives a token that proves who the client is for 30 days | `accounts.Login(opened.value, "ann", "wrong horse")` | `{ok: false, value: , error: wrong name or password}` |
+| `UserOf(database, token)` | Who a token belongs to | `accounts.UserOf(opened.value, token.value)` | `{ok: true, value: {id: 1, name: ann}, error: }` |
+| `Logout(database, token)` | Makes a token useless and gives the number of logins that ended | `accounts.Logout(opened.value, token.value)` | `{ok: true, value: 1, error: }` |
+| `ChangePassword(database, user, old, password)` | Changes a password for someone who knows the old one, and ends all logins of the user | `accounts.ChangePassword(opened.value, accounts.User(1, "ann"), "correct horse", "short")` | `{ok: false, value: false, error: the password must have 8 to 200 characters}` |
+| `SetPassword(database, user, password)` | The same without the old password, for example for an administrator | `accounts.SetPassword(opened.value, 1, "another horse")` | `{ok: true, value: true, error: }` |
+| `Remove(database, user)` | Removes a user with all logins and gives the number of users removed | `accounts.Remove(opened.value, 1)` | `{ok: true, value: 1, error: }` |
+| `TokenOf(request)` | The token from the cookie `session` or the header `Authorization: Bearer`, or empty text | `accounts.TokenOf(http.Request(1, "GET", "/", "", [http.Header("authorization", "Bearer a1")], ""))` | `a1` |
+| `WithLogin(response, token)` | Adds a cookie that makes a browser send the token with each request | `accounts.WithLogin(http.Reply(200, "hi"), "a1")` | The response with a `Set-Cookie` header |
+| `WithLogout(response)` | Makes the browser forget the token. Call `Logout` too | `accounts.WithLogout(http.Reply(200, "bye"))` | The response with a `Set-Cookie` header |
+
+```nave
+import "std/accounts.nave" as accounts
+import "std/http.nave" as http
+import "std/sqlite.nave" as sqlite
+
+unit Route
+    request: http.Request
+    database: sqlite.Database
+    uses files, clock
+    out http.Response
+    let user = try accounts.UserOf(database, accounts.TokenOf(request)) else http.Reply(401, "Log in first")
+    => http.Reply(200, "Hello " + user.name)
+end
+
+unit Main
+    uses files, clock
+    out Text
+    let database = try sqlite.Open(":memory:") else error
+    do try accounts.Setup(database) else error
+    do try accounts.Register(database, "ann", "correct horse") else error
+    let token = try accounts.Login(database, "ann", "correct horse") else error
+    let request = http.Request(0, "GET", "/", "", [http.Header("cookie", "session=" + token)], "")
+    => Route(request, database).body
+end
+```
+
+```output
+Hello ann
+```
+
+[examples/accounts](../examples/accounts) is a server with registration, login and logout.
+
+What the library does by itself:
+
+- The database holds neither passwords nor tokens, only their hashes. Someone who reads it cannot log in with them.
+- After ten wrong passwords, a name has one attempt each minute until an hour passes without any. This also holds for the owner of the name, so an attacker can delay a login. Logins that exist go on.
+- An unknown name takes as long as a wrong password and gives the same error. `Register` does tell that a name is taken.
+- The cookie cannot be read by scripts in the page, is not sent with changes that other sites start, and is only sent over `https://` or to the same computer. A `GET` request must therefore never change anything.
+
+Checking a password keeps a process busy for a quarter of a second. Use [workers](#several-requests-at-once), so that others do not wait. Four workers checked about 15 passwords per second in a [measurement](../benchmarks/README.md#accounts). There is no confirmation by e-mail, no way to recover a forgotten password by itself, no second factor and no login through other sites. Nobody has reviewed the security of this library independently.
 
 ## Exact
 

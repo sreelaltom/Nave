@@ -79,6 +79,7 @@ Next(server: Server) uses network out ResultRequest  # waits for a request. Fail
 Respond(request: Request, response: Response) uses network out Bool
 Close(server: Server) uses network out Bool
 QueryOf(request: Request, name: Text) out core.MaybeText  # first value, decoded: "+" and %20 are spaces. "?q=" gives ""
+CookieOf(request: Request, name: Text) out core.MaybeText
 HeaderOf(headers: List[Header], name: Text) out core.MaybeText  # name in any case
 Reply(status: Int, body: Text) out Response  # text/plain
 ReplyJson(status: Int, json: Text) out Response  # json is finished JSON, as from toJson
@@ -174,6 +175,35 @@ Write(document: Document, position: Int) out Text
 
 - Lookups never stop the program. A missing path, another kind or a document that is not an object gives an error, or `present` false.
 - `toJson` gives a Text, so nest objects as records, or as `json.Raw`: `toJson(total: 5, by_name: json.Raw(json.Object([json.Field(name, toJson(2))])))`.
+
+```
+# crypto.nave, needs OpenSSL on the computer
+Random(bytes: Int) uses clock out Text  # 1 to 256 random bytes as hex digits
+Same(first: Text, second: Text) out Bool  # for tokens and signatures, in constant time
+Sha256(value: Text) out Text  # hex digits. Not for passwords
+Sign(key: Text, value: Text) out Text  # HMAC with SHA-256, for example to check a webhook
+HashHex(algorithm: Text, hex: Text) out Text  # algorithm "SHA256", "SHA512" or "SHA1", bytes as small hex digits
+SignHex(key: Text, hex: Text) out Text
+StretchHex(password: Text, salt: Text, rounds: Int) out Text  # PBKDF2
+HashPassword(password: Text) uses clock out Text  # store this text, never the password
+CheckPassword(password: Text, stored: Text) out Bool
+
+# accounts.nave, users and logins in an SQLite database
+record User(id: Int, name: Text)
+Setup(database: sqlite.Database) uses files out core.ResultBool  # creates its tables. Call it after sqlite.Open
+Register(database: sqlite.Database, name: Text, password: Text) uses files, clock out core.ResultInt  # gives the id. "the name is taken", or the name or password has a wrong length
+Login(database: sqlite.Database, name: Text, password: Text) uses files, clock out core.ResultText  # gives a token for 30 days. "wrong name or password" or "too many attempts, wait a minute"
+UserOf(database: sqlite.Database, token: Text) uses files, clock out ResultUser  # "not logged in"
+Logout(database: sqlite.Database, token: Text) uses files out core.ResultInt  # gives the number of logins ended
+SetPassword(database: sqlite.Database, user: Int, password: Text) uses files, clock out core.ResultBool  # without the old one. Ends all logins
+ChangePassword(database: sqlite.Database, user: User, old: Text, password: Text) uses files, clock out core.ResultBool  # ends all logins
+Remove(database: sqlite.Database, user: Int) uses files out core.ResultInt
+TokenOf(request: http.Request) out Text  # from the cookie or Authorization: Bearer
+WithLogin(response: http.Response, token: Text) out http.Response  # sets the cookie
+WithLogout(response: http.Response) out http.Response  # clears the cookie. Call Logout too
+```
+
+- A protected request: `let user = try accounts.UserOf(db, accounts.TokenOf(request)) else http.Reply(401, "log in first")`. Other tables can refer to `nave_users(id)`. Passwords take 0.2 seconds to check, so use `http.Workers`.
 
 ```
 # io.nave, console

@@ -1,0 +1,214 @@
+# User accounts and logins, kept in an SQLite database.
+import "core.nave" as core
+import "crypto.nave" as crypto
+import "http.nave" as http
+import "sqlite.nave" as sqlite
+import "text.nave" as text
+import "time.nave" as time
+
+export record User
+    id: Int
+    name: Text
+end
+
+export record ResultUser
+    ok: Bool
+    value: User
+    error: Text
+end
+
+record Secret
+    id: Int
+    name: Text
+    password: Text
+end
+
+# Creates the tables nave_users, nave_sessions and nave_attempts when they are missing. Call it after sqlite.Open.
+export unit Setup
+    database: sqlite.Database
+    uses files
+    out core.ResultBool
+    let users = "CREATE TABLE IF NOT EXISTS nave_users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL);"
+    let person = "user INTEGER NOT NULL REFERENCES nave_users(id) ON DELETE CASCADE"
+    let sessions = "CREATE TABLE IF NOT EXISTS nave_sessions (token TEXT PRIMARY KEY, " + person + ", expires INTEGER NOT NULL);"
+    let attempts = "CREATE TABLE IF NOT EXISTS nave_attempts (name TEXT PRIMARY KEY COLLATE NOCASE, count INTEGER NOT NULL, last INTEGER NOT NULL);"
+    => sqlite.Script(database, users + sessions + attempts)
+end
+
+unit CheckNew
+    password: Text
+    out core.ResultText
+    if size(password) < 8 or size(password) > 200
+        => fail "the password must have 8 to 200 characters"
+    end
+    => password
+end
+
+# Adds a user and gives the id. Names that only differ in capital letters are the same.
+export unit Register
+    database: sqlite.Database
+    name: Text
+    password: Text
+    uses files, clock
+    out core.ResultInt
+    let trimmed = text.Trim(name)
+    if trimmed == "" or size(trimmed) > 100
+        => fail "the name must have 1 to 100 characters"
+    end
+    do try CheckNew(password)
+    let stored = crypto.HashPassword(password)
+    let added = try sqlite.Run(database, "INSERT INTO nave_users (name, password) VALUES (?, ?) ON CONFLICT DO NOTHING", [trimmed, stored])
+    if added == 0
+        => fail "the name is taken"
+    end
+    => sqlite.LastId(database)
+end
+
+# Counts an attempt before the password is checked, so that several at once do not pass. After ten that failed,
+# a name has one attempt each minute, until an hour passes without any.
+unit Attempt
+    database: sqlite.Database
+    name: Text
+    uses files, clock
+    out core.ResultBool
+    let now = time.Now()
+    do try sqlite.Run(database, "DELETE FROM nave_attempts WHERE last < ?", [now - 3600000])
+    let sql = "INSERT INTO nave_attempts VALUES (?, 1, ?) ON CONFLICT (name) DO UPDATE SET count = count + 1, last = excluded.last WHERE count < 10 OR last < ?"
+    let counted = try sqlite.Run(database, sql, [name, now, now - 60000])
+    if counted == 0
+        => fail "too many attempts, wait a minute"
+    end
+    => core.ResultBool(true, true, "")
+end
+
+# The user with this name and password. An unknown name takes as long as a wrong password.
+unit Verify
+    database: sqlite.Database
+    name: Text
+    password: Text
+    uses files, clock
+    out ResultUser
+    do try Attempt(database, name)
+    let rows = try sqlite.Query(database, "SELECT id, name, password FROM nave_users WHERE name = ?", [name])
+    var secret = Secret(0, "", "scrypt$15$3$00000000000000000000000000000000$" + text.Repeat("0", 64))
+    for row in rows
+        set secret = Secret(row)
+    end
+    if not crypto.CheckPassword(password, secret.password)
+        => fail "wrong name or password"
+    end
+    do try sqlite.Run(database, "DELETE FROM nave_attempts WHERE name = ?", [name])
+    => User(secret.id, secret.name)
+end
+
+# Gives a token that proves who the client is for 30 days. The database only holds its hash.
+# The error is "wrong name or password", or "too many attempts, wait a minute" after ten wrong passwords.
+export unit Login
+    database: sqlite.Database
+    name: Text
+    password: Text
+    uses files, clock
+    out core.ResultText
+    if size(name) > 200
+        => fail "wrong name or password"
+    end
+    let user = try Verify(database, text.Trim(name), password)
+    let now = time.Now()
+    let token = crypto.Random(32)
+    do try sqlite.Run(database, "DELETE FROM nave_sessions WHERE expires < ?", [now])
+    do try sqlite.Run(database, "INSERT INTO nave_sessions VALUES (?, ?, ?)", [crypto.Sha256(token), user.id, now + time.Days(30)])
+    => token
+end
+
+# Who a token from Login belongs to. The error is "not logged in" for one that is unknown, old or empty.
+export unit UserOf
+    database: sqlite.Database
+    token: Text
+    uses files, clock
+    out ResultUser
+    let now = time.Now()
+    let sql = "SELECT id, name FROM nave_users JOIN nave_sessions ON user = id WHERE token = ? AND expires > ?"
+    let rows = try sqlite.Query(database, sql, [crypto.Sha256(token), now])
+    for row in rows
+        => User(row)
+    end
+    => fail "not logged in"
+end
+
+# Makes a token useless. Gives the number of logins that ended.
+export unit Logout
+    database: sqlite.Database
+    token: Text
+    uses files
+    out core.ResultInt
+    => sqlite.Run(database, "DELETE FROM nave_sessions WHERE token = ?", [crypto.Sha256(token)])
+end
+
+# Changes a password without asking for the old one, and ends all logins of the user.
+export unit SetPassword
+    database: sqlite.Database
+    user: Int
+    password: Text
+    uses files, clock
+    out core.ResultBool
+    do try CheckNew(password)
+    let stored = crypto.HashPassword(password)
+    let changed = try sqlite.Run(database, "UPDATE nave_users SET password = ? WHERE id = ?", [stored, user])
+    if changed == 0
+        => fail "no such user"
+    end
+    do try sqlite.Run(database, "DELETE FROM nave_sessions WHERE user = ?", [user])
+    => core.ResultBool(true, true, "")
+end
+
+# The same for a user who knows the old password.
+export unit ChangePassword
+    database: sqlite.Database
+    user: User
+    old: Text
+    password: Text
+    uses files, clock
+    out core.ResultBool
+    let known = try Verify(database, user.name, old)
+    => SetPassword(database, known.id, password)
+end
+
+# Removes a user and all logins. Gives the number of users removed.
+export unit Remove
+    database: sqlite.Database
+    user: Int
+    uses files
+    out core.ResultInt
+    => sqlite.Run(database, "DELETE FROM nave_users WHERE id = ?", [user])
+end
+
+# The token that a client sent in the cookie "session" or in the header "Authorization: Bearer TOKEN", or empty text.
+export unit TokenOf
+    request: http.Request
+    out Text
+    let cookie = http.CookieOf(request, "session")
+    if cookie.present
+        => cookie.value
+    end
+    let header = core.OrText(http.HeaderOf(request.headers, "authorization"), "")
+    if text.StartsWith(header, "Bearer ")
+        => text.Slice(header, 7, size(header))
+    end
+    => ""
+end
+
+# Makes a browser keep a token for 30 days and send it with each request. Scripts cannot read it, other sites cannot
+# use it to change something, and it is only sent over https:// or to the same computer.
+export unit WithLogin
+    response: http.Response
+    token: Text
+    out http.Response
+    => http.WithHeader(response, "Set-Cookie", "session=" + token + "; Max-Age=2592000; Path=/; Secure; HttpOnly; SameSite=Lax")
+end
+
+# Makes a browser forget the token. Call Logout too.
+export unit WithLogout
+    response: http.Response
+    out http.Response
+    => http.WithHeader(response, "Set-Cookie", "session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax")
+end
