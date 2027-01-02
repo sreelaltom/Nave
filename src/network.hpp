@@ -12,9 +12,13 @@ string network_source() {
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
-enum { N_SOCKETS = 1024, N_HEAD_LIMIT = 32768, N_PART = 16384 };
+enum { N_WORKERS = 256, N_SOCKETS = 1024, N_HEAD_LIMIT = 32768, N_PART = 16384 };
 enum { N_IDLE_TIME = 60000, N_REQUEST_TIME = 30000, N_DRAIN_TIME = 2000 };
 // The program holds N_OPEN and N_READY. The other connections belong to a server.
 enum { N_LISTENS = 1, N_OPEN, N_READY, N_READING, N_WRITING, N_DRAINING };
@@ -563,6 +567,82 @@ N_OP(int) n_op_http_secure(n_ops *r, long long id, const char *certificate, cons
     s->context = context;
     return 1;
 }
+// Start one worker, or give 0 for a failure. Only the worker returns with r->ready set.
+static pid_t n_worker(n_ops *r, volatile char *ready) {
+    pid_t parent = N_C(getpid)();
+    *ready = 0;
+    N_C(fflush)(NULL);
+    pid_t made = N_C(fork)();
+    if (made < 0) return n_failed(r);
+    if (made) return made;
+    // Workers end with the first process, also when it was killed.
+    N_C(prctl)(PR_SET_PDEATHSIG, SIGTERM);
+    if (N_C(getppid)() != parent) N_C(exit)(1);
+    r->ready = ready;
+    return 0;
+}
+static void n_pause(n_ops *r, long long milliseconds) {
+    (void)r;
+    struct timespec time = {milliseconds / 1000, milliseconds % 1000 * 1000000};
+    N_C(nanosleep)(&time, NULL);
+}
+// Go on as several processes that share a listener. This returns in each of them. The first process only
+// starts them, starts those again that fail, and ends when one of them ends by itself.
+N_OP(int) n_op_http_workers(n_ops *r, long long id, long long count) {
+    if (!n_socket_at(r, id, N_LISTENS)) return 0;
+    if (!count) count = N_C(sysconf)(_SC_NPROCESSORS_ONLN);
+    if (count < 1 || count > N_WORKERS) { r->error = "the number of workers is not from 0 to 256"; return 0; }
+    if (r->ready) { r->error = "this is a worker already"; return 0; }
+    // Connections and databases cannot be used by several processes.
+    if (r->databases) { r->error = "open databases after starting workers"; return 0; }
+    for (int i = 0; i < r->socket_top; ++i)
+        if (r->sockets[i] && r->sockets[i]->state != N_LISTENS) { r->error = "open connections after starting workers"; return 0; }
+    volatile char *ready = (volatile char *)N_C(mmap)(NULL, N_WORKERS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if ((void *)ready == MAP_FAILED) return n_failed(r);
+    // Connections wait in the system until their first bytes arrive, so that only a free worker takes them.
+    n_option(r, n_socket_at(r, id, N_LISTENS)->fd, IPPROTO_TCP, TCP_DEFER_ACCEPT);
+    pid_t workers[N_WORKERS] = {0}, ended = 0;
+    int status = 0;
+    // The first worker prepares everything alone, such as a new database. When it cannot, the program ends.
+    workers[0] = n_worker(r, ready);
+    if (!workers[0]) return r->ready != NULL;
+    while (!*ready) {
+        // It is left for the loop below when it had started.
+        siginfo_t gone = {0};
+        N_C(waitid)(P_PID, (id_t)workers[0], &gone, WEXITED | WNOHANG | WNOWAIT);
+        if (gone.si_pid && !*ready) {
+            N_C(waitpid)(workers[0], &status, 0);
+            N_C(exit)(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+        }
+        n_pause(r, 1);
+    }
+    for (;;) {
+        if (ended && WIFEXITED(status) && !WEXITSTATUS(status)) {
+            for (int i = 0; i < count; ++i) if (workers[i]) N_C(kill)(workers[i], SIGTERM);
+            for (int i = 0; i < count; ++i) if (workers[i]) N_C(waitpid)(workers[i], NULL, 0);
+            N_C(exit)(0);
+        }
+        for (int i = 0; i < count; ++i) {
+            if (workers[i]) continue;
+            workers[i] = n_worker(r, ready + i);
+            if (r->ready) return 1;
+            if (!workers[i]) { n_pause(r, 1000); --i; }
+        }
+        do ended = N_C(waitpid)(-1, &status, 0); while (ended < 0 && N_ERRNO == EINTR);
+        if (ended < 0) n_stop(r, "the workers are lost");
+        for (int i = 0; i < count; ++i) {
+            if (workers[i] != ended) continue;
+            workers[i] = 0;
+            if (WIFSIGNALED(status)) {
+                char text[64];
+                int size = N_C(snprintf)(text, sizeof(text), "nave: a worker was ended by signal %d\n", WTERMSIG(status));
+                N_C(fwrite)(text, 1, (size_t)size, N_STREAM(stderr));
+            }
+            // One that failed before its first request would fail again at once.
+            if (!ready[i]) { n_pause(r, 1000); ended = 0; }
+        }
+    }
+}
 N_OP(int) n_op_net_send(n_ops *r, long long id, const char *text, long long timeout) {
     return n_send(r, id, text, N_C(strlen)(text), timeout);
 }
@@ -855,7 +935,8 @@ static void n_tls_start(n_ops *r, n_socket *s, void *context) {
 }
 static void n_accept_all(n_ops *r, int server) {
     n_socket *listener = r->sockets[server];
-    for (int count = 0; count < 64; ++count) {
+    // A worker takes one at a time, which leaves the others to workers that are free.
+    for (int count = r->ready ? 63 : 0; count < 64; ++count) {
         int fd = N_C(accept4)(listener->fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (fd < 0) {
             int code = N_ERRNO;
@@ -884,6 +965,8 @@ N_OP(long long) n_op_http_next(n_ops *r, long long id, long long limit) {
     n_socket *listener = n_socket_at(r, id, N_LISTENS);
     int server = (int)((id - 1) % N_SOCKETS);
     if (!listener) return 0;
+    if (r->ready) *r->ready = 1;
+    int taken = 0;           // A worker reads a new connection before it takes another.
     for (;;) {
         // Start after the connection that was served last, so that each gets its turn.
         int top = r->socket_top, count = 0;
@@ -920,7 +1003,12 @@ N_OP(long long) n_op_http_next(n_ops *r, long long id, long long limit) {
             int i = places[k];
             n_socket *s = r->sockets[i];
             if (!s || s->fd != items[k].fd) continue;
-            if (i == server) { if (found > 0 && items[k].revents) n_accept_all(r, server); continue; }
+            if (i == server) {
+                if (found <= 0 || !items[k].revents) continue;
+                taken = r->ready && !(taken && found > 1);
+                if (taken || !r->ready) n_accept_all(r, server);
+                continue;
+            }
             if (found > 0 && items[k].revents) {
                 if (s->state == N_WRITING) { n_flush(r, i); continue; }
                 if (items[k].revents & POLLOUT && s->wired < s->wire.size && n_tls_move(r, s) < 0) { n_end_socket(r, i); continue; }

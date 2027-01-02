@@ -129,31 +129,39 @@ To look for values that are freed too early, about 2,800 random programs on the 
 
 ### HTTP backend
 
-`python3 benchmarks/http_backend.py` measures the [example backend](../examples/backend) with 20 tasks on both backends, and [the same API](v06/tasks_server.py) with Python's `http.server`. Each figure is the median of 3 runs of 2 seconds on one machine with 16 processors. A [load generator](v06/load.c) with one thread on the same computer keeps 32 connections open and sends the next request after each response.
+`python3 benchmarks/http_backend.py` measures the [example backend](../examples/backend) with 20 tasks on both backends, and [the same API](v06/tasks_server.py) with Python's `http.server`. The example answers with four worker processes, and the Python server with one thread for each connection. Both use SQLite with a write-ahead log. Each figure is the median of 3 runs of 2 seconds on one machine with 16 processors. A [load generator](v06/load.c) with one thread on the same computer keeps 32 connections open and sends the next request after each response.
 
 | Measure | Nave, direct backend | Nave, C backend | Python |
 | --- | --- | --- | --- |
-| Read one task | 41,700 requests/s, 0.7 ms | 42,400 requests/s, 0.7 ms | 7,800 requests/s, 3.9 ms |
-| Read one task, one connection | 24,300 requests/s | 25,100 requests/s | 8,800 requests/s |
-| List 20 tasks | 23,800 requests/s, 1.3 ms | 28,200 requests/s, 1.1 ms | 6,400 requests/s, 4.9 ms |
-| Add a task, database in memory | 9,400 requests/s, 3.3 ms | 10,300 requests/s, 3.0 ms | 7,300 requests/s, 4.3 ms |
-| Add a task, database on a disk | 718 requests/s, 44 ms | 720 requests/s, 44 ms | 668 requests/s, 47 ms |
-| Peak memory | 8.9 MB | 9.1 MB | 25.5 MB |
-| Time until it listens | 1 ms | 2 ms | 70 ms |
-| Compilation | 17 ms | 2,090 ms | none |
-| Executable | 116 KB | 161 KB | |
+| Read one task | 147,000 requests/s, 0.20 ms | 149,800 requests/s, 0.19 ms | 8,000 requests/s, 3.8 ms |
+| Read one task, one connection | 34,900 requests/s | 36,600 requests/s | 10,100 requests/s |
+| List 20 tasks | 142,300 requests/s, 0.19 ms | 142,000 requests/s, 0.19 ms | 7,100 requests/s, 4.4 ms |
+| Add a task, database in memory | 36,900 requests/s, 0.31 ms | 38,600 requests/s, 0.24 ms | 8,500 requests/s, 3.7 ms |
+| Add a task, database on a disk | 2,600 requests/s, 10 ms | 2,600 requests/s, 7 ms | 2,200 requests/s, 13 ms |
+| Memory after the load, all processes | 27 MB | 27 MB | 16 MB |
+| Time until it listens | 1 ms | 1 ms | 63 ms |
+| Compilation | 30 ms | 2,860 ms | none |
+| Executable | 166 KB | 197 KB | |
 
-Times in milliseconds are median latencies. What these figures do not show:
+Times in milliseconds are median latencies. In a separate run with databases in memory, one process and four workers were compared:
 
-- On a disk, adding a task takes as long as the disk needs to store it, so the language makes almost no difference. The other rows used `tmpfs`, which is memory.
-- Python's `http.server` is a simple server for one process. Frameworks made for production, and other languages, have not been compared.
+| Measure | One process | One process, with a write-ahead log | Four workers | Four workers, with a write-ahead log |
+| --- | --- | --- | --- | --- |
+| Read one task | 49,900 requests/s | 81,900 requests/s | 161,200 requests/s | 153,900 requests/s |
+| Add a task | 11,500 requests/s | 40,700 requests/s | 9,800 requests/s | 35,100 requests/s |
+| Slowest 1% when adding | 3 ms | 1 ms | 25 ms | 9 ms |
+| Memory | 8 MB | 9 MB | 28 MB | 27 MB |
+
+What these figures do not show:
+
+- Workers help with reading and calculating. SQLite writes one change at a time, so they do not add tasks faster, and some requests wait longer for their turn.
+- The load generator has one thread, which may be the limit at more than 100,000 requests per second.
+- On a disk, adding a task takes as long as the disk needs to store it, so the language makes little difference. The other rows used `tmpfs`, which is memory.
+- Python's `http.server` is a simple server whose threads take turns on one processor. Frameworks made for production, and other languages, have not been compared.
 - The client ran on the same computer, so there was no real network.
-- Figures vary much between runs. In another run on the same day, all three servers were slower, with 20,600, 27,700 and 3,000 requests per second for reading one task.
-- A Nave server uses one processor.
+- Figures vary much between runs.
 
-An earlier version of the example kept its tasks in memory and wrote a JSON file after each change. It read one task 67,600 times per second on the direct backend, because it did not ask a database. Adding to it would have become slower with every task, as the whole file was written.
-
-With `--soak 60`, each backend alternated between reading and adding tasks for a minute and answered about 1.5 million requests without an error. Memory rose from 9.1 to 10.5 MB within the first 20 seconds and then stayed almost the same. Runs of several hours have not been tested. See the results [in memory](http-backend-results.json) and [on a disk](http-backend-disk-results.json).
+Before the workers and the write-ahead log, `--soak 60` alternated between reading and adding tasks for a minute and answered about 1.5 million requests without an error. Memory rose from 9.1 to 10.5 MB within the first 20 seconds and then stayed almost the same. Runs of several hours have not been tested. See the results [in memory](http-backend-results.json) and [on a disk](http-backend-disk-results.json).
 
 Direct executables contain the network and database operations only when they use them. The smallest one with a text has 30 KB.
 

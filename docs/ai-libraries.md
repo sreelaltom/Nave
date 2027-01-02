@@ -74,6 +74,7 @@ record Response(status: Int, headers: List[Header], body: Text)
 record Server(id: Int, port: Int, limit: Int)  # limit is the largest body, 1048576 bytes: http.Server(server, limit: 5000)
 Listen(host: Text, port: Int) uses network out ResultServer  # "127.0.0.1" is this computer only, port 0 picks a free one
 ListenSecure(host: Text, port: Int, certificate: Text, key: Text) uses network out ResultServer  # HTTPS, with the contents of the two PEM files
+Workers(server: Server, count: Int) uses network out core.ResultBool  # goes on as count processes, 0 is one per processor. Call it after Listen and before sqlite.Open. They share no values
 Next(server: Server) uses network out ResultRequest  # waits for a request. Fails only when the server cannot go on
 Respond(request: Request, response: Response) uses network out Bool
 Close(server: Server) uses network out Bool

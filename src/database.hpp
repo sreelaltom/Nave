@@ -113,6 +113,7 @@ N_OP(long long) n_op_db_open(n_ops *r, const char *path, long long timeout) {
         if (code) { n_sqlite_failed(r, d->handle); q->close(d->handle); return 0; }
         d->statement = NULL;
         d->id = q->count++ * N_DATABASES + i + 1;
+        ++r->databases;
         return d->id;
     }
     r->error = "too many open databases";
@@ -154,6 +155,7 @@ N_OP(int) n_op_db_close(n_ops *r, long long id) {
     for (int i = 0; i < N_KEPT; ++i) { r->sqlite->finalize(d->kept[i]); d->kept[i] = NULL; }
     r->sqlite->close(d->handle);
     d->id = 0;
+    --r->databases;
     return 1;
 }
 // Run statements without values and drop their rows.

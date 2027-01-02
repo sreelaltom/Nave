@@ -42,6 +42,7 @@ const vector<Operation> operations = {
     {"net_close",{"Int"},"Bool","network"},
     {"net_secure",{"Int","Text","Int"},"Bool","network"},
     {"http_secure",{"Int","Text","Text"},"Bool","network"},
+    {"http_workers",{"Int","Int"},"Bool","network"},
     {"http_next",{"Int","Int"},"Int","network"},
     {"http_respond",{"Int","Text","Text"},"Bool","network"},
     {"http_receive",{"Int","Bool","Int","Int"},"Bool","network"},
@@ -99,7 +100,8 @@ const vector<string> operation_symbols = {
     "snprintf","stdin","stdout","stderr","fopen","fclose","fread","fwrite","fflush","ferror","getline","stat",
     "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort","memmove","strcmp","fsync",
     "fileno","socket","bind","listen","accept4","connect","getaddrinfo","freeaddrinfo","gai_strerror","getnameinfo",
-    "getsockname","getpeername","setsockopt","getsockopt","poll","recv","send","shutdown","close","dlopen","dlsym"};
+    "getsockname","getpeername","setsockopt","getsockopt","poll","recv","send","shutdown","close","dlopen","dlsym",
+    "fork","waitpid","waitid","getpid","getppid","kill","prctl","sysconf"};
 // Space for the members after the symbols, checked by the C source.
 const size_t operation_state_size = 1024;
 

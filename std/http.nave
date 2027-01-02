@@ -61,6 +61,14 @@ unit Encrypt
     from "nave" call http_secure
 end
 
+unit Divide
+    listener: Int
+    count: Int
+    uses network
+    out Bool
+    from "nave" call http_workers
+end
+
 unit NextId
     listener: Int
     limit: Int
@@ -275,6 +283,20 @@ export unit ListenSecure
         => fail problem
     end
     => server
+end
+
+# Goes on as count processes that share the work of a server, or one for each processor when count is 0. What follows
+# runs in each of them, with its own values, so open databases after this. A worker that fails is started again.
+export unit Workers
+    server: Server
+    count: Int
+    uses network
+    out core.ResultBool
+    let ok = Divide(server.id, count)
+    if not ok
+        => core.ResultBool(false, false, Problem())
+    end
+    => core.ResultBool(true, true, "")
 end
 
 # Without the scheme and host that a request for a proxy has.

@@ -14,14 +14,14 @@ export record ResultTasks
     error: Text
 end
 
-# Opens the database and creates the table when it is missing.
+# Opens the database and creates the table when it is missing. With WAL, reading and writing do not wait for each other.
 export unit Open
     path: Text
     uses files
     out sqlite.ResultDatabase
     let database = try sqlite.Open(path)
     let columns = "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0"
-    do try sqlite.Script(database, "CREATE TABLE IF NOT EXISTS tasks (" + columns + ")") else fail path + ": " + error
+    do try sqlite.Script(database, "PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS tasks (" + columns + ")") else fail path + ": " + error
     => database
 end
 

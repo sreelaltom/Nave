@@ -340,6 +340,7 @@ A server waits for requests with `Next` and answers each one with `Respond`. Uni
 | --- | --- | --- | --- |
 | `Listen(host, port)` | Starts a server. Host `127.0.0.1` accepts only this computer and `0.0.0.0` accepts all. Port 0 lets the system choose | `http.Listen("127.0.0.1", 0)` | The server as a `ResultServer` |
 | `ListenSecure(host, port, certificate, key)` | The same for HTTPS. `certificate` and `key` are the contents of PEM files, see [HTTPS](#serve-https) | `http.ListenSecure("0.0.0.0", 443, certificate, key)` | The server as a `ResultServer` |
+| `Workers(server, count)` | Goes on as `count` processes that share the requests, or as one for each processor when `count` is 0. See [workers](#several-requests-at-once) | `http.Workers(server.value, 300)` | `{ok: false, value: false, error: the number of workers is not from 0 to 256}` |
 | `Next(server)` | Waits for a complete request from any client. Fails only when the server cannot go on | `http.Next(server.value)` | The request as a `ResultRequest` |
 | `Respond(request, response)` | Sends the answer. Gives false when the client has gone or the request was answered before | `http.Respond(request.value, http.Reply(200, "hi"))` | Sends a response, then gives true |
 | `Close(server)` | Stops the server and closes its connections | `http.Close(server.value)` | Stops, then gives true |
@@ -441,6 +442,42 @@ The certificate comes first in its file, followed by those that lead to one that
 
 Clients need TLS 1.2 or 1.3. A client that sends plain HTTP to this port, or a damaged message, only loses its own connection. Ports below 1024 need a permission from the system, for example `sudo setcap cap_net_bind_service=+ep ./program` on Linux.
 
+### Several requests at once
+
+One process answers one request after another, so a slow calculation or query delays the others. `Workers` divides the work between several processes, which the computer runs at the same time. Call it after `Listen` and before opening a database:
+
+```nave
+import "std/http.nave" as http
+import "std/sqlite.nave" as sqlite
+
+unit Serve
+    server: http.Server
+    database: sqlite.Database
+    uses files, network
+    out Text
+    let request = try http.Next(server) else error
+    let rows = sqlite.Query(database, "SELECT count(*) AS tasks FROM tasks", [])
+    do http.Respond(request, http.Reply(200, toText(size(rows.value))))
+    => Serve(server, database)
+end
+
+unit Main
+    uses files, network
+    out Text
+    let server = try http.Listen("127.0.0.1", 8080) else error
+    do try http.Workers(server, 4) else error
+    let database = try sqlite.Open("tasks.db") else error
+    => Serve(server, database)
+end
+```
+
+- What follows `Workers` runs in each process with its own values, so a count or cache in one is not seen by the others. Keep what they share in a database.
+- The first worker runs alone until it waits for a request, so it can create tables. When it fails before that, the program ends with its message.
+- A worker that fails later only loses its own connections. The program writes the error and starts another one.
+- When `Serve` ends in one worker, all end. They also end when the program is stopped.
+- Each worker can have 1,000 connections open. A connection stays with its worker, so a slow request still delays others from the same connection.
+- With SQLite, run `PRAGMA journal_mode = WAL` once through `sqlite.Script`. Then reading and writing do not wait for each other.
+
 ### Libraries and certificates
 
 For `https://`, the client and server use OpenSSL. The computer that runs the program needs the library `libssl.so.3`, which is the package `libssl3` or `libssl3t64` on Debian and Ubuntu. Programs that only use `http://` do not need it. A server that the client asks must use TLS 1.2 or 1.3 and have a valid certificate for its host from an authority that the computer trusts. This cannot be turned off. To trust another authority, such as one for tests, give its file when starting the program, as in `SSL_CERT_FILE=ca.pem ./program`. The error names the reason, for example `a.example:443: the certificate was refused: certificate has expired`. A response that was cut off is an error.
@@ -450,7 +487,7 @@ For `https://`, the client and server use OpenSSL. The computer that runs the pr
 - A server reads its certificate once, at the start. Start it again after the certificate was renewed.
 - The client does not follow redirects.
 - Bodies and headers are UTF-8 text without null characters. Images and other binary uploads get status 400, and a client gets an error for such a response.
-- Requests are answered one after another, so a long calculation delays all clients.
+- Requests are answered one after another in each process. Use [workers](#several-requests-at-once) so that a long calculation does not delay all clients.
 - A program cannot react to being stopped, for example with Ctrl+C. Store data before answering, in a database or with `fs.Replace`.
 - There is no support for cookies, compression, HTTP/2 or WebSocket. The client opens a connection for each request and does not follow redirects. Looking up a host name can take longer than the timeout.
 
