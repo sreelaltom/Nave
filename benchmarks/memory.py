@@ -66,7 +66,7 @@ end""",
     for n in items.RangeInt(0, 50000)
         set values = append(values, n * 7919 % 100003)
     end
-    => items.SortInt(values)[100] + size(items.DistinctInt(items.SliceInt(values, 0, 1000)))
+    => items.SortInt(values)[100] + size(items.Distinct(items.Slice(values, 0, 1000)))
 end""",
     "recursion": """unit Fib
     n: Int

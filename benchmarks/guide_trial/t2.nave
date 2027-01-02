@@ -9,6 +9,6 @@ unit Main
             set chars = append(chars, ch)
         end
     end
-    let reversed = col.ReverseText(chars)
+    let reversed = col.Reverse(chars)
     => joinText(chars, "") == joinText(reversed, "")
 end

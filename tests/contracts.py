@@ -47,9 +47,9 @@ def documented():
                         continue
                     if not CONTRACT.match(contract):
                         wrong.append(f"{page}: {contract} is not a contract")
-                    types = ("Int", "Text") if re.search(r"T\b", contract) else ("",)
+                    types = ("Int", "Text") if re.search(r"\wT\b", contract) else ("",)
                     for name in types:
-                        full = re.sub(r"T\b", name, contract)
+                        full = re.sub(r"T\b", name, contract) if name else contract
                         if not re.match(r"record Result(\w+)\(ok: Bool, value: \1, error: Text\)$", full):
                             if full in found.setdefault(library, set()):
                                 wrong.append(f"{page}: {library} lists {full} twice")

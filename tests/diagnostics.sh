@@ -225,7 +225,7 @@ let x = null|unknown value null, there is no null, use a record with present and
 let x = l.size|use size(value) for the length of a Text, List or Map|let x = size(l)
 let x = 2 ** 3|unexpected token *, use PowInt from std/math.nave for powers
 let x = 5 // 2|unexpected token /|let x = 5 / 2
-let x = l[0:1]|there are no slices, use SliceInt or SliceText from std/collections.nave, or Slice from std/text.nave
+let x = l[0:1]|there are no slices, use Slice from std/collections.nave, or from std/text.nave for a Text
 let x = 1 < 2 < 3|unexpected token <, comparisons do not chain, join two with and
 let x = l == l|cannot compare List[Int] and List[Int], compare their fields or elements
 let x = 1 +|expected expression after +, a statement must fit on one line

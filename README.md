@@ -227,10 +227,10 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 
 #### Standard libraries and runtime
 
-- [x] `std.core` — optional values for `Int` and `Text`, and results for `Int`, `Text`, `Decimal` and `Bool`. Generic types remain planned.
+- [x] `std.core` — optional values for `Int` and `Text`, and results for `Int`, `Text`, `Decimal` and `Bool`. Generic records remain planned.
 - [x] `std.text` — joining, searching, splitting, slicing, trimming, replacing, padding, formatting and number parsing.
 - [x] `std.math` — min, max, clamp, absolute value, rounding, powers, divisors, roots, logarithms and trigonometry.
-- [x] `std.collections` — searching, slicing, reversing, concatenating and removing duplicates for `Int` and `Text` lists, plus integer ranges, sums, extremes and sorting. Generic operations remain planned.
+- [x] `std.collections` — searching, slicing, reversing, concatenating and removing duplicates for lists of every type, sorting by keys, plus integer ranges, sums and extremes.
 - [x] Add the operations these libraries need: division, remainder, list append, text splitting and number conversion.
 - [x] Add `and` and `or`, `else if` chains and optional `else`.
 - [x] Add edit context: one unit's source with the contracts it uses and its callers.
@@ -314,6 +314,8 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Keep values in registers, inline small units and change unshared lists and maps in place, and compare thirteen common tasks with C and Python.
 - [x] Repeat with `while`.
 - [x] Change units and records by name with `nave edit`, as whole declarations or single lines.
+- [x] Write one unit for every type, as in `Contains(values: List[T], item: T)`.
+- [ ] Generic records.
 - [ ] Compare the speed of complete applications with other languages on several machines.
 - [ ] Test AI comprehension, edit success and context cost against established languages on larger projects, harder tasks and independent models.
 - [ ] Rewrite the compiler in Nave when the language can express it.

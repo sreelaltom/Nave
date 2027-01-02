@@ -10,5 +10,5 @@ unit Main
             set names = append(names, parts[0])
         end
     end
-    => joinText(col.ReverseText(names), "|")
+    => joinText(col.Reverse(names), "|")
 end

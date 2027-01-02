@@ -36,8 +36,9 @@ end
 
 ## Rules
 
-- Types: `Int` (64-bit, wraps), `Decimal` (binary float), `Bool` (`true`, `false`), `Text`, `List[T]`, `Map[Int, T]`, `Map[Text, T]`, records. No null, own generics, lambdas, methods or classes.
+- Types: `Int` (64-bit, wraps), `Decimal` (binary float), `Bool` (`true`, `false`), `Text`, `List[T]`, `Map[Int, T]`, `Map[Text, T]`, records. No null, lambdas, methods or classes.
 - `let` is immutable. `var` is changed with `set`. Types are inferred. A name cannot be declared again while it is in scope, including as a loop variable. Separate blocks and loop passes can reuse names.
+- An input of type `T`, `List[T]` or `Map[Text, T]` takes any type, and `T` can then be used in the output and the body. Any single capital letter does this. Records cannot have such fields.
 - Declarations can be in any order.
 - Arguments can be named, in any order: `Item(price: 4, name: "Jam")`. Unnamed ones come first: `Item("Jam", price: 4)`. Name them when neighbours share a type. Swapped names such as `Size(height, width)` are an error.
 - A record can have a list or map of its own type as a field, for trees.
@@ -88,7 +89,7 @@ let name = try http.QueryOf(request, "name") else Missing()   # Maybe records (p
 
 This page and [ai-libraries.md](ai-libraries.md) hold the exact contract of every exported unit and record. The test suite compares them with the source, so the library source has nothing to add. Do not open it.
 
-Lines read like the compiler's own contracts: inputs with types, then `uses`, then `out`. Every library is a file that is imported by relative path, and calls need its alias, as in `text.Trim(name)`. A final `T` stands for `Int` or `Text`, so `SortT` means `SortInt` and `SortText`.
+Lines read like the compiler's own contracts: inputs with types, then `uses`, then `out`. Every library is a file that is imported by relative path, and calls need its alias, as in `text.Trim(name)`. A `T` at the end of a name stands for `Int` or `Text`, so `SortT` means `SortInt` and `SortText`. Units whose names have no `T` take lists of any type `T`, also records.
 
 ```
 # core.nave, import "std/core.nave" as core
@@ -131,15 +132,16 @@ ParseInt(text: Text) out core.ResultInt  # digits with an optional minus, nothin
 ParseDecimal(text: Text) out core.ResultDecimal  # 12, -0.5, 1e3
 
 # collections.nave
-ContainsT(values: List[T], item: T) out Bool
-IndexOfT(values: List[T], item: T) out Int  # -1 if absent
-CountT(values: List[T], item: T) out Int
-FirstT(values: List[T]) out core.MaybeT
-LastT(values: List[T]) out core.MaybeT
-ConcatT(first: List[T], second: List[T]) out List[T]
-ReverseT(values: List[T]) out List[T]
-SliceT(values: List[T], start: Int, length: Int) out List[T]
-DistinctT(values: List[T]) out List[T]  # keeps the first of each
+Contains(values: List[T], item: T) out Bool
+IndexOf(values: List[T], item: T) out Int  # -1 if absent
+Count(values: List[T], item: T) out Int
+First(values: List[T], otherwise: T) out T
+Last(values: List[T], otherwise: T) out T
+Concat(first: List[T], second: List[T]) out List[T]
+Reverse(values: List[T]) out List[T]
+Slice(values: List[T], start: Int, length: Int) out List[T]
+Distinct(values: List[T]) out List[T]  # keeps the first of each
+SortBy(values: List[T], keys: List[K]) out List[T]  # for records: by a list with the key of each value
 SortT(values: List[T]) out List[T]  # ascending, texts by code point
 SumInt(values: List[Int]) out Int
 MinimumInt(values: List[Int]) out core.MaybeInt

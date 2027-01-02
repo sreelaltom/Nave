@@ -212,6 +212,17 @@ struct Modules {
             const Module &target = files[it->second];
             if (!target.exports.count(member)) {
                 string near = closest(member,{target.exports.begin(),target.exports.end()});
+                // One unit for every type stands in for SliceText and its like.
+                for (const string type : {"Int","Text","Decimal","Bool"}) {
+                    const size_t length = member.size() - std::min(member.size(),type.size());
+                    if (member.substr(length) == type && target.exports.count(member.substr(0,length))) near = member.substr(0,length);
+                }
+                // Sort could be SortInt, SortText or SortBy.
+                string longer;
+                if (near.empty())
+                    for (const auto &name : target.exports)
+                        if (name.rfind(member,0) == 0) longer += (longer.empty() ? "" : " or ") + alias + "." + name;
+                if (!longer.empty()) fail(line,"module " + alias + " does not export " + member + ", use " + longer);
                 fail(line,with_hint("module " + alias + " does not export " + member,near.empty() ? "" : "use " + alias + "." + near),
                      near.empty() ? Fix{} : swapped(line,name,alias + "." + near,false));
             }

@@ -353,7 +353,7 @@ When something is wrong, the message gives the file and line, such as `hello.nav
 
 ## What Nave cannot do yet
 
-Programs cannot open windows, use HTTPS or start other programs, unless they call a C library through an [external unit](interoperability.md). There are no generic types, and library units exist separately for `Int` and `Text`. Records, lists and maps cannot be compared with `==`. The [roadmap](../README.md#development-roadmap) lists what is planned.
+Programs cannot open windows, use HTTPS or start other programs, unless they call a C library through an [external unit](interoperability.md). [Units can be generic](language.md#generic-units), but records cannot. Records, lists and maps cannot be compared with `==`. The [roadmap](../README.md#development-roadmap) lists what is planned.
 
 ## Next steps
 

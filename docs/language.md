@@ -65,6 +65,54 @@ Every path through a unit must return. Statements after a return in the same blo
 
 The entry unit is `Main` unless `--entry` names another. Its inputs come from the command line and can be Int, Decimal, Bool or Text. Its result can have any type and is printed followed by a newline. Lists print as `[1, 2]` and records as `{name: Alex, age: 24}`.
 
+### Generic units
+
+A single capital letter as the type of an input stands for any type. The output can use the letters that the inputs have.
+
+```nave
+record Item
+    name: Text
+    price: Int
+end
+
+unit Pick
+    yes: Bool
+    first: T
+    second: T
+    out T
+    if yes
+        => first
+    end
+    => second
+end
+
+unit Pair
+    value: T
+    out List[T]
+    => [value, value]
+end
+
+unit Main
+    out Text
+    let item = Pick(false, Item("Tea", 3), Item("Jam", 4))
+    => item.name + toText(size(Pair(2.5))) + Pick(true, "a", "b")
+end
+```
+
+```output
+Jam2a
+```
+
+Each call decides what the letters are, and there is nothing to write for it. All inputs with the same letter must have the same type, except that an Int goes with a Decimal. An empty list needs its type when no other input shows it, as in `items.Reverse(List[Int]())`.
+
+The compiler makes a copy of the unit for each set of types, so generic units are as fast as others. What the body does must work for the types of the calls. Otherwise the message names them:
+
+```text
+main.nave:10: cannot compare Item and Item, compare their fields or elements (with T as Item in the call on line main.nave:18)
+```
+
+A unit that no call uses is checked with Int. Records, external units and the entry unit cannot be generic.
+
 ## Types
 
 | Type | Meaning | Example |
