@@ -133,8 +133,8 @@ IsNull(row: Row, column: Text) out Bool
 ValueOf(row: Row, column: Text) out Value
 ```
 
-- Write `?` or `?1`, `?2` in the SQL for each value, and never join outside text into it. Plain values become a `Value`, also in `append`: `sqlite.Query(db, "SELECT id, name FROM t WHERE id = ? OR name = ?", [5, name])`. Without values, pass `[]`.
-- `Item(row)` reads each field of a record from the column with its name, and `Item(row, tags: tags)` all but the named ones. `List[Item](rows)` reads all rows, and `List[Text](rows)` or `List[Int](rows)` rows with one column: `List[Int](rows)[0]` for a `COUNT(*)`. A null or missing column stops the program, but a `core.MaybeText` field can be null.
+- Write `?` or `?1`, `?2` in the SQL for each value, and never join outside text into it. Plain values become a `Value`, also in `append`: `sqlite.Query(db, "SELECT id, name FROM t WHERE id = ? OR name = ?", [5, name])`. Without values, pass `[]`. In a `let`, state the type: `List[sqlite.Value](5, name)`.
+- `Item(row)` reads each field of a record from the column with its name, and `Item(row, tags: tags)` all but the named ones. `List[Item](rows)` gives a plain `List[Item]` of all rows, and `List[Text](rows)` or `List[Int](rows)` rows with one column: `List[Int](rows)[0]` for a `COUNT(*)`. A null or missing column stops the program, but a `core.MaybeText` field can be null.
 - Foreign keys are checked, also `ON DELETE CASCADE`. SQLite's `lower()` and `LIKE` fold only A to Z, and `instr(a, b) > 0` searches without wildcards.
 - A transaction puts its changes in a unit of their own, which can use `try` freely:
 

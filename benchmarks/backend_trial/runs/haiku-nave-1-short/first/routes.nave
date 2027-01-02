@@ -1,0 +1,278 @@
+import "../../std/core.nave" as core
+import "../../std/http.nave" as http
+import "../../std/json.nave" as json
+import "../../std/sqlite.nave" as sqlite
+import "../../std/text.nave" as text
+import "../../std/url.nave" as url
+import "tasks.nave" as store
+
+record ResultTask
+    ok: Bool
+    value: store.Task
+    error: Text
+end
+
+unit Problem
+    status: Int
+    message: Text
+    out http.Response
+    => http.ReplyJson(status, toJson(error: message))
+end
+
+# The reason stays on the server, as it can reveal paths and table names.
+unit Broken
+    out http.Response
+    => Problem(500, "the database does not work")
+end
+
+unit NotAllowed
+    methods: Text
+    out http.Response
+    => http.WithHeader(Problem(405, "use " + methods), "Allow", methods)
+end
+
+# The ETag of a task: its version in double quotes.
+unit ETagOf
+    task: store.Task
+    out Text
+    => "\"" + toText(task.version) + "\""
+end
+
+unit TaskReply
+    status: Int
+    task: store.Task
+    out http.Response
+    => http.WithHeader(http.ReplyJson(status, toJson(task)), "ETag", ETagOf(task))
+end
+
+# False when an If-Match header names another version than the task has.
+unit Matches
+    request: http.Request
+    task: store.Task
+    out Bool
+    let wanted = http.HeaderOf(request.headers, "If-Match")
+    if not wanted.present
+        => true
+    end
+    => wanted.value == ETagOf(task)
+end
+
+# Applies the priority and tags that a body gives to a task. Absent fields keep their value.
+unit Extras
+    body: json.Document
+    task: store.Task
+    out ResultTask
+    var changed = task
+    if json.Find(body, "priority").present
+        let priority = try store.CheckPriority(json.IntAt(body, "priority"))
+        set changed = store.Task(changed, priority: priority)
+    end
+    if json.Find(body, "tags").present
+        let tags = try store.CheckTags(json.TextsAt(body, "tags"))
+        set changed = store.Task(changed, tags: tags)
+    end
+    => ResultTask(ok: true, value: changed, error: "")
+end
+
+# Reads a whole number from a query value, or gives the fallback when the query has none.
+unit IntParam
+    parameter: core.MaybeText
+    fallback: Int
+    low: Int
+    out core.ResultInt
+    if not parameter.present
+        => fallback
+    end
+    let number = try text.ParseInt(parameter.value) else fail "not a whole number"
+    if number < low
+        => fail "too small"
+    end
+    => number
+end
+
+# GET /tasks, with done, q, tag, limit and offset to select and page.
+unit ListTasks
+    request: http.Request
+    database: sqlite.Database
+    uses files
+    out http.Response
+    let done = http.QueryOf(request, "done")
+    if done.present and done.value != "true" and done.value != "false"
+        => Problem(400, "done must be true or false")
+    end
+    let limit = try IntParam(http.QueryOf(request, "limit"), 50, 1) else Problem(400, "limit must be an integer from 1 to 100")
+    if limit > 100
+        => Problem(400, "limit must be an integer from 1 to 100")
+    end
+    let offset = try IntParam(http.QueryOf(request, "offset"), 0, 0) else Problem(400, "offset must be an integer of at least 0")
+    let filter = store.Filter(done: done, search: http.QueryOf(request, "q"), tag: http.QueryOf(request, "tag"))
+    let tasks = try store.Page(database, filter, limit, offset) else Broken()
+    let total = try store.Count(database, filter) else Broken()
+    => http.WithHeader(http.ReplyJson(200, toJson(tasks)), "X-Total-Count", toText(total))
+end
+
+# POST /tasks with {"title": "...", "priority": 1, "tags": ["home"]}. Priority and tags are optional.
+unit CreateTask
+    request: http.Request
+    database: sqlite.Database
+    uses files
+    out http.Response
+    let body = try json.Parse(request.body) else Problem(400, error)
+    let title = try store.CheckTitle(json.TextAt(body, "title")) else Problem(422, error)
+    let draft = try Extras(body, store.Task(id: 0, title: title, done: false, priority: 2, version: 1, tags: [])) else Problem(422, error)
+    let id = try store.Create(database, draft) else Broken()
+    let task = store.Task(draft, id: id)
+    => http.WithHeader(TaskReply(201, task), "Location", "/tasks/" + toText(id))
+end
+
+# PUT /tasks/ID with a title, done, priority, tags or any of them. What is missing stays as it is.
+unit ChangeTask
+    request: http.Request
+    database: sqlite.Database
+    task: store.Task
+    uses files
+    out http.Response
+    let body = try json.Parse(request.body) else Problem(400, error)
+    var changed = task
+    if json.Find(body, "title").present
+        let title = try store.CheckTitle(json.TextAt(body, "title")) else Problem(422, error)
+        set changed = store.Task(changed, title: title)
+    end
+    if json.Find(body, "done").present
+        let done = try json.BoolAt(body, "done") else Problem(422, "done must be true or false")
+        set changed = store.Task(changed, done: done)
+    end
+    let edited = try Extras(body, changed) else Problem(422, error)
+    let revised = store.Revised(task, edited)
+    if revised.version != task.version
+        do try store.Save(database, revised) else Broken()
+    end
+    => TaskReply(200, revised)
+end
+
+unit RemoveTask
+    database: sqlite.Database
+    id: Int
+    uses files
+    out http.Response
+    do try store.Remove(database, id) else Broken()
+    => http.Response(204, [], "")
+end
+
+# GET, PUT and DELETE of /tasks/ID. PUT and DELETE honour If-Match.
+unit OneTask
+    request: http.Request
+    database: sqlite.Database
+    name: Text
+    uses files
+    out http.Response
+    let id = try text.ParseInt(name) else Problem(404, "no such task")
+    let found = try store.Find(database, id) else Broken()
+    if size(found) == 0
+        => Problem(404, "no such task")
+    end
+    let task = found[0]
+    if request.method == "GET" or request.method == "HEAD"
+        => TaskReply(200, task)
+    end
+    if request.method == "PUT" or request.method == "DELETE"
+        if not Matches(request, task)
+            => Problem(412, "the task has changed")
+        end
+        if request.method == "PUT"
+            => ChangeTask(request, database, task)
+        end
+        => RemoveTask(database, task.id)
+    end
+    => NotAllowed("GET, PUT, DELETE")
+end
+
+# POST /tasks/complete with {"ids": [1, 2]}. Every id must exist, otherwise nothing changes.
+unit CompleteTasks
+    request: http.Request
+    database: sqlite.Database
+    uses files
+    out http.Response
+    let body = try json.Parse(request.body) else Problem(400, error)
+    let ids = try json.IntsAt(body, "ids") else Problem(422, "ids must be a list of 1 to 100 integers")
+    if size(ids) < 1 or size(ids) > 100
+        => Problem(422, "ids must be a list of 1 to 100 integers")
+    end
+    for id in ids
+        let found = try store.Find(database, id) else Broken()
+        if size(found) == 0
+            => Problem(404, "no such task")
+        end
+    end
+    let changed = try store.Complete(database, ids) else Broken()
+    => http.ReplyJson(200, toJson(changed: changed))
+end
+
+# GET /stats: counts by state and priority, and the number of tasks per tag.
+unit StatsReply
+    database: sqlite.Database
+    uses files
+    out http.Response
+    let total = try store.Tally(database, "SELECT COUNT(*) FROM tasks", []) else Broken()
+    let done = try store.Tally(database, "SELECT COUNT(*) FROM tasks WHERE done = 1", []) else Broken()
+    let low = try store.Tally(database, "SELECT COUNT(*) FROM tasks WHERE priority = 1", []) else Broken()
+    let normal = try store.Tally(database, "SELECT COUNT(*) FROM tasks WHERE priority = 2", []) else Broken()
+    let high = try store.Tally(database, "SELECT COUNT(*) FROM tasks WHERE priority = 3", []) else Broken()
+    let counts = try store.TagCounts(database) else Broken()
+    var tags = List[json.Field]()
+    for entry in counts
+        set tags = append(tags, json.Field(entry.tag, toJson(entry.number)))
+    end
+    let priorities = json.Object([json.Field("1", toJson(low)), json.Field("2", toJson(normal)), json.Field("3", toJson(high))])
+    => http.ReplyJson(200, toJson(total: total, done: done, by_priority: json.Raw(priorities), tags: json.Raw(json.Object(tags))))
+end
+
+# The answer to a request, without the token check. Open the database ":memory:" to test it without a server or a file.
+unit Route
+    request: http.Request
+    database: sqlite.Database
+    uses files
+    out http.Response
+    let path = url.Segments(request.path)
+    if size(path) == 1 and path[0] == "stats"
+        if request.method == "GET" or request.method == "HEAD"
+            => StatsReply(database)
+        end
+        => NotAllowed("GET")
+    end
+    if size(path) == 0 or size(path) > 2 or path[0] != "tasks"
+        => Problem(404, "not found")
+    end
+    if size(path) == 2 and path[1] == "complete"
+        if request.method == "POST"
+            => CompleteTasks(request, database)
+        end
+        => NotAllowed("POST")
+    end
+    if size(path) == 2
+        => OneTask(request, database, path[1])
+    end
+    if request.method == "GET" or request.method == "HEAD"
+        => ListTasks(request, database)
+    end
+    if request.method == "POST"
+        => CreateTask(request, database)
+    end
+    => NotAllowed("GET, POST")
+end
+
+# Checks the token when the program has one, then answers the request.
+export unit Answer
+    request: http.Request
+    database: sqlite.Database
+    token: Text
+    uses files
+    out http.Response
+    if token != ""
+        let given = http.HeaderOf(request.headers, "Authorization")
+        if not given.present or given.value != "Bearer " + token
+            => http.WithHeader(Problem(401, "a valid token is needed"), "WWW-Authenticate", "Bearer")
+        end
+    end
+    => Route(request, database)
+end

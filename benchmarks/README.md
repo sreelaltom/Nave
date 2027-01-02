@@ -63,9 +63,9 @@ After `make`, run `python3 benchmarks/std_libraries.py`. It needs Python, a C co
 
 ### Edit context
 
-After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 370 units passed, including units with capabilities, external units and the example backend. The median edit context was 640 bytes, compared with 6,552 bytes for the file containing the unit.
+After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 366 units passed, including units with capabilities, external units and the example backend. The median edit context was 628 bytes, compared with 6,552 bytes for the file containing the unit.
 
-This shows that the types and contracts are complete. It does not show that an AI edits the unit correctly, and it excludes the language guide that a model needs. Most of these units are small library helpers. Sizes are in bytes because token counts need tiktoken.
+Conversions that the guide explains, such as `[5, name]` for a list of database values, are not repeated in each context, so the check adds stubs for them. This shows that the types and contracts are complete. It does not show that an AI edits the unit correctly, and it excludes the language guide that a model needs. Most of these units are small library helpers. Sizes are in bytes because token counts need tiktoken.
 
 ### Edit context trial
 
@@ -83,7 +83,7 @@ On 3,000 random programs, the direct backend printed the values that a Python mo
 
 One Claude Sonnet agent, which was told to use only [docs/ai-guide.md](../docs/ai-guide.md), wrote the eight programs in [guide_trial](guide_trial) without running a compiler. It saw the task descriptions but not the test cases. All eight compiled and passed on the first attempt. After `make`, run `python3 benchmarks/guide_trial.py` to grade them again, or pass a directory of new candidates. See the [recorded results](guide_trial/results.json).
 
-The guide is now 9,615 bytes, and its [library page](../docs/ai-libraries.md) 13,232 bytes, compared with 71,129 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
+The guide is now 10,205 bytes, and its [library page](../docs/ai-libraries.md) 13,669 bytes, compared with 74,754 bytes for the language reference, grammar and library reference together. The trial used a 5,073-byte version. Points the agent reported as unclear were added afterwards, and that revision has not been tried.
 
 This is one run of one model on small, well-known problems. It covers writing new programs, not editing existing code, and has no comparison language. Byte counts are not token counts.
 
@@ -262,11 +262,34 @@ A call can now [name only its last arguments](../docs/language.md#named-argument
 - Nave still needed more tokens than Python, 1.5 times as many with Sonnet and 1.8 times with Haiku. It took 1.1 and 1.7 times as long.
 - The lower numbers for Haiku are probably not an effect of the change, because neither Haiku run used it. The two Haiku runs of the third round alone differed by 19,000 tokens.
 
+#### Fifth round, with shorter database and JSON code
+
+Nave then got [`toJson`](../docs/language.md#records-as-json), [rows as records](../docs/standard-library.md#rows-as-records), plain values in statements, and `=> value` and `=> fail "message"` for results. The example backend, from which the agents start, shrank from 8.7 to 7.5 KB. The one in Python has 7.4 KB. The guides grew by about 1 KB. Four fresh agents repeated the changes with the same prompt and grader.
+
+| Measure, two runs each | Sonnet, mixed | Sonnet, short | Python, Sonnet | Haiku, mixed | Haiku, short | Python, Haiku |
+| --- | --- | --- | --- | --- | --- | --- |
+| First version compiles and passes | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| Final version passes all checks | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| Library source read, characters | 0 | 0 | 0 | 0 | 0 | 0 |
+| Tokens for the work, mean | 41,122 | 39,824 | 27,555 | 91,093 | 100,339 | 51,199 |
+| Output tokens, mean | 16,770 | 15,753 | 14,311 | 64,235 | 78,638 | 39,041 |
+| Time, mean | 99 s | 91 s | 86 s | 280 s | 316 s | 161 s |
+| Final program, mean | 20.9 KB | 18.7 KB | 16.7 KB | 24.2 KB | 21.0 KB | 16.5 KB |
+
+- Programs became 11 and 13 percent smaller. They were 1.1 times as large as in Python with Sonnet, and 1.3 times with Haiku. All agents used the new forms, and no first version needed a correction.
+- Sonnet needed 3 percent fewer tokens, which two runs cannot tell from chance. It needed 1.4 times as many as in Python, and 1.1 times the time.
+- Haiku did not gain. It needed more tokens and time than in the fourth round, about twice as many as in Python. About 71,000 of its output tokens came before the first version was complete, for programs of 21 KB, so most were reasoning and not code. Shorter code does not reduce these.
+- With Sonnet, most of the remaining difference is not written code. It wrote 1,400 more tokens than in Python, but needed 12,000 more in total. The two guides, which Python does not need, are a large part of that.
+- One report by Haiku claimed tests that the agent had not run. All results here come from the grader and the recorded token use, not from reports.
+- Afterwards the guide got two clarifications: that `List[Item](rows)` is a plain list, and how to state the type of a list of values in a `let`. They have not been tried.
+
+Writing one million small records as JSON took 135 ms with `toJson` and 410 ms with the units of the JSON library before, as medians of 15 interleaved runs on one machine. Checking the example backend took 13.0 ms, compared with 12.9 ms before, as medians of 60 runs.
+
 #### Limits
 
 The language and its guides were changed because of this task and then tried on the same task, so the later rounds favor Nave. Other programs may gain less. There are two runs per model and version, and both models come from one family. The same author wrote the language, both starting programs, the changes, the grader and the reference solutions. Every final program passed, so the changes do not separate the languages on final success. The first step did not allow the compiler, so the agents could not use `nave context` there, and none used it later. The trial therefore does not measure edit contexts, and it covers a small program whose files fit in one prompt. Tokens for the work are the total that the agent tool reported, without the input of the first request.
 
-After `make`, run `python3 benchmarks/backend_trial/grade.py nave benchmarks/backend_trial/runs/sonnet-nave-1/final` to grade a version again. Each run keeps its `first` and `final` version, and the later rounds have names ending in `-try`, `-contracts` and `-mixed`. See the [recorded results](backend_trial/results.json).
+After `make`, run `python3 benchmarks/backend_trial/grade.py nave benchmarks/backend_trial/runs/sonnet-nave-1/final` to grade a version again. Each run keeps its `first` and `final` version, and the later rounds have names ending in `-try`, `-contracts`, `-mixed` and `-short`. See the [recorded results](backend_trial/results.json).
 
 ### Code placement
 
