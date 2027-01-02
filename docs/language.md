@@ -461,12 +461,12 @@ From tightest to loosest
 | `*` `/` | Numbers | Int or Decimal |
 | `%` | Int | Int |
 | `+` `-` | Numbers, or `+` for two Texts | Int, Decimal or Text |
-| `<` `<=` `>` `>=` | Numbers | Bool |
+| `<` `<=` `>` `>=` | Numbers, or two Texts | Bool |
 | `==` `!=` | Numbers, two Bools or two Texts | Bool |
 | `and` | Bool | Bool |
 | `or` | Bool | Bool |
 
-Comparisons do not chain, so write `a < b and b < c`. Parentheses group any expression.
+Texts are ordered by the code points of their characters, so `"Z" < "a"` and `"a" < "ab"` are true. Comparisons do not chain, so write `a < b and b < c`. Parentheses group any expression.
 
 ## Built-in operations
 
@@ -616,7 +616,7 @@ The compiler prints one line, `file:line: message`, for the first mistake in eac
 | `let x = [1, "a"]` | `list expects Int, got Text` |
 | `let x = []` | `empty list needs a type, such as List[Int]()` |
 | `let x = 1.5 % 2` | `% requires Int operands` |
-| `let x = "a" < "b"` | `invalid comparison` |
+| `let x = "a" < 2` | `invalid comparison` |
 | `let x = 1 < 2 < 3` | `unexpected token <` |
 | `let x = 1 and true` | `and requires Bool operands` |
 | `let size = 1` | `invalid or reserved name size` |

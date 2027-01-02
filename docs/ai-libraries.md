@@ -1,6 +1,6 @@
 # Input, files, time and data for AI models
 
-Read this after the [AI guide](ai-guide.md) when a program needs these libraries. `T` stands for a type, and `ResultT` is a record with `ok`, `value: T` and `error`.
+Read this after the [AI guide](ai-guide.md) when a program needs these libraries.
 
 ```nave
 import "../std/fs.nave" as fs
@@ -62,15 +62,81 @@ unit Main
 end
 ```
 
-- `io.nave`, uses console: `Write(text)`, `WriteLine(text)`, `WriteError(text)` (give Bool), `ReadLine()`, `ReadAll()` (give ResultText). After the last line, `ok` is false.
-- `io.nave`, uses files: `OpenRead(path)`, `OpenWrite(path)`, `OpenAppend(path)` give `ResultStream`, whose `value` is a `Stream` for `NextLine(stream)` (ResultText), `Send(stream, text)` and `Close(stream)` (ResultBool).
-- `fs.nave`, uses files: `Read(path)` (ResultText), `Write(path, content)`, `Append(path, content)`, `Size(path)` (each ResultInt, in bytes), `Replace(path, content)` (ResultText, a write that a crash cannot leave half done), `ReadBytes(path)` (`encoding.ResultBytes`), `WriteBytes(path, bytes)` (ResultInt), `Exists(path)`, `IsFile(path)`, `IsDirectory(path)` (Bool), `ListNames(path)` (`ResultNames`, value `List[Text]`, sorted names without the directory), `MakeDirectory(path)`, `Remove(path)`, `Rename(source, target)`, `Copy(source, target)` (each ResultText). The last two and `MakeDirectory` fail when the target exists. Without `uses`: `JoinPath(first, second)`, `FileName(path)`, `Parent(path)`, `Extension(path)` (".txt").
-- `http.nave`, uses network, for a server: `Listen(host, port)` (`ResultServer`), `Next(server)` (`ResultRequest`), `Respond(request, response)` and `Close(server)` (Bool). A Request has `method`, `path`, `query`, `headers`, `body: Text`. Without `uses`: `QueryOf(request, name)` and `HeaderOf(headers, name)` (MaybeText), `Reply(status, body)`, `ReplyJson(status, json)` and `WithHeader(response, name, value)` make a `Response(status, headers, body)`. Headers are `List[http.Header]` of `Header(name, value)`. Values arrive without surrounding spaces. The library answers invalid and slow requests, adds the length, and limits bodies to `limit: 1048576` bytes, changed with `http.Server(server, limit: 5000)`.
-- `http.nave`, uses network, for a client: `Get(url)`, `PostJson(url, json)` and `Send(outgoing)` give a `ResultResponse`, which is ok for every status. For other requests, change the record of `NewCall(method, url)`: `http.Call(http.NewCall("PUT", url), headers: [http.Header("A", "b")], body: "x", timeout: 5000)`. No https and no redirects.
-- `url.nave`: `Segments(path)` gives decoded parts, so `["tasks", "7"]` for "/tasks/7" and none for "/". `Encode(value)`, `Decode(value)` (ResultText), `ParseQuery(query)` and `BuildQuery(parameters)` with `List[url.Parameter]` of `name` and `value`, `Parse(url)` (`ResultUrl` with `scheme`, `host`, `port: Int`, `target`).
-- `net.nave`, TCP, uses network: `Listen(host, port)` (`ResultListener`), `Accept(listener, timeout)` and `Connect(host, port)` (`ResultConnection`), `Receive(connection)`, `ReceiveLine(connection)` (ResultText), `ReceiveBytes(connection)` (`encoding.ResultBytes`), `Send(connection, text)`, `SendBytes(connection, bytes)` (ResultBool), `Peer(connection)` (Text), `Close(connection)`, `StopListening(listener)` (Bool). Operations give up after 30 seconds, changed with `net.Connection(connection, timeout: 5000)`.
-- `sqlite.nave`, uses files: `Open(path)` (`ResultDatabase`), `Run(database, sql, values)` (ResultInt, rows changed), `Query(database, sql, values)` (`ResultRows`, value `List[sqlite.Row]`), `Script(database, sql)` (ResultBool, statements without values such as `CREATE TABLE`), `Begin(database)` and `Finish(database, keep)` (ResultBool, a transaction that is stored when `keep` is true and undone otherwise), `LastId(database)` (Int), `Close(database)` (Bool). Write `?` in the SQL for each value and never join text into it: `sqlite.Query(db, "SELECT name FROM t WHERE id = ?", [sqlite.OfInt(5)])`. Foreign keys are checked. With no values, pass `List[sqlite.Value]()`. Values: `OfText(value)`, `OfInt(value)`, `OfDecimal(value)`, `OfBool(value)` (stored as 1 or 0), `OfBytes(bytes)`, `Null()`. Cells: `TextOf(row, column)`, `IntOf(row, column)`, `DecimalOf(row, column)`, `BoolOf(row, column)`, `BytesOf(row, column)` give a result, as another kind or unknown column is an error. `IsNull(row, column)` (Bool), `ValueOf(row, column)` (`Value` with `kind: Text`).
-  A transaction puts its changes in a unit of their own, which can use `try` freely:
+## Contracts
+
+These are complete, with the same notation as in the guide. The test suite compares them with the source, so do not open it. Every `ResultX` is `(ok: Bool, value: X, error: Text)`, such as `ResultServer` with a `Server`, and is only listed when its `value` has another type.
+
+```
+# http.nave, server
+record Header(name: Text, value: Text)
+record Request(id: Int, method: Text, path: Text, query: Text, headers: List[Header], body: Text)
+record Response(status: Int, headers: List[Header], body: Text)
+record Server(id: Int, port: Int, limit: Int)  # limit is the largest body, 1048576 bytes: http.Server(server, limit: 5000)
+Listen(host: Text, port: Int) uses network out ResultServer  # "127.0.0.1" is this computer only, port 0 picks a free one
+Next(server: Server) uses network out ResultRequest  # waits for a request. Fails only when the server cannot go on
+Respond(request: Request, response: Response) uses network out Bool
+Close(server: Server) uses network out Bool
+QueryOf(request: Request, name: Text) out core.MaybeText  # first value, decoded: "+" and %20 are spaces. "?q=" gives ""
+HeaderOf(headers: List[Header], name: Text) out core.MaybeText  # name in any case
+Reply(status: Int, body: Text) out Response  # text/plain
+ReplyJson(status: Int, json: Text) out Response  # json is finished JSON
+WithHeader(response: Response, name: Text, value: Text) out Response  # adds a header
+# http.nave, client, no https and no redirects
+record Call(method: Text, url: Text, headers: List[Header], body: Text, timeout: Int, limit: Int)
+Get(url: Text) uses network out ResultResponse  # ok is true for every status
+PostJson(url: Text, json: Text) uses network out ResultResponse
+NewCall(method: Text, url: Text) out Call  # then change it: http.Call(call, body: "x", timeout: 5000)
+Send(outgoing: Call) uses network out ResultResponse
+```
+
+- A request's `path` and `query` are as sent, without the `?`. Use `url.Segments(request.path)` for the decoded parts.
+- Received header names have small letters, and values have no surrounding spaces.
+- `Next` answers invalid, slow and too large requests itself (400, 408, 413), so they never reach the program.
+- `Respond` adds Content-Length, and sends no body for HEAD, 204 and 304. An empty response is `http.Response(204, List[http.Header](), "")`.
+
+```
+# url.nave
+record Parameter(name: Text, value: Text)
+record Url(scheme: Text, host: Text, port: Int, target: Text)
+Segments(path: Text) out List[Text]  # "/tasks/7" gives ["tasks", "7"], "/" gives none, "/tasks/" ends with ""
+Encode(value: Text) out Text
+Decode(value: Text) out core.ResultText
+ParseQuery(query: Text) out List[Parameter]
+BuildQuery(parameters: List[Parameter]) out Text
+Parse(url: Text) out ResultUrl
+
+# sqlite.nave
+record Database(id: Int)
+record Value(kind: Text, number: Int, decimal: Decimal, text: Text)  # kind: int, decimal, text, bytes, null, or missing
+record Row(columns: List[Text], values: List[Value])
+record ResultRows(ok: Bool, value: List[Row], error: Text)
+Open(path: Text) uses files out ResultDatabase  # creates the file when missing. ":memory:" is not stored
+Close(database: Database) uses files out Bool
+Script(database: Database, sql: Text) uses files out core.ResultBool  # one or more statements without values
+Run(database: Database, sql: Text, values: List[Value]) uses files out core.ResultInt  # one statement, gives the rows changed
+Query(database: Database, sql: Text, values: List[Value]) uses files out ResultRows  # one statement, gives all rows
+Begin(database: Database) uses files out core.ResultBool
+Finish(database: Database, keep: Bool) uses files out core.ResultBool  # stores the changes since Begin, or undoes them when keep is false
+LastId(database: Database) uses files out Int  # id of the last inserted row
+OfInt(value: Int) out Value
+OfDecimal(value: Decimal) out Value
+OfText(value: Text) out Value
+OfBool(value: Bool) out Value  # stored as 1 or 0
+OfBytes(bytes: List[Int]) out Value
+Null() out Value
+IntOf(row: Row, column: Text) out core.ResultInt  # another kind or an unknown column is an error
+DecimalOf(row: Row, column: Text) out core.ResultDecimal
+TextOf(row: Row, column: Text) out core.ResultText
+BoolOf(row: Row, column: Text) out core.ResultBool
+BytesOf(row: Row, column: Text) out encoding.ResultBytes
+IsNull(row: Row, column: Text) out Bool
+ValueOf(row: Row, column: Text) out Value
+```
+
+- Write `?` or `?1`, `?2` in the SQL for each value, and never join outside text into it: `sqlite.Query(db, "SELECT name FROM t WHERE id = ?", [sqlite.OfInt(5)])`. Without values, pass `List[sqlite.Value]()`.
+- Columns have the names in the SELECT: `SELECT COUNT(*) AS total` is read with `sqlite.IntOf(row, "total")`.
+- Foreign keys are checked, also `ON DELETE CASCADE`. SQLite's `lower()` and `LIKE` fold only A to Z, and `instr(a, b) > 0` searches without wildcards.
+- A transaction puts its changes in a unit of their own, which can use `try` freely:
 
 ```
 do try sqlite.Begin(db)
@@ -79,7 +145,125 @@ do try sqlite.Finish(db, changed.ok)
 => changed
 ```
 
-- `time.nave`: `Now()` (Int milliseconds since 1970, UTC), `Steady()` (nanoseconds, for elapsed time) and `Sleep(duration)` use clock. `Seconds(count)`, `Minutes(count)`, `Hours(count)`, `Days(count)` give milliseconds. `ToDate(moment)` and `FromDate(date)` (ResultInt) convert the record `Date(year, month, day, hour, minute, second, millisecond)`. `FormatMoment(moment)` gives "2027-01-02T03:04:05.000Z" and `ParseMoment(value)` (ResultInt) reads it or "2027-01-02" and rejects impossible dates. `FormatDuration(duration)`, `Weekday(moment)` (1 is Monday), `IsLeapYear(year)`, `DaysInMonth(year, month)`.
-- `json.nave`: `Parse(source)` gives `ok`, `value: Document`, `error`. `TextAt(document, path)`, `IntAt(document, path)`, `DecimalAt(document, path)`, `BoolAt(document, path)` give a `ResultT` for a path such as "items.0.price". A Document has `nodes`, each with `kind: Text` (object, array, text, number, bool, null), `key` and `value: Text`. `TextsAt(document, path)` and `IntsAt(document, path)` read a whole array (`ResultTexts`, `ResultInts`, value `List[T]`). `Children(document, position)` gives the positions in an object or array, 0 being the root. `Find(document, path)` and `Member(document, position, name)` give a MaybeInt position. To create JSON, each giving Text without spaces: `Object(fields)` with `List[json.Field]` of `Field(name, json)`, `Array(values)`, `Quote(value)` for a Text, `toText` for a number or Bool, `Write(document, position)`. After a failed `Parse` every lookup finds nothing.
-- `exact.nave`, exact base-10 `Number(units, places)`, so 12.50 is `Number(1250, 2)`: `Of(units, places)`, `Parse(value)` (`ResultNumber`), `Show(value)`, `Add(a, b)`, `Subtract(a, b)`, `Multiply(a, b)`, `Divide(a, b, places)`, `Round(value, places)`, `Compare(a, b)` (-1, 0, 1), `ToDecimal(value)`. `Parse` keeps the places as written, `Add` keeps the larger number of places, and `Round` adds zeros when needed. Halves round to the even digit. Overflow stops the program.
-- `encoding.nave`, bytes are `List[Int]`: `ToUtf8(text)`, `FromUtf8(bytes)`, `CodePoints(text)`, `FromCodePoints(codes)`, `ToHex(bytes)`, `FromHex(text)`, `ToBase64(bytes)`, `FromBase64(text)`. The `From` units give a result to check.
+```
+# json.nave, reading
+record Document(nodes: List[Node])
+record Node(kind: Text, key: Text, value: Text, parent: Int)  # kind: object, array, text, number, bool, null
+record ResultTexts(ok: Bool, value: List[Text], error: Text)
+record ResultInts(ok: Bool, value: List[Int], error: Text)
+Parse(source: Text) out ResultDocument
+TextAt(document: Document, path: Text) out core.ResultText  # path such as "items.0.price", "" is the root
+IntAt(document: Document, path: Text) out core.ResultInt  # 2.0, "2" and true are errors
+DecimalAt(document: Document, path: Text) out core.ResultDecimal
+BoolAt(document: Document, path: Text) out core.ResultBool
+TextsAt(document: Document, path: Text) out ResultTexts  # a whole array. Any other kind in it is an error
+IntsAt(document: Document, path: Text) out ResultInts
+Find(document: Document, path: Text) out core.MaybeInt  # position in nodes. present tells whether the path exists
+Member(document: Document, position: Int, name: Text) out core.MaybeInt
+Children(document: Document, position: Int) out List[Int]
+# json.nave, writing. Each gives finished JSON without spaces
+record Field(name: Text, json: Text)  # json is finished JSON
+Object(fields: List[Field]) out Text
+Array(values: List[Text]) out Text  # values are finished JSON
+Quote(value: Text) out Text  # a Text. For an Int, Decimal or Bool use toText
+Write(document: Document, position: Int) out Text
+```
+
+- Lookups never stop the program. A missing path, another kind or a document that is not an object gives an error, or `present` false.
+- `json.Object([json.Field("id", toText(7)), json.Field("name", json.Quote("Tea"))])` gives `{"id":7,"name":"Tea"}`.
+
+```
+# io.nave, console
+Write(text: Text) uses console out Bool
+WriteLine(text: Text) uses console out Bool
+WriteError(text: Text) uses console out Bool  # a line on standard error
+ReadLine() uses console out core.ResultText  # ok is false after the last line
+ReadAll() uses console out core.ResultText
+# io.nave, files line by line
+record Stream(id: Int)
+OpenRead(path: Text) uses files out ResultStream
+OpenWrite(path: Text) uses files out ResultStream  # replaces the file
+OpenAppend(path: Text) uses files out ResultStream
+NextLine(stream: Stream) uses files out core.ResultText
+Send(stream: Stream, text: Text) uses files out core.ResultBool
+Close(stream: Stream) uses files out core.ResultBool
+
+# fs.nave
+record ResultNames(ok: Bool, value: List[Text], error: Text)
+Read(path: Text) uses files out core.ResultText
+Write(path: Text, content: Text) uses files out core.ResultInt  # bytes written
+Append(path: Text, content: Text) uses files out core.ResultInt
+Replace(path: Text, content: Text) uses files out core.ResultText  # a crash leaves the old or the new content. Gives the path
+ReadBytes(path: Text) uses files out encoding.ResultBytes
+WriteBytes(path: Text, bytes: List[Int]) uses files out core.ResultInt
+Size(path: Text) uses files out core.ResultInt  # bytes
+Exists(path: Text) uses files out Bool
+IsFile(path: Text) uses files out Bool
+IsDirectory(path: Text) uses files out Bool
+ListNames(path: Text) uses files out ResultNames  # sorted, without the directory
+MakeDirectory(path: Text) uses files out core.ResultText  # fails when it exists
+Remove(path: Text) uses files out core.ResultText  # a file or an empty directory
+Rename(source: Text, target: Text) uses files out core.ResultText  # fails when the target exists
+Copy(source: Text, target: Text) uses files out core.ResultText  # fails when the target exists
+JoinPath(first: Text, second: Text) out Text
+FileName(path: Text) out Text
+Parent(path: Text) out Text
+Extension(path: Text) out Text  # ".txt"
+
+# time.nave, moments are Int milliseconds since 1970 in UTC, durations Int milliseconds
+record Date(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, millisecond: Int)
+Now() uses clock out Int
+Steady() uses clock out Int  # nanoseconds, to measure elapsed time
+Sleep(duration: Int) uses clock out Bool
+Seconds(count: Int) out Int
+Minutes(count: Int) out Int
+Hours(count: Int) out Int
+Days(count: Int) out Int
+ToDate(moment: Int) out Date
+FromDate(date: Date) out core.ResultInt  # impossible dates are errors
+FormatMoment(moment: Int) out Text  # "2027-01-02T03:04:05.000Z"
+ParseMoment(value: Text) out core.ResultInt  # reads that, or "2027-01-02"
+FormatDuration(duration: Int) out Text  # "1h 2m 3.004s"
+Weekday(moment: Int) out Int  # 1 is Monday
+IsLeapYear(year: Int) out Bool
+DaysInMonth(year: Int, month: Int) out Int
+
+# exact.nave, exact base-10 numbers. 12.50 is Number(1250, 2). Overflow stops the program
+record Number(units: Int, places: Int)
+Of(units: Int, places: Int) out Number
+Parse(value: Text) out ResultNumber  # keeps the places as written
+Show(value: Number) out Text
+Add(a: Number, b: Number) out Number  # keeps the larger number of places
+Subtract(a: Number, b: Number) out Number
+Multiply(a: Number, b: Number) out Number
+Divide(a: Number, b: Number, places: Int) out Number  # halves go to the even digit
+Round(value: Number, places: Int) out Number  # halves go to the even digit. Adds zeros when needed
+Compare(a: Number, b: Number) out Int  # -1, 0 or 1
+ToDecimal(value: Number) out Decimal
+
+# encoding.nave, bytes are List[Int] from 0 to 255
+record ResultBytes(ok: Bool, value: List[Int], error: Text)
+ToUtf8(text: Text) out List[Int]
+FromUtf8(bytes: List[Int]) out core.ResultText
+CodePoints(text: Text) out List[Int]
+FromCodePoints(codes: List[Int]) out core.ResultText
+ToHex(bytes: List[Int]) out Text
+FromHex(text: Text) out ResultBytes
+ToBase64(bytes: List[Int]) out Text
+FromBase64(text: Text) out ResultBytes
+
+# net.nave, TCP. Operations give up after 30 seconds: net.Connection(connection, timeout: 5000)
+record Listener(id: Int, port: Int)
+record Connection(id: Int, timeout: Int)
+Listen(host: Text, port: Int) uses network out ResultListener
+Accept(listener: Listener, timeout: Int) uses network out ResultConnection
+Connect(host: Text, port: Int) uses network out ResultConnection
+Receive(connection: Connection) uses network out core.ResultText  # what has arrived, at most 64 KB
+ReceiveLine(connection: Connection) uses network out core.ResultText
+ReceiveBytes(connection: Connection) uses network out encoding.ResultBytes
+Send(connection: Connection, text: Text) uses network out core.ResultBool
+SendBytes(connection: Connection, bytes: List[Int]) uses network out core.ResultBool
+Peer(connection: Connection) uses network out Text
+Close(connection: Connection) uses network out Bool
+StopListening(listener: Listener) uses network out Bool
+```

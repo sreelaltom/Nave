@@ -1070,7 +1070,7 @@ struct Expression {
         if (ops.count(peek())) {
             string op = tokens[pos++].text;
             Value b = sum();
-            if (a.type == "Text" && b.type == "Text" && (op == "==" || op == "!=")) {
+            if (a.type == "Text" && b.type == "Text") {
                 unit.needs_runtime = true;
                 return {"Bool","(strcmp(" + a.code + ", " + b.code + ") " + op + " 0)",raw_ir(a,b,"text" + op)};
             }

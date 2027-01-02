@@ -289,9 +289,11 @@ struct X64 {
                 b({0x5e,0x5f}); call("runtime:concat"); push();
             } else if (op.kind == "join-text") {
                 b({0x5e,0x5f}); call("runtime:join_text"); push();
-            } else if (op.kind == "text==" || op.kind == "text!=") {
+            } else if (op.kind.size() > 4 && op.kind.rfind("text",0) == 0 && string("=!<>").find(op.kind[4]) != string::npos) {
+                // The set instruction for the sign of the result of strcmp.
+                static const std::map<string,uint8_t> set = {{"==",0x94},{"!=",0x95},{"<",0x9c},{"<=",0x9e},{">",0x9f},{">=",0x9d}};
                 b({0x5e,0x5f}); call("runtime:strcmp");
-                b({0x85,0xc0,0x0f,static_cast<uint8_t>(op.kind == "text==" ? 0x94 : 0x95),0xc0,0x0f,0xb6,0xc0}); push();
+                b({0x85,0xc0,0x0f,set.at(op.kind.substr(4)),0xc0,0x0f,0xb6,0xc0}); push();
             }
             else if (op.kind == "call") {
                 Unit &target = p.units.at(op.arg);
