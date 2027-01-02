@@ -93,7 +93,7 @@ bool identifier(const string &s) {
     return std::all_of(s.begin(), s.end(), ident_char);
 }
 const std::set<string> reserved = {"unit","out","end","let","if","else","uses","try","fail",
-                                  "true","false","not","and","or","record","for","in","var","set","Int","Decimal","Bool","Text","List","Map","size","joinText","splitText","append","toText","toInt","toJson","import","export","as"};
+                                  "true","false","not","and","or","record","for","while","in","var","set","Int","Decimal","Bool","Text","List","Map","size","joinText","splitText","append","toText","toInt","toJson","import","export","as"};
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
 }
@@ -445,12 +445,17 @@ struct Program {
         while (!plain.empty() && (plain.back() == ':' || plain.back() == '{' || plain.back() == ';')) plain = trim(plain.substr(0,plain.size()-1));
         const size_t change = assignment(l.text);
         if (l.text.rfind("//",0) == 0 || l.text.rfind("/*",0) == 0) { hint = "a comment starts with #"; if (l.text[1] == '/') fixed = "#" + l.text.substr(2); }
+        else if (word == "append" && rest.find(' ') != string::npos && identifier(rest.substr(0,rest.find(' ')))) {
+            hint = "append gives a new list";
+            const string list = rest.substr(0,rest.find(' '));
+            fixed = "set " + list + " = append(" + list + ", " + trim(rest.substr(list.size())) + ")";
+        }
         else if (word == "const") { hint = "use let for a value that does not change"; fixed = "let " + rest; }
         else if ((word == "print" || word == "println") && rest[0] == '(') { hint = other_name("print"); fixed = "do io.WriteLine" + rest; }
         else if (!word.empty() && (first == "+=" || first == "-=" || first == "*=" || first == "/="))
             hint = "use " + (fixed = changed(l.text,change));
         else if (!word.empty() && (rest == "++" || rest == "--")) hint = "use " + (fixed = "set " + word + " = " + word + " " + rest[0] + " 1");
-        else if (word == "while") hint = "there is no while, use for with RangeInt or a unit that calls itself";
+        else if (word == "loop" || word == "repeat" || word == "until" || word == "do") hint = "use while and a condition, or for over a list";
         else if (word == "break" || word == "continue") hint = "there is no " + word + ", use if, or return from a separate unit";
         else if (word == "elif" || word == "elseif" || word == "elsif") { hint = "use else if instead of " + word; fixed = "else if " + trim(plain.substr(word.size())); }
         else if (plain == "else") { hint = "write only else"; fixed = "else"; }
@@ -514,7 +519,7 @@ struct Program {
         string last = text.size() > 3 ? text.substr(text.size()-4) : text;
         bool open = text.find_last_of("+-*/%,([") == text.size()-1 || last == " and" || (last.size() >= 3 && last.compare(last.size()-3,3," or") == 0);
         if (!open) try { complete(text,0); } catch (const SourceError &) { open = true; }
-        static const std::set<string> starts = {"let","var","set","do","for","if","else","end","return"};
+        static const std::set<string> starts = {"let","var","set","do","for","while","if","else","end","return"};
         while (open && !at_boundary() && lines[pos].text.rfind("=>",0) != 0 && !starts.count(leading_name(lines[pos].text))) ++pos;
     }
     static string leading_name(const string &text) {
@@ -558,6 +563,13 @@ struct Program {
             statements.insert(l.number);
             if (l.text.rfind("if ",0) == 0) {
                 body.push_back(conditional(trim(l.text.substr(3)),l.number));
+            } else if (l.text.rfind("while ",0) == 0) {
+                Stmt s{"while","",trim(l.text.substr(6)),l.number,{},{}};
+                checked(s,[&] { complete(s.expr,l.number); });
+                s.yes = block();
+                if (!at("end")) fail(l.number,"this while has no end");
+                close(l.number);
+                body.push_back(std::move(s));
             } else if (l.text.rfind("for ",0) == 0) {
                 auto sep = l.text.find(" in ",4);
                 string header = trim(l.text.substr(4,sep == string::npos ? sep : sep-4));
@@ -595,7 +607,7 @@ struct Program {
                 // A statement that may open a block leaves the lines after it unclear.
                 static const std::set<string> blocks = {"elif","elseif","elsif","end","else"};
                 if (l.text[0] == '}') unknown_statement(l);
-                static const std::set<string> openers = {"while","loop","switch","match","unless","until","repeat","try","catch","with"};
+                static const std::set<string> openers = {"loop","switch","match","unless","until","repeat","try","catch","with"};
                 if (blocks.count(word)) unknown_statement(l);
                 Stmt s{word == "return" ? "return" : "var","","",l.number,{},{}};
                 if (rest[0] == '=' && rest.rfind("==",0) != 0) s.name = word;
@@ -1209,6 +1221,25 @@ struct Expression {
             if (end == string::npos || text.substr(at,end-at).find('"') != string::npos) return {};
             now = text.substr(0,at) + '"' + text.substr(at+1,end-at-1) + '"' + text.substr(end+1);
         } else if (c == '{' && at+1 == text.size()) now = trim(text.substr(0,at));
+        else if (c == '{' && text.back() == '}') {
+            // The first entry shows the types of a map.
+            const string entries = text.substr(at+1,text.size()-at-2);
+            int depth = 0;
+            size_t colon = string::npos, comma = entries.size();
+            for (size_t i=0; i<entries.size() && comma == entries.size(); ++i) {
+                if (entries[i] == '"') for (++i; i < entries.size() && entries[i] != '"'; ++i) { if (entries[i] == '\\') ++i; }
+                else if (entries[i] == '(' || entries[i] == '[') ++depth;
+                else if (entries[i] == ')' || entries[i] == ']') --depth;
+                else if (entries[i] == ':' && !depth && colon == string::npos) colon = i;
+                else if (entries[i] == ',' && !depth) comma = i;
+            }
+            if (colon == string::npos || colon > comma) return {};
+            try {
+                const string key = Expression(trim(entries.substr(0,colon)),line,env,unit,program).evaluate().type;
+                const string value = Expression(trim(entries.substr(colon+1,comma-colon-1)),line,env,unit,program).evaluate().type;
+                now = text.substr(0,at) + "Map[" + key + ", " + value + "](" + entries + ")";
+            } catch (const SourceError &) { return {}; }
+        }
         return now == text ? Fix{} : swapped(line,text,now);
     }
     string written(const Span &span) const {
@@ -2173,7 +2204,18 @@ struct Expression {
         return a;
     }
     Value comparison() {
+        const size_t start = pos;
         Value a = sum();
+        const bool absent = peek() == "not" && tokens[pos+1].text == "in";
+        if (peek() == "in" || absent) {
+            const size_t middle = pos;
+            pos += absent ? 2 : 1;
+            const size_t from = pos;
+            const string type = sum().type, element = list_type(type) ? element_type(type) : "";
+            const string call = map_type(type) ? "has" : type == "Text" ? library("text","Contains") : element == "Int" || element == "Text" ? library("collections","Contains" + element) : "";
+            fail(line,"unexpected token in, use has(map, key) for a map, or ContainsInt or ContainsText from std/collections.nave",
+                 call.empty() ? Fix{} : replaced({{{start,pos},(absent ? "not " : "") + call + "(" + written({from,pos}) + ", " + written({start,middle}) + ")"}}));
+        }
         static const std::set<string> ops = {"==","!=","<","<=",">",">="};
         if (ops.count(peek())) {
             string op = tokens[pos++].text;
@@ -2242,7 +2284,7 @@ size_t find_word(const string &text, const string &word) {
     return string::npos;
 }
 bool tries(const Stmt &s) {
-    return s.kind != "if" && s.kind != "for" && s.expr.rfind("try",0) == 0 && (s.expr.size() == 3 || !ident_char(s.expr[3]));
+    return s.kind != "if" && s.kind != "for" && s.kind != "while" && s.expr.rfind("try",0) == 0 && (s.expr.size() == 3 || !ident_char(s.expr[3]));
 }
 // Replace a statement with try by the let, if and return that it stands for.
 vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
@@ -2358,11 +2400,14 @@ struct Sharing {
                 if (first_escape >= 0) possible = false;
                 continue;
             }
+            const bool loop = s.kind == "for" || s.kind == "while";
+            // The condition of a while is read again after each round.
+            if (s.kind == "while") loops.push_back({});
             if (s.kind != "for" || t.size() != 1 || t[0] != name) look(t,0);
             if (s.kind == "for") loops.push_back({});
             scan(s.yes,0);
             scan(s.no,0);
-            if (s.kind == "for") {
+            if (loop) {
                 if (loops.back().changes && loops.back().escapes) possible = false;
                 loops.pop_back();
             }
@@ -2487,7 +2532,8 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 } else code += pad + "return " + v.code + ";\n";
                 returned = true;
             } else if (s.kind == "for") {
-                if (!list_type(v.type)) fail(s.line,map_type(v.type) ? "for requires a List, use keys(map)" : "for requires a List",map_type(v.type) ? swapped(s.line," in " + s.expr," in keys(" + s.expr + ")") : Fix{});
+                if (!list_type(v.type)) fail(s.line,map_type(v.type) ? "for requires a List, use keys(map)" : v.type == "Text" ? "for requires a List, use Characters from std/text.nave" : "for requires a List",
+                    map_type(v.type) ? swapped(s.line," in " + s.expr," in keys(" + s.expr + ")") : v.type == "Text" ? swapped(s.line," in " + s.expr," in " + expression.library("text","Characters") + "(" + s.expr + ")") : Fix{});
                 if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
                 string elem = element_type(v.type), id = std::to_string(p.temp_id++);
                 string collection = "g_tmp_list_" + id, index = "g_tmp_index_" + id;
@@ -2508,9 +2554,15 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
             } else {
                 if (v.type != "Bool") {
                     const string test = v.type == "Text" ? s.expr + " != \"\"" : v.type == "Int" ? s.expr + " != 0" : list_type(v.type) || map_type(v.type) ? "size(" + s.expr + ") > 0" : "";
-                    fail(s.line,"if requires Bool, got " + v.type,test.empty() ? Fix{} : swapped(s.line,"if " + s.expr,"if " + test,false));
+                    fail(s.line,s.kind + " requires Bool, got " + v.type,test.empty() ? Fix{} : swapped(s.line,s.kind + " " + s.expr,s.kind + " " + test,false));
                 }
                 bool a, b;
+                if (s.kind == "while") {
+                    code += pad + "while (" + v.code + ") {\n" + compile_block(s.yes,env,u,p,a,depth+1,mutable_vars) + pad + "}\n";
+                    returned = s.expr == "true"; // Only a return ends it.
+                    checked.insert(s.line);
+                    continue;
+                }
                 string yes = compile_block(s.yes,env,u,p,a,depth+1,mutable_vars);
                 string no = compile_block(s.no,env,u,p,b,depth+1,mutable_vars);
                 code += pad + "if (" + v.code + ") {\n" + yes + pad + "} else {\n" + no + pad + "}\n";

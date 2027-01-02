@@ -452,6 +452,9 @@
                 }
                 step.yes = steps(s.yes,names,env,u,p);
                 step.no = steps(s.no,names,env,u,p);
+            } else if (s.kind == "while") {
+                if (step.value.is("const") && step.value.arg == "0") continue;
+                step.yes = steps(s.yes,names,env,u,p);
             } else if (s.kind == "for") {
                 string type = element_type(v.type);
                 auto inner = names;
@@ -511,6 +514,16 @@
     }
     void visit(vector<Step> &body) {
         for (auto &s : body) {
+            if (s.kind == "while") {
+                // The condition stands after the statements, where each round ends.
+                start_loop(10);
+                visit(s.yes);
+                visit(s.value);
+                s.pos = ++clock;
+                if (s.value.is("load")) touch(s.value.var,s.pos,true);
+                end_loop(10);
+                continue;
+            }
             visit(s.value);
             if (s.kind == "count") visit(s.stop);
             s.pos = ++clock;
@@ -1393,6 +1406,19 @@
                 label(no);
                 if (!emit(s.no) && !open) return false;
                 label(end);
+            } else if (s.kind == "while") {
+                const string top = fresh(), test = fresh();
+                const bool always = s.value.is("const");
+                if (!always) jump(test);
+                while (bytes.size() % 16) b({0x90});
+                label(top);
+                const bool open = emit(s.yes);
+                if (always) {
+                    if (open) jump(top);
+                    return false;
+                }
+                label(test);
+                branch(s.value,top,true);
             } else loop(s);
         }
         return true;
