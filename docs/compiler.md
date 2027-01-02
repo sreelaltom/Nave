@@ -48,7 +48,7 @@ nave build examples/order.nave --backend native -o order
 
 ## Implementation
 
-`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` contains the direct x86-64 emitter, with runtime routines in `src/native_runtime.hpp`. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
+`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
 
 Direct executables report exhausted stack space as `nave: stack overflow` on standard error and exit with status 1. A signal handler installed at startup detects the fault, so calls carry no extra check. The available depth depends on the operating system's stack limit and the size of each call frame. A unit that directly returns a call to itself does not consume stack on either backend. The C backend does not provide the diagnostic, and the depth of its other recursion depends on the C compiler's optimizations.
 
@@ -88,10 +88,23 @@ Each stored program contains the full text of all its source files and where eac
 
 The programs are in `~/.cache/nave`, or in `nave` inside `XDG_CACHE_HOME`. Set `NAVE_CACHE` to the absolute path of another directory, or to an empty text to store nothing. The directory must belong to the user and not be writable by others. Otherwise, or when it cannot be written, `run` compiles every time. Only the 50 programs used last are kept, and the directory can be deleted at any time. The C backend, Windows and `build` do not use it.
 
-## Native integer optimizations
+## Optimizations
 
-The Linux x86-64 backend folds constant integer and Boolean expressions and removes branches with a constant condition. Both branches are type checked before native emission. Integer folding follows the language's wrapping arithmetic. Decimal expressions, function calls and runtime operations are left intact.
+The direct backend generates the code of each unit from expression trees, in `src/native_units.hpp`. There is no option to choose a level, as all programs get the same code.
 
-The backend also removes unused scalar local bindings with pure expressions, inlines small scalar return expressions, and converts direct self-tail calls into jumps. It reuses registers for selected scalar expressions and uses shifts for multiplication by powers of two. Each unit starts on a 64-byte boundary, which makes timings less sensitive to the size of preceding code and adds up to 63 bytes of padding per unit. General register allocation and broader loop optimization remain planned.
+- Constant integer and Boolean expressions are folded, with wrapping arithmetic, and branches with a constant condition are removed after both sides were type checked. Unused scalar bindings with pure expressions are removed too.
+- Inputs, locals and parts of expressions are kept in registers, those used most in loops first. Arguments and results are passed in registers.
+- Small units without loops are inlined, and a unit that directly returns a call to itself becomes a loop.
+- `for` over `RangeInt` counts without making a list. The address and size of a list, and fields that stay the same, are read once before the loop.
+- Division by a constant uses multiplication or shifts. Simple choices between two values are made without a jump.
+- Memory is allocated, and elements are appended, without a call in the usual case.
+- Each unit starts on a 64-byte boundary, which makes timings less sensitive to the size of the code before it.
 
-Recursive Fibonacci mostly exercises calls and dynamic values, so it should not be used to measure the benefit of constant folding.
+Both backends share these:
+
+- `set m = put(m, key, value)`, and the same with `remove` and `append`, changes the map or list in place when no other name, field or element can refer to it. The compiler proves this for local variables. In every other case the original stays unchanged, so programs cannot observe the difference.
+- Texts joined with several `+`, and `toJson`, are written into one new text at once.
+- Sorting, integer ranges, searching and cutting texts, and reading numbers and JSON are [runtime operations](interoperability.md#runtime-operations).
+- Programs with more than 2 MB of values ask Linux for large memory pages.
+
+See the [measurements](../benchmarks/README.md#speed-of-common-tasks). `tests/test_random_programs.py` and `tests/test_random_loops.py` compare random programs with Python, and `tests/test_fast_paths.py` compares the JSON reader, sorting and text operations with slower implementations. Set `NAVE_RANDOM_PROGRAMS` and `NAVE_RANDOM_FIRST` to try more programs or others.

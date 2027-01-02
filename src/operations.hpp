@@ -64,6 +64,21 @@ const vector<Operation> operations = {
     {"db_decimal",{"Int","Int"},"Decimal","files"},
     {"db_end",{"Int"},"Int","files"},
     {"db_last_id",{"Int"},"Int","files"},
+    {"range_int",{"Int","Int"},"List[Int]","nothing"},
+    {"sort_int",{"List[Int]"},"List[Int]","nothing"},
+    {"sort_text",{"List[Text]"},"List[Text]","nothing"},
+    {"join_int",{"List[Int]","Text"},"Text","nothing"},
+    {"index_of",{"Text","Text"},"Int","nothing"},
+    {"contains",{"Text","Text"},"Bool","nothing"},
+    {"starts_with",{"Text","Text"},"Bool","nothing"},
+    {"ends_with",{"Text","Text"},"Bool","nothing"},
+    {"slice_text",{"Text","Int","Int"},"Text","nothing"},
+    {"trim_text",{"Text","Int"},"Text","nothing"},
+    {"is_short_int",{"Text"},"Bool","nothing"},
+    {"read_int",{"Text"},"Int","nothing"},
+    {"json_decimal",{"Decimal"},"Text","nothing"},
+    {"json_nodes",{"Text"},"List[Node]","nothing"},
+    {"json_places",{"List[Node]"},"List[Int]","nothing"},
     {"byte_size",{"Text"},"Int","nothing"},
     {"code_point",{"Text"},"Int","nothing"},
     {"from_code_point",{"Int"},"Text","nothing"},
@@ -80,7 +95,7 @@ const vector<Operation> operations = {
 const vector<string> operation_symbols = {
     "mmap","munmap","madvise","getenv","malloc","free","memcpy","strlen","strstr","strerror","__errno_location","exit",
     "snprintf","stdin","stdout","stderr","fopen","fclose","fread","fwrite","fflush","ferror","getline","stat",
-    "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort","memmove","fsync",
+    "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort","memmove","strcmp","fsync",
     "fileno","socket","bind","listen","accept4","connect","getaddrinfo","freeaddrinfo","gai_strerror","getnameinfo",
     "getsockname","getpeername","setsockopt","getsockopt","poll","recv","send","shutdown","close","dlopen","dlsym"};
 // Space for the members after the symbols, checked by the C source.
@@ -429,32 +444,249 @@ N_OP(int) n_op_is_json_plain(n_ops *r, const char *s) {
     for (unsigned char c; (c = (unsigned char)*s); ++s) if (c < 32 || c == '"' || c == '\\') return 0;
     return 1;
 }
-// A JSON string, with the escapes that JSON requires.
-N_OP(const char *) n_op_quote_json(n_ops *r, const char *s) {
-    size_t size = 2;
-    for (const char *at = s; *at; ++at) {
-        unsigned char c = (unsigned char)*at;
-        size += c == '"' || c == '\\' || c == '\n' || c == '\t' || c == '\r' ? 2 : c < 32 ? 6 : 1;
+// The record Node of std/json.nave. Both backends keep its fields in this way.
+typedef struct { const char *kind, *key, *value; long long parent; } n_node;
+typedef struct {
+    const char *at, *end;
+    n_shared shared;
+    n_node *nodes;          // Outside the heap while the number of nodes is not known.
+    long long count, room;
+    const char *keys[32];   // Names seen last, because objects often repeat them.
+} n_reader;
+static inline void n_blank(n_reader *s) { while (*s->at == ' ' || *s->at == '\n' || *s->at == '\t' || *s->at == '\r') ++s->at; }
+static int n_hex_code(const char *s) {
+    int value = 0;
+    for (int i = 0; i < 4; ++i) {
+        int c = (unsigned char)s[i], digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (digit < 0) return -1;
+        value = value * 16 + digit;
     }
-    char *out = n_keep(r, size + 1), *to = out;
-    *to++ = '"';
-    for (; *s; ++s) {
-        unsigned char c = (unsigned char)*s;
-        if (c >= 32 && c != '"' && c != '\\') { *to++ = (char)c; continue; }
-        *to++ = '\\';
-        if (c >= 32) *to++ = (char)c;
-        else if (c == '\n') *to++ = 'n';
-        else if (c == '\t') *to++ = 't';
-        else if (c == '\r') *to++ = 'r';
-        else {
-            *to++ = 'u'; *to++ = '0'; *to++ = '0';
-            *to++ = (char)('0' + (c >> 4));
-            *to++ = "0123456789abcdef"[c & 15];
+    return value;
+}
+// A string from its opening quote on, or NULL if it is not valid.
+static const char *n_read_string(n_ops *r, n_reader *s, int key) {
+    const char *from = ++s->at, *to = from;
+    unsigned char c;
+    while ((c = (unsigned char)*to) != '"' && c != '\\') { if (c < 32) return NULL; ++to; }
+    if (c == '"') {
+        size_t size = (size_t)(to - from);
+        s->at = to + 1;
+        if (!size) return "";
+        if (!key || size > 64) return n_share(r, &s->shared, from, to, s->end);
+        const char **seen = &s->keys[(size * 7 + (unsigned char)from[size - 1] + (unsigned char)*from * 3) % 32];
+        if (*seen) {
+            size_t i = 0;
+            while (i < size && (*seen)[i] == from[i]) ++i;
+            if (i == size && !(*seen)[i]) return *seen;
+        }
+        return *seen = n_keep_text(r, from, size);
+    }
+    // Escapes never make a text longer.
+    const char *close = to;
+    while (*close != '"') {
+        if ((unsigned char)*close < 32) return NULL;
+        close += *close == '\\' && close[1] ? 2 : 1;
+    }
+    char *text = n_keep(r, (size_t)(close - from) + 1), *out = text;
+    while (from < close) {
+        if (*from != '\\') { *out++ = *from++; continue; }
+        char mark = from[1];
+        from += 2;
+        if (mark == 'u') {
+            int code = n_hex_code(from);
+            if (code <= 0 || (code >= 0xdc00 && code <= 0xdfff)) return NULL;
+            from += 4;
+            if (code >= 0xd800 && code <= 0xdbff) {
+                int low = *from == '\\' && from[1] == 'u' ? n_hex_code(from + 2) : -1;
+                if (low < 0xdc00 || low > 0xdfff) return NULL;
+                from += 6;
+                code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                *out++ = (char)(0xf0 | code >> 18); *out++ = (char)(0x80 | (code >> 12 & 63));
+                *out++ = (char)(0x80 | (code >> 6 & 63)); *out++ = (char)(0x80 | (code & 63));
+            } else if (code >= 0x800) {
+                *out++ = (char)(0xe0 | code >> 12); *out++ = (char)(0x80 | (code >> 6 & 63)); *out++ = (char)(0x80 | (code & 63));
+            } else if (code >= 0x80) { *out++ = (char)(0xc0 | code >> 6); *out++ = (char)(0x80 | (code & 63)); }
+            else *out++ = (char)code;
+        } else {
+            char plain = mark == 'n' ? '\n' : mark == 't' ? '\t' : mark == 'r' ? '\r' : mark == 'b' ? 8 : mark == 'f' ? 12 :
+                mark == '"' || mark == '\\' || mark == '/' ? mark : 0;
+            if (!plain) return NULL;
+            *out++ = plain;
         }
     }
-    *to++ = '"';
-    *to = 0;
+    if (from != close) return NULL;
+    *out = 0;
+    s->at = close + 1;
+    return text;
+}
+// A number, true, false or null, with its kind, or NULL.
+static const char *n_read_word(n_ops *r, n_reader *s, const char **kind) {
+    static const char words[3][6] = {"true", "false", "null"};
+    const char *from = s->at, *to = from, *value = NULL;
+    for (int i = 0; i < 3; ++i) if (n_starts_with(from, words[i])) { to += n_length(words[i]); value = words[i]; *kind = i < 2 ? "bool" : "null"; }
+    if (!value) {
+        if (*to == '-') ++to;
+        if (*to < '0' || *to > '9' || (*to == '0' && to[1] >= '0' && to[1] <= '9')) return NULL;
+        while (*to >= '0' && *to <= '9') ++to;
+        if (*to == '.') {
+            if (*++to < '0' || *to > '9') return NULL;
+            while (*to >= '0' && *to <= '9') ++to;
+        }
+        if (*to == 'e' || *to == 'E') {
+            ++to;
+            if (*to == '+' || *to == '-') ++to;
+            if (*to < '0' || *to > '9') return NULL;
+            while (*to >= '0' && *to <= '9') ++to;
+        }
+        *kind = "number";
+    }
+    if (*to && *to != ',' && *to != ']' && *to != '}' && *to != ' ' && *to != '\n' && *to != '\t' && *to != '\r') return NULL;
+    if (!value) {
+        // Ending the number replaces the character after it in the copy, which is not read again.
+        value = n_share(r, &s->shared, from, to, s->end);
+    }
+    s->at = to;
+    return value;
+}
+static int n_add_node(n_ops *r, n_reader *s, const char *kind, const char *key, const char *value, long long parent) {
+    if (!value) return 0;
+    if (s->count == s->room) {
+        s->room = s->room * 2 + 64;
+        n_node *grown = (n_node *)N_C(malloc)((size_t)s->room * sizeof(n_node));
+        if (!grown) n_stop(r, "allocation failed");
+        if (s->count) N_C(memcpy)(grown, s->nodes, (size_t)s->count * sizeof(n_node));
+        N_C(free)(s->nodes);
+        s->nodes = grown;
+    }
+    n_node node = {kind, key, value, parent};
+    s->nodes[s->count++] = node;
+    return 1;
+}
+static int n_read_json(n_ops *r, n_reader *s) {
+    long long current = -1;
+    const char *key = "";
+    for (;;) {
+        // A value, after its name in an object.
+        n_blank(s);
+        char c = *s->at;
+        if (c == '{' || c == '[') {
+            if (!n_add_node(r, s, c == '{' ? "object" : "array", key, "", current)) return 0;
+            current = s->count - 1;
+            ++s->at;
+            n_blank(s);
+            if (*s->at != (c == '{' ? '}' : ']')) {
+                if (c == '[') { key = ""; continue; }
+                goto name;
+            }
+        } else {
+            const char *kind = "text", *value = c == '"' ? n_read_string(r, s, 0) : n_read_word(r, s, &kind);
+            if (!n_add_node(r, s, kind, key, value, current)) return 0;
+        }
+        for (;;) {
+            n_blank(s);
+            if (current < 0) return !*s->at;
+            int object = *s->nodes[current].kind == 'o';
+            c = *s->at++;
+            if (c == ',') {
+                if (object) goto name;
+                key = "";
+                break;
+            }
+            if (c != (object ? '}' : ']')) return 0;
+            current = s->nodes[current].parent;
+        }
+        continue;
+    name:
+        n_blank(s);
+        if (*s->at != '"' || !(key = n_read_string(r, s, 1))) return 0;
+        n_blank(s);
+        if (*s->at++ != ':') return 0;
+    }
+}
+// The nodes of a JSON text in order, or nothing if it is not valid. Then the units of
+// std/json.nave read it again to explain the mistake.
+static n_span n_json_nodes(n_ops *r, const char *text) {
+    n_reader s = {text, text + n_length(text), {NULL, text, text}, NULL, 0, 0, {NULL}};
+    n_span out = {0, NULL};
+    n_hold(r, 1);  // The collector does not search the nodes yet.
+    if (n_read_json(r, &s)) {
+        out.length = s.count;
+        out.data = (long long *)n_list_alloc(r, 0, s.count, sizeof(n_node), 0);
+        ((n_buffer *)(void *)out.data)[-1].used = s.count;
+        N_C(memcpy)(out.data, s.nodes, (size_t)s.count * sizeof(n_node));
+    }
+    n_hold(r, -1);
+    N_C(free)(s.nodes);
     return out;
+}
+// The index of each node in its parent.
+static long long *n_json_places(n_ops *r, const n_node *nodes, n_node *const *each, long long count) {
+    if (!count) return NULL;
+    long long *places = (long long *)n_list_alloc(r, count, count, 8, 1), *next = (long long *)n_list_alloc(r, count, count, 8, 1);
+    for (long long i = 0; i < count; ++i) {
+        long long parent = each ? each[i]->parent : nodes[i].parent;
+        next[i] = 0;
+        places[i] = parent < 0 ? 0 : next[parent]++;
+    }
+    N_SEEN(nodes);
+    N_SEEN(each);
+    return places;
+}
+#ifdef N_TABLE
+N_OP(n_list *) n_op_json_nodes(n_ops *r, const char *text) {
+    n_span nodes = n_json_nodes(r, text);
+    long long **each = nodes.length ? (long long **)n_list_alloc(r, 0, nodes.length, 8, 0) : NULL;
+    if (each) ((n_buffer *)(void *)each)[-1].used = nodes.length;
+    for (long long i = 0; i < nodes.length; ++i) each[i] = nodes.data + 4 * i;
+    N_SEEN(nodes.data);
+    return n_new_list(r, nodes.length, (long long *)(void *)each);
+}
+N_OP(n_list *) n_op_json_places(n_ops *r, n_list *nodes) {
+    return n_new_list(r, nodes->length, n_json_places(r, NULL, (n_node *const *)(void *)nodes->data, nodes->length));
+}
+#else
+N_OP(n_span) n_op_json_nodes(n_ops *r, const char *text) { return n_json_nodes(r, text); }
+N_OP(n_span) n_op_json_places(n_ops *r, n_span nodes) {
+    n_span out = {nodes.length, n_json_places(r, (const n_node *)(void *)nodes.data, NULL, nodes.length)};
+    return out;
+}
+#endif
+// A JSON string, with the escapes that JSON requires.
+N_OP(const char *) n_op_quote_json(n_ops *r, const char *s) {
+    n_part part = {N_PART_QUOTED, (long long)(uintptr_t)s};
+    return n_concat_parts(r, &part, 1);
+}
+N_OP(const char *) n_op_json_decimal(n_ops *r, double value) {
+    n_part part = {N_PART_JSON_DECIMAL, 0};
+    __builtin_memcpy(&part.value, &value, 8);
+    return n_concat_parts(r, &part, 1);
+}
+#ifdef N_TABLE
+N_OP(const char *) n_op_join_int(n_ops *r, n_list *list, const char *separator) { return n_join_numbers(r, *list, separator); }
+#else
+N_OP(const char *) n_op_join_int(n_ops *r, n_span list, const char *separator) { return n_join_numbers(r, list, separator); }
+#endif
+N_OP(long long) n_op_index_of(n_ops *r, const char *text, const char *part) { return n_index_of(r, text, part); }
+N_OP(int) n_op_contains(n_ops *r, const char *text, const char *part) { return n_find(r, text, part) != NULL; }
+N_OP(int) n_op_starts_with(n_ops *r, const char *text, const char *start) { (void)r; return n_starts_with(text, start); }
+N_OP(int) n_op_ends_with(n_ops *r, const char *text, const char *end) { (void)r; return n_ends_with(text, end); }
+N_OP(const char *) n_op_slice_text(n_ops *r, const char *text, long long start, long long length) { return n_slice(r, text, start, length); }
+// ends is 1 for the start, 2 for the end and 3 for both.
+N_OP(const char *) n_op_trim_text(n_ops *r, const char *text, long long ends) { return n_trim(r, text, ends); }
+// Whether a text is an optional minus and 1 to 18 digits, which always fit in an Int.
+N_OP(int) n_op_is_short_int(n_ops *r, const char *s) {
+    (void)r;
+    if (*s == '-') ++s;
+    int count = 0;
+    while (count < 19 && *s >= '0' && *s <= '9') { ++s; ++count; }
+    return !*s && count > 0 && count < 19;
+}
+N_OP(long long) n_op_read_int(n_ops *r, const char *s) {
+    (void)r;
+    long long value = 0;
+    const int negative = *s == '-';
+    for (s += negative; *s >= '0' && *s <= '9'; ++s) value = value * 10 + (*s - '0');
+    return negative ? -value : value;
 }
 // End the program with a message, for mistakes that are not results.
 N_OP(int) n_op_stop(n_ops *r, const char *message) { n_stop(r, message); return 0; }

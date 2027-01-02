@@ -82,455 +82,7 @@ struct X64 {
         b({0x48,0x89,0xc6,0xba}); number(text.size(),4);
         jump("runtime:fail");
     }
-    void allocate(size_t size) {
-        b({0x48,0xbf}); number(size,8);
-        call("runtime:alloc");
-    }
-    // A list points to [length, data]. Two slots before data hold the used and
-    // allocated element counts of a buffer that appended lists can share.
-    void aggregate(size_t count, bool list) {
-        const size_t header = list ? 4 : 0;
-        allocate((count + header) * 8);
-        if (list) {
-            b({0x48,0xb9}); number(count,8);
-            b({0x48,0x89,0x08,0x48,0x89,0x48,16,0x48,0x89,0x48,24});
-            b({0x48,0x8d,0x48,32,0x48,0x89,0x48,8});
-        }
-        for (size_t i=0; i<count; ++i) {
-            b({0x48,0x8b,0x8c,0x24}); number(8*(count-1-i),4);
-            b({0x48,0x89,0x88}); number(8*(i+header),4);
-        }
-        adjust_stack(8*count);
-        push();
-    }
-    // Fold only typed integer/Boolean IR. Unsigned arithmetic preserves Int's
-    // specified wraparound behavior without signed overflow in the compiler.
-    static vector<Op> fold_constants(const vector<Op> &input) {
-        vector<Op> out;
-        for (const auto &op : input) {
-            if (out.size() >= 1 && out.back().kind == "const" &&
-                (op.kind == "neg" || op.kind == "pos" || op.kind == "not")) {
-                uint64_t a = std::stoull(out.back().arg);
-                uint64_t result = op.kind == "neg" ? uint64_t(0) - a :
-                                  op.kind == "not" ? !a : a;
-                out.back().arg = std::to_string(result);
-                continue;
-            }
-            if (out.size() >= 2 && out.back().kind == "const" &&
-                out[out.size()-2].kind == "const") {
-                uint64_t bval = std::stoull(out.back().arg);
-                uint64_t aval = std::stoull(out[out.size()-2].arg);
-                int64_t a, b;
-                std::memcpy(&a,&aval,sizeof(a));
-                std::memcpy(&b,&bval,sizeof(b));
-                uint64_t result = 0;
-                bool folded = true;
-                if (op.kind == "+") result = aval + bval;
-                else if (op.kind == "-") result = aval - bval;
-                else if (op.kind == "*") result = aval * bval;
-                else if (op.kind == "==") result = a == b;
-                else if (op.kind == "!=") result = a != b;
-                else if (op.kind == "<") result = a < b;
-                else if (op.kind == "<=") result = a <= b;
-                else if (op.kind == ">") result = a > b;
-                else if (op.kind == ">=") result = a >= b;
-                else folded = false;
-                if (folded) {
-                    out.pop_back();
-                    out.back().arg = std::to_string(result);
-                    continue;
-                }
-            }
-            out.push_back(op);
-        }
-        return out;
-    }
-    void emit_ops(const vector<Op> &input, const std::map<string,int32_t> &slots, Program &p) {
-        const auto ops = fold_constants(input);
-        vector<string> joins;
-        if (ops.empty()) throw NativeUnsupported("direct backend does not support Text, records or lists");
-        for (size_t i=0; i<ops.size(); ++i) {
-            const auto &op = ops[i];
-            // Fold a local value and a small integer literal into one instruction.
-            if (op.kind == "load" && i+2 < ops.size() && ops[i+1].kind == "const") {
-                const string &operation = ops[i+2].kind;
-                static const std::map<string,uint8_t> cc = {
-                    {"==",0x94},{"!=",0x95},{"<",0x9c},{"<=",0x9e},{">",0x9f},{">=",0x9d}};
-                bool arithmetic = operation == "+" || operation == "-" || operation == "*";
-                if (arithmetic || cc.count(operation)) {
-                    uint64_t immediate = std::stoull(ops[i+1].arg);
-                    if (immediate <= INT32_MAX) {
-                        load(slots.at(op.arg));
-                        if (operation == "+") b({0x48,0x05});
-                        else if (operation == "-") b({0x48,0x2d});
-                        else if (operation == "*" && immediate == 0) {
-                            b({0x31,0xc0}); push(); i += 2; continue;
-                        }
-                        else if (operation == "*" && (immediate & (immediate-1)) == 0) {
-                            unsigned shift = 0;
-                            while ((uint64_t(1) << shift) != immediate) ++shift;
-                            if (shift) b({0x48,0xc1,0xe0,static_cast<uint8_t>(shift)});
-                            push(); i += 2; continue;
-                        }
-                        else if (operation == "*") b({0x48,0x69,0xc0});
-                        else b({0x48,0x3d});
-                        number(immediate,4);
-                        if (!arithmetic) b({0x0f,cc.at(operation),0xc0,0x0f,0xb6,0xc0});
-                        push(); i += 2; continue;
-                    }
-                }
-            }
-            // Keep scalar operands in registers and use the second local
-            // directly from memory, avoiding two stack temporaries.
-            if (op.kind == "load" && i+2 < ops.size() && ops[i+1].kind == "load") {
-                const string &operation = ops[i+2].kind;
-                static const std::map<string,uint8_t> cc = {
-                    {"==",0x94},{"!=",0x95},{"<",0x9c},{"<=",0x9e},{">",0x9f},{">=",0x9d}};
-                bool arithmetic = operation == "+" || operation == "-" || operation == "*";
-                if (arithmetic || cc.count(operation)) {
-                    load(slots.at(op.arg));
-                    if (operation == "+") b({0x48,0x03,0x85});
-                    else if (operation == "-") b({0x48,0x2b,0x85});
-                    else if (operation == "*") b({0x48,0x0f,0xaf,0x85});
-                    else b({0x48,0x3b,0x85});
-                    number(static_cast<uint32_t>(slots.at(ops[i+1].arg)),4);
-                    if (!arithmetic) b({0x0f,cc.at(operation),0xc0,0x0f,0xb6,0xc0});
-                    push(); i += 2; continue;
-                }
-            }
-            if (op.kind == "const" || op.kind == "float") { imm(std::stoull(op.arg)); push(); }
-            else if (op.kind == "load") { load(slots.at(op.arg)); push(); }
-            else if (op.kind == "text") { text_address(op.arg); push(); }
-            else if (op.kind == "and" || op.kind == "or") {
-                // Keep the left value as the result when it decides the outcome.
-                joins.push_back(fresh());
-                pop(); b({0x50,0x48,0x85,0xc0});
-                condition(op.kind == "and" ? 0x84 : 0x85,joins.back());
-                b({0x59});
-            } else if (op.kind == "end-logic") {
-                label(joins.back()); joins.pop_back();
-            }
-            else if (op.kind == "list" || op.kind == "record") aggregate(op.count,op.kind == "list");
-            else if (op.kind == "old-field") {
-                // The copied record lies below the count fields pushed so far.
-                b({0x48,0x8b,0x84,0x24}); number(op.count*8,4);
-                b({0x48,0x8b,0x80}); number(std::stoull(op.arg)*8,4); push();
-            } else if (op.kind == "drop-old") {
-                pop(); b({0x59}); push();
-            }
-            else if (op.kind == "field") {
-                auto sep = op.arg.find(':');
-                const auto &fields = p.records.at(op.arg.substr(0,sep)).fields;
-                string field = op.arg.substr(sep+1);
-                size_t index = 0;
-                while (index < fields.size() && fields[index].first != field) ++index;
-                if (index == fields.size()) throw Error("unknown native field");
-                pop(); b({0x48,0x8b,0x80}); number(index*8,4); push();
-            } else if (op.kind == "index") {
-                b({0x59}); pop(); // index in RCX, list in RAX
-                string bad = fresh(), valid = fresh();
-                b({0x48,0x85,0xc9}); condition(0x88,bad);
-                b({0x48,0x3b,0x08}); condition(0x8c,valid);
-                label(bad);
-                runtime_error(static_cast<int>(op.count),"list index out of bounds");
-                label(valid);
-                b({0x48,0x8b,0x40,0x08,0x48,0x8b,0x04,0xc8}); push();
-            } else if (op.kind == "idiv" || op.kind == "imod") {
-                b({0x59}); pop(); // divisor in RCX, dividend in RAX
-                string valid = fresh(), normal = fresh(), done = fresh();
-                b({0x48,0x85,0xc9}); condition(0x85,valid);
-                runtime_error(static_cast<int>(op.count),"division by zero");
-                // Dividing the minimum Int by -1 would trap, so wrap instead.
-                label(valid); b({0x48,0x83,0xf9,0xff}); condition(0x85,normal);
-                if (op.kind == "idiv") b({0x48,0xf7,0xd8});
-                else b({0x31,0xc0});
-                jump(done);
-                label(normal); b({0x48,0x99,0x48,0xf7,0xf9});
-                if (op.kind == "imod") b({0x48,0x89,0xd0});
-                label(done); push();
-            } else if (op.kind == "to-int") {
-                pop();
-                string valid = fresh();
-                // CVTTSD2SI returns the minimum Int for NaN and out-of-range input.
-                b({0x48,0x89,0xc1,0x66,0x48,0x0f,0x6e,0xc0,0xf2,0x48,0x0f,0x2c,0xc0});
-                b({0x48,0xba}); number(uint64_t(1) << 63,8);
-                b({0x48,0x39,0xd0}); condition(0x85,valid);
-                b({0x48,0xba}); number(0xc3e0000000000000ull,8); // -2^63 as a Decimal
-                b({0x48,0x39,0xd1}); condition(0x84,valid);
-                runtime_error(static_cast<int>(op.count),"Decimal outside Int range");
-                label(valid); push();
-            } else if (op.kind == "to-text" && op.arg == "Bool") {
-                pop();
-                string no = fresh(), done = fresh();
-                b({0x48,0x85,0xc0}); condition(0x84,no);
-                text_address("true"); jump(done);
-                label(no); text_address("false");
-                label(done); push();
-            } else if (op.kind == "to-text") {
-                if (op.arg == "Int") { b({0x5f}); call("runtime:int_text"); }
-                else { b({0x48,0x89,0xe7}); call("runtime:decimal_text"); adjust_stack(8); }
-                push();
-            } else if (op.kind == "to-fixed") {
-                b({0x59}); // decimal places
-                string valid = fresh();
-                b({0x48,0x83,0xf9,100}); condition(0x86,valid);
-                runtime_error(static_cast<int>(op.count),"decimal places must be 0 to 100");
-                label(valid);
-                b({0x48,0x89,0xe7,0x48,0x89,0xce}); call("runtime:places_text"); adjust_stack(8); push();
-            } else if (op.kind == "append" || op.kind == "append-number" || op.kind == "split-text") {
-                b({0x5e,0x5f});
-                call(op.kind == "append" ? "runtime:append" : op.kind == "split-text" ? "runtime:split_text" : "runtime:append_number");
-                push();
-            } else if (op.kind == "size") {
-                if (op.arg == "Text") { b({0x5f}); call("runtime:text-size"); }
-                else { pop(); b({0x48,0x8b,0x00}); }
-                push();
-            } else if (op.kind == "concat") {
-                b({0x5e,0x5f}); call("runtime:concat"); push();
-            } else if (op.kind == "map-new") {
-                call("runtime:map_new"); push();
-            } else if (op.kind == "map-keys") {
-                b({0x5f,0xbe}); number(std::stoull(op.arg),4); call("runtime:map_keys"); push();
-            } else if (op.kind == "map-put") {
-                b({0x59,0x5e,0x5f,0x48,0x89,0xca,0xb9}); number(std::stoull(op.arg),4); // value in RDX, kind in RCX
-                call("runtime:map_put"); push();
-            } else if (op.kind == "map-remove" || op.kind == "map-has") {
-                b({0x5e,0x5f,0xba}); number(std::stoull(op.arg),4);
-                call(op.kind == "map-has" ? "runtime:map_find" : "runtime:map_remove");
-                if (op.kind == "map-has") b({0x48,0x85,0xc0,0x0f,0x95,0xc0,0x0f,0xb6,0xc0});
-                push();
-            } else if (op.kind == "map-at") {
-                text_address(source_location(static_cast<int>(op.count))); b({0x48,0x89,0xc1});
-                b({0x5e,0x5f,0xba}); number(std::stoull(op.arg),4);
-                call("runtime:map_at"); push();
-            } else if (op.kind == "map-get") {
-                // The fallback stays on the stack during the search.
-                b({0x48,0x8b,0x7c,0x24,16,0x48,0x8b,0x74,0x24,8,0xba}); number(std::stoull(op.arg),4);
-                call("runtime:map_find");
-                string missing = fresh();
-                b({0x59,0x5a,0x5a,0x48,0x85,0xc0,0x48,0x0f,0x44,0xc1}); condition(0x84,missing); // the fallback if nothing was found
-                b({0x48,0x8b,0x00}); label(missing); push();
-            } else if (op.kind == "join-text") {
-                b({0x5e,0x5f}); call("runtime:join_text"); push();
-            } else if (op.kind.size() > 4 && op.kind.rfind("text",0) == 0 && string("=!<>").find(op.kind[4]) != string::npos) {
-                // The set instruction for the sign of the result of strcmp.
-                static const std::map<string,uint8_t> set = {{"==",0x94},{"!=",0x95},{"<",0x9c},{"<=",0x9e},{">",0x9f},{">=",0x9d}};
-                b({0x5e,0x5f}); call("runtime:strcmp");
-                b({0x85,0xc0,0x0f,set.at(op.kind.substr(4)),0xc0,0x0f,0xb6,0xc0}); push();
-            }
-            else if (op.kind == "call") {
-                Unit &target = p.units.at(op.arg);
-                if (target.body.size() == 1 && target.body[0].kind == "return" &&
-                    (target.output == "Int" || target.output == "Bool")) {
-                    Env parameters;
-                    for (const auto &arg : target.inputs) parameters[arg.first] = arg.second;
-                    // Expression only reads the declared parameters. Restrict
-                    // inlining to scalar, side-effect-free operations.
-                    auto value = Expression(target.body[0].expr,target.body[0].line,
-                        parameters,target,p).evaluate();
-                    static const std::set<string> pure = {
-                        "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not","and","or","end-logic"};
-                    bool eligible = !value.ir.empty() && value.ir.size() <= 16 &&
-                        value.type == target.output;
-                    for (const auto &part : value.ir) if (!pure.count(part.kind)) eligible = false;
-                    if (eligible) {
-                        std::map<string,int32_t> args;
-                        for (size_t j=0; j<target.inputs.size(); ++j)
-                            args[target.inputs[j].first] = static_cast<int32_t>(8 + 8*(target.inputs.size()-1-j));
-                        b({0x55,0x48,0x89,0xe5});
-                        emit_ops(value.ir,args,p);
-                        pop();
-                        b({0x5d});
-                        adjust_stack(8*target.inputs.size());
-                        push();
-                        continue;
-                    }
-                }
-                call("unit:" + op.arg);
-                auto size = p.units.at(op.arg).inputs.size() * 8;
-                if (size) { b({0x48,0x81,0xc4}); number(size,4); }
-                push();
-            } else if (op.kind == "itof" || op.kind == "fneg") {
-                pop();
-                if (op.kind == "itof") b({0xf2,0x48,0x0f,0x2a,0xc0,0x66,0x48,0x0f,0x7e,0xc0});
-                else { b({0x48,0xb9}); number(uint64_t(1) << 63,8); b({0x48,0x31,0xc8}); }
-                push();
-            } else if (op.kind.size() > 1 && op.kind[0] == 'f') {
-                b({0x5b}); pop();
-                b({0x66,0x48,0x0f,0x6e,0xc0,0x66,0x48,0x0f,0x6e,0xcb});
-                string f = op.kind.substr(1);
-                if (f == "+" || f == "-" || f == "*" || f == "/") {
-                    uint8_t instruction = f == "+" ? 0x58 : f == "-" ? 0x5c : f == "/" ? 0x5e : 0x59;
-                    b({0xf2,0x0f,instruction,0xc1,0x66,0x48,0x0f,0x7e,0xc0});
-                } else {
-                    static const std::map<string,uint8_t> cc = {
-                        {"==",0x94},{"!=",0x95},{"<",0x92},{"<=",0x96},{">",0x97},{">=",0x93}};
-                    auto it = cc.find(f);
-                    if (it == cc.end()) throw Error("unknown floating operation");
-                    b({0x66,0x0f,0x2e,0xc1,0x0f,it->second,0xc0});
-                    if (f == "==" || f == "<" || f == "<=") b({0x0f,0x9b,0xc2,0x20,0xd0});
-                    if (f == "!=") b({0x0f,0x9a,0xc2,0x08,0xd0});
-                    b({0x0f,0xb6,0xc0});
-                }
-                push();
-            } else if (op.kind == "neg" || op.kind == "pos" || op.kind == "not") {
-                pop();
-                if (op.kind == "neg") b({0x48,0xf7,0xd8});
-                if (op.kind == "not") b({0x83,0xf0,0x01});
-                push();
-            } else {
-                b({0x5b}); pop(); // right operand in RBX, left operand in RAX
-                if (op.kind == "+") b({0x48,0x01,0xd8});
-                else if (op.kind == "-") b({0x48,0x29,0xd8});
-                else if (op.kind == "*") b({0x48,0x0f,0xaf,0xc3});
-                else {
-                    static const std::map<string,uint8_t> cc = {
-                        {"==",0x94},{"!=",0x95},{"<",0x9c},{"<=",0x9e},{">",0x9f},{">=",0x9d}};
-                    auto it = cc.find(op.kind);
-                    if (it == cc.end()) throw Error("unknown native operation");
-                    b({0x48,0x39,0xd8,0x0f,it->second,0xc0,0x0f,0xb6,0xc0});
-                }
-                push();
-            }
-        }
-    }
-    int32_t slot(int32_t &locals) {
-        if (locals >= INT32_MAX - 8) throw Error("too many native locals");
-        locals += 8;
-        return -locals;
-    }
-    static bool mentions(const vector<Stmt> &body, size_t start, const string &name) {
-        for (size_t i=start; i<body.size(); ++i) {
-            const auto &s = body[i];
-            for (size_t j=0; j<s.expr.size();) {
-                if (!ident_start(s.expr[j])) { ++j; continue; }
-                size_t begin = j++;
-                while (j<s.expr.size() && ident_char(s.expr[j])) ++j;
-                if (s.expr.substr(begin,j-begin) == name) return true;
-            }
-            if (s.name == name || mentions(s.yes,0,name) || mentions(s.no,0,name)) return true;
-        }
-        return false;
-    }
-    void block(const vector<Stmt> &body, std::map<string,int32_t> slots, Env env,
-               Unit &u, Program &p, int32_t &locals) {
-        for (size_t statement=0; statement<body.size(); ++statement) {
-            const auto &s = body[statement];
-            Value v = Expression(s.expr,s.line,env,u,p).statement(s);
-            if (s.kind == "let" && !v.ir.empty() && !mentions(body,statement+1,s.name)) {
-                static const std::set<string> pure = {
-                    "const","load","+","-","*","==","!=","<","<=",">",">=","neg","pos","not","and","or","end-logic"};
-                bool removable = true;
-                for (const auto &part : v.ir) if (!pure.count(part.kind)) removable = false;
-                if (removable) continue;
-            }
-            if (s.kind == "if") {
-                auto condition_ir = fold_constants(v.ir);
-                if (condition_ir.size() == 1 && condition_ir[0].kind == "const") {
-                    // The frontend has already checked both branches.
-                    block(condition_ir[0].arg == "0" ? s.no : s.yes,slots,env,u,p,locals);
-                    continue;
-                }
-            }
-            if (s.kind == "return") v.ir = convert_ir(v,u.output);
-            if (s.kind == "set") v.ir = convert_ir(v,env.at(s.name));
-            if (s.kind == "return" && !v.ir.empty() &&
-                v.ir.back().kind == "call" && v.ir.back().arg == u.name) {
-                v.ir.pop_back();
-                if (!v.ir.empty()) emit_ops(v.ir,slots,p);
-                // Arguments have all been evaluated before replacing any input.
-                for (size_t i=u.inputs.size(); i>0; --i) {
-                    pop();
-                    store(slots.at(u.inputs[i-1].first));
-                }
-                jump("tail:" + u.name);
-                continue;
-            }
-            emit_ops(v.ir,slots,p);
-            pop();
-            if (s.kind == "let" || s.kind == "var") {
-                int32_t offset = slot(locals);
-                slots[s.name] = offset;
-                env[s.name] = v.type;
-                store(offset);
-            } else if (s.kind == "set") store(slots.at(s.name));
-            else if (s.kind == "return") b({0xc9,0xc3});
-            else if (s.kind == "do") continue;
-            else if (s.kind == "for") {
-                int32_t data = slot(locals), length = slot(locals);
-                int32_t index = slot(locals), item = slot(locals);
-                b({0x48,0x8b,0x48,0x08,0x48,0x8b,0x00}); store(length);
-                b({0x48,0x89,0xc8}); store(data);
-                b({0x31,0xc0}); store(index);
-                string loop = fresh(), end = fresh();
-                label(loop);
-                load(index); b({0x48,0x3b,0x85}); number(static_cast<uint32_t>(length),4);
-                condition(0x8d,end);
-                b({0x48,0x89,0xc1}); load(data);
-                b({0x48,0x8b,0x04,0xc8}); store(item);
-                auto inner_slots = slots;
-                auto inner_env = env;
-                inner_slots[s.name] = item;
-                inner_env[s.name] = element_type(v.type);
-                block(s.yes,inner_slots,inner_env,u,p,locals);
-                b({0x48,0xff,0x85}); number(static_cast<uint32_t>(index),4);
-                jump(loop); label(end);
-            } else {
-                string otherwise = fresh(), end = fresh();
-                b({0x48,0x85,0xc0}); condition(0x84,otherwise);
-                block(s.yes,slots,env,u,p,locals);
-                jump(end);
-                label(otherwise);
-                block(s.no,slots,env,u,p,locals);
-                label(end);
-            }
-        }
-    }
-    void function(Unit &u, Program &p) {
-        // Start each unit on a cache line, so speed does not depend on the size
-        // of preceding code. The code segment itself is page aligned.
-        while (bytes.size() % 64) b({0xcc});
-        label("unit:" + u.name);
-        b({0x55,0x48,0x89,0xe5,0x48,0x81,0xec});
-        size_t allocation = bytes.size(); number(0,4);
-        label("tail:" + u.name);
-        std::map<string,int32_t> slots;
-        Env env;
-        for (size_t i = 0; i < u.inputs.size(); ++i) {
-            const auto &arg = u.inputs[i];
-            slots[arg.first] = static_cast<int32_t>(16 + 8*(u.inputs.size()-1-i));
-            env[arg.first] = arg.second;
-        }
-        int32_t locals = 0;
-        block(u.body,slots,env,u,p,locals);
-        patch(allocation,static_cast<uint32_t>(locals));
-    }
-    // Move the inputs of an external unit from the stack to the registers of the
-    // C calling convention, call it and convert the result to a 64-bit slot.
-    void external_unit(const Unit &u) {
-        while (bytes.size() % 64) b({0xcc});
-        label("unit:" + u.name);
-        b({0x55,0x48,0x89,0xe5,0x48,0x83,0xe4,0xf0});
-        static const uint8_t registers[6][3] = {
-            {0x48,0x8b,0xbd},{0x48,0x8b,0xb5},{0x48,0x8b,0x95},{0x48,0x8b,0x8d},{0x4c,0x8b,0x85},{0x4c,0x8b,0x8d}};
-        bool own = u.code.kind.empty();
-        size_t integers = own ? 1 : 0, decimals = 0;
-        for (size_t i=0; i<u.inputs.size(); ++i) {
-            if (u.inputs[i].second == "Decimal") b({0xf2,0x0f,0x10,static_cast<uint8_t>(0x85 + 8*decimals++)});
-            else { const uint8_t *r = registers[integers++]; b({r[0],r[1],r[2]}); }
-            number(16 + 8*(u.inputs.size()-1-i),4);
-        }
-        if (own) { operations_address(); call("operation:" + u.code.symbol); }
-        else { b({0xb8}); number(decimals,4); b({0xff,0x15}); relative("external:" + u.name); }
-        const string &kind = u.code.kind;
-        if (u.output == "Decimal") b({0x66,0x48,0x0f,0x7e,0xc0});
-        else if (kind == "void") b({0xb8,1,0,0,0});
-        else if (u.output == "Bool") b({0x85,0xc0,0x0f,0x95,0xc0,0x0f,0xb6,0xc0});
-        else if (kind == "int") b({0x48,0x63,0xc0});
-        else if (kind == "unsigned") b({0x89,0xc0});
-        else if (kind == "text") { b({0x48,0x89,0xc6}); operations_address(); call("operation:adopt_text"); }
-        b({0xc9,0xc3});
-    }
+#include "native_units.hpp"
     void operations_address() { b({0x48,0x8d,0x3d}); relative("global:operations"); }
     void emit_operations() {
 #ifdef NAVE_OPERATIONS
@@ -744,9 +296,23 @@ struct X64 {
                 b({0x49,0x8b,0x85}); number(i*8,4); push();
             }
         }
+        // The first argument is now the highest on the stack. Move them to where units expect them.
+        size_t whole = 0, decimal = 0, stacked = 0;
+        for (const auto &input : root.inputs) ++(input.second == "Decimal" ? decimal : whole);
+        size_t rest = (whole > 6 ? whole - 6 : 0) + (decimal > 8 ? decimal - 8 : 0);
+        move(RBX,RSP);
+        with_number(5,RSP,static_cast<int32_t>(8*rest));
+        with_number(4,RSP,-16);
+        whole = decimal = 0;
+        for (size_t i = 0; i < root.inputs.size(); ++i) {
+            static const int order[] = {RDI,RSI,RDX,RCX,R8,R9};
+            Memory from{RBX,static_cast<int32_t>(8*(root.inputs.size()-1-i))};
+            if (root.inputs[i].second == "Decimal" && decimal < 8) load_xmm(static_cast<int>(decimal++),from);
+            else if (root.inputs[i].second != "Decimal" && whole < 6) rm(0x8b,order[whole++],from);
+            else { rm(0x8b,RAX,from); rm(0x89,RAX,{RSP,static_cast<int32_t>(8*stacked++)}); }
+        }
         call("unit:" + entry);
-        size_t cleanup = 8*root.inputs.size() + allocation;
-        if (cleanup) { b({0x48,0x81,0xc4}); number(cleanup,4); }
+        if (root.output == "Decimal") from_xmm(RAX,0);
         if (complex) {
             call("runtime:print:" + root.output);
             print_literal("\n");
@@ -773,8 +339,7 @@ struct X64 {
         overflow_handler();
         for (const auto &name : reachable) {
             Unit &u = p.units.at(name);
-            if (u.external) external_unit(u);
-            else function(u,p);
+            if (!u.external) function(u,p);
         }
         if (operations_used) emit_operations();
         if (need_int_parser) parse_integer();
@@ -786,6 +351,7 @@ struct X64 {
         }
         if (complex) emit_runtime(root.output,p);
         emit_literals();
+        emit_decimals();
     }
     void write_elf(const fs::path &output) {
         vector<uint8_t> elf;
@@ -845,6 +411,7 @@ struct X64 {
                 if (!slots[i].empty()) label(slots[i]);
                 got.push_back(address()); number(0,8);
                 if (operations_used && i + 1 == table + operation_symbols.size()) {
+                    label("global:heap"); // The first member after the symbols.
                     for (size_t n=0; n<operation_state_size; n+=8) number(0,8);
                 }
             }

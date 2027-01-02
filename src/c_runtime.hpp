@@ -1,12 +1,7 @@
 // C backend runtime and dependency-ordered type declarations.
 string c_runtime() {
     return heap_source() + R"NAVE(
-static long long n_text_size(const char *text) {
-    long long count = 0;
-    for (const unsigned char *p = (const unsigned char *)text; *p; ++p)
-        if ((*p & 0xc0) != 0x80) ++count;
-    return count;
-}
+static inline long long n_bits(double value) { long long bits; memcpy(&bits, &value, sizeof(bits)); return bits; }
 static long long n_div(long long a, long long b, const char *location) {
     if (!b) { fprintf(stderr, "nave:%s: division by zero\n", location); exit(1); }
     return b == -1 ? -a : a / b;
@@ -68,12 +63,16 @@ struct TypeEmitter {
             // Every map has the type n_map. These functions know the type of its values.
             emit(value_type(t));
             emit("List[" + key_type(t) + "]");
-            const string tag = mangle(t), value = ctype(value_type(t)), kind = key_type(t) == "Text" ? "N_TEXT_KEYS" : "0";
+            const string tag = mangle(t), value = ctype(value_type(t)), kind = key_type(t) == "Text" ? "N_TEXT_KEYS" : allocated(value_type(t)) ? "0" : "N_PLAIN_ENTRIES";
             names += "static void n_print_" + tag + "(n_map x);\n";
             code += "static n_map n_put_" + tag + "(n_map m, long long key, " + value + " value) {\n";
-            code += "    return n_map_change(&n_runtime, m, key, &value, sizeof(value), " + kind + ");\n}\n";
+            code += "    return n_map_change(&n_runtime, m, key, &value, sizeof(value), " + kind + ", 0);\n}\n";
+            code += "static n_map n_own_put_" + tag + "(n_map *m, long long key, " + value + " value) {\n";
+            code += "    return n_map_change(&n_runtime, *m, key, &value, sizeof(value), " + kind + ", 1);\n}\n";
             code += "static n_map n_remove_" + tag + "(n_map m, long long key) {\n";
-            code += "    return n_map_change(&n_runtime, m, key, NULL, sizeof(" + value + "), " + kind + ");\n}\n";
+            code += "    return n_map_change(&n_runtime, m, key, NULL, sizeof(" + value + "), " + kind + ", 0);\n}\n";
+            code += "static n_map n_own_remove_" + tag + "(n_map *m, long long key) {\n";
+            code += "    return n_map_change(&n_runtime, *m, key, NULL, sizeof(" + value + "), " + kind + ", 1);\n}\n";
             code += "static int n_has_" + tag + "(n_map m, long long key) { return n_map_find(&n_runtime, m, key, " + kind + ") != NULL; }\n";
             code += "static " + value + " n_get_" + tag + "(n_map m, long long key, " + value + " otherwise) {\n";
             code += "    const void *found = n_map_find(&n_runtime, m, key, " + kind + ");\n";
@@ -89,7 +88,7 @@ struct TypeEmitter {
             code += "    for (long long i = 0; i < x.version; ++i) {\n";
             code += "        long long entry = n_map_place(&x, i, " + kind + "); if (entry < 0) continue;\n";
             code += "        if (more++) fputs(\", \",stdout);\n";
-            code += "        n_print_p_" + key_type(t) + "((" + ctype(key_type(t)) + ")n_map_keys(x.table)[i]); fputs(\": \",stdout);\n";
+            code += "        n_print_p_" + key_type(t) + "((" + ctype(key_type(t)) + ")n_map_entry_at(x.table, i)->key); fputs(\": \",stdout);\n";
             code += "        n_print_" + mangle(value_type(t)) + "(*(" + value + " *)(void *)n_map_value(x.table, entry));\n";
             code += "    }\n    putchar('}');\n}\n";
             return;

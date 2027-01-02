@@ -19,7 +19,7 @@ P
 same() { [ "$2" = "$3" ] || { printf '%s: got %s, expected %s\n' "$1" "$2" "$3" >&2; exit 1; }; }
 for compiler in "$nave" "$tmp/opt/bin/nave"; do
     for backend in native c; do same "$compiler $backend" "$("$compiler" run deep/main.nave --backend $backend)" found; done
-    same names "$("$compiler" context deep/main.nave text.Trim | head -1)" '# edit std/text.nave:181'
+    same names "$("$compiler" context deep/main.nave text.Trim | head -1)" '# edit std/text.nave:137'
 done
 # A std folder beside the program comes first, also when the program was already stored.
 NAVE_CACHE=$tmp/cache

@@ -62,43 +62,33 @@ end
 export unit IndexOf
     text: Text
     part: Text
+    uses nothing
     out Int
-    if part == ""
-        => 0
-    else
-        let pieces = splitText(text, part)
-        if size(pieces) == 1
-            => -1
-        else
-            => size(pieces[0])
-        end
-    end
+    from "nave" call index_of
 end
 
 export unit Contains
     text: Text
     part: Text
+    uses nothing
     out Bool
-    => IndexOf(text, part) >= 0
+    from "nave" call contains
 end
 
 export unit StartsWith
     text: Text
     prefix: Text
+    uses nothing
     out Bool
-    => IndexOf(text, prefix) == 0
+    from "nave" call starts_with
 end
 
 export unit EndsWith
     text: Text
     suffix: Text
+    uses nothing
     out Bool
-    let start = size(text) - size(suffix)
-    if start < 0
-        => false
-    else
-        => Slice(text, start, size(suffix)) == suffix
-    end
+    from "nave" call ends_with
 end
 
 # Positions outside the text are ignored.
@@ -106,16 +96,9 @@ export unit Slice
     text: Text
     start: Int
     length: Int
+    uses nothing
     out Text
-    var index = 0
-    var result = List[Text]()
-    for character in splitText(text, "")
-        if index >= start and index - start < length
-            set result = append(result, character)
-        end
-        set index = index + 1
-    end
-    => joinText(result, "")
+    from "nave" call slice_text
 end
 
 export unit Replace
@@ -130,58 +113,31 @@ export unit Replace
     end
 end
 
-unit IsSpace
-    character: Text
-    out Bool
-    => character == " " or character == "\t" or character == "\n" or character == "\r"
-end
-
-# Count leading and trailing whitespace characters.
-unit SpaceBefore
-    characters: List[Text]
-    out Int
-    var count = 0
-    for character in characters
-        if IsSpace(character)
-            set count = count + 1
-        else
-            => count
-        end
-    end
-    => count
-end
-
-unit SpaceAfter
-    characters: List[Text]
-    out Int
-    var count = 0
-    for character in characters
-        if IsSpace(character)
-            set count = count + 1
-        else
-            set count = 0
-        end
-    end
-    => count
+# ends is 1 for the start, 2 for the end and 3 for both.
+unit TrimEnds
+    text: Text
+    ends: Int
+    uses nothing
+    out Text
+    from "nave" call trim_text
 end
 
 export unit TrimStart
     text: Text
     out Text
-    let before = SpaceBefore(splitText(text, ""))
-    => Slice(text, before, size(text) - before)
+    => TrimEnds(text, 1)
 end
 
 export unit TrimEnd
     text: Text
     out Text
-    => Slice(text, 0, size(text) - SpaceAfter(splitText(text, "")))
+    => TrimEnds(text, 2)
 end
 
 export unit Trim
     text: Text
     out Text
-    => TrimStart(TrimEnd(text))
+    => TrimEnds(text, 3)
 end
 
 export unit Repeat
@@ -257,10 +213,28 @@ export unit FormatDecimal
     => toText(value, places)
 end
 
+# Whether a text is an optional minus and 1 to 18 digits.
+unit IsShortInt
+    text: Text
+    uses nothing
+    out Bool
+    from "nave" call is_short_int
+end
+
+unit ReadInt
+    text: Text
+    uses nothing
+    out Int
+    from "nave" call read_int
+end
+
 # Parses an optional minus and digits.
 export unit ParseInt
     text: Text
     out core.ResultInt
+    if IsShortInt(text)
+        => core.OkInt(ReadInt(text))
+    end
     let bad = core.ErrInt("not a whole number: " + text)
     let negative = StartsWith(text, "-")
     let digits = Characters(text)

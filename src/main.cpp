@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -191,6 +192,7 @@ struct Stmt {
     int line;
     vector<Stmt> yes, no;
     bool broken = false; // It has a reported mistake. Its name may still be used.
+    bool alone = false;  // Nothing else refers to the map or list that it changes.
 };
 #include "operations.hpp"
 #include "network.hpp"
@@ -570,8 +572,12 @@ struct Program {
             if (!second.empty()) fail(l.number,"expected from \"nave\" call operation");
             auto it = std::find_if(operations.begin(),operations.end(),[&](const Operation &o) { return o.name == first; });
             if (it == operations.end()) fail(l.number,"unknown runtime operation " + first);
-            bool same = u.output == it->output && u.inputs.size() == it->inputs.size();
-            for (size_t i=0; same && i<u.inputs.size(); ++i) same = u.inputs[i].second == it->inputs[i];
+            // A record called Node has the name of its module before it, and its fields are checked later.
+            auto fits = [](const string &given, const string &wanted) {
+                return given == wanted || (wanted == "List[Node]" && list_type(given) && given.size() > 9 && given.compare(given.size()-5,5,"Node]") == 0);
+            };
+            bool same = fits(u.output,it->output) && u.inputs.size() == it->inputs.size();
+            for (size_t i=0; same && i<u.inputs.size(); ++i) same = fits(u.inputs[i].second,it->inputs[i]);
             string types;
             for (const auto &type : it->inputs) types += (types.empty() ? "" : ", ") + type;
             if (!same) fail(l.number,first + " has inputs (" + types + ") and out " + it->output);
@@ -683,8 +689,9 @@ struct Program {
         order.push_back(name);
         return name;
     }
-    string generate_operation(const string &name, const string &operation, const string &output, int line) {
-        generate(name,{{"text","Text"}},output,{},line);
+    string generate_operation(const string &name, const string &operation, const string &output, int line,
+                              vector<std::pair<string,string>> inputs = {{"text","Text"}}) {
+        generate(name,std::move(inputs),output,{},line);
         units.at(name).external = true;
         units.at(name).code = {"nave","",operation};
         return name;
@@ -772,11 +779,14 @@ struct Program {
         const string name = "__nave_m_json_" + mangle(type);
         if (units.count(name)) return name;
         if (type == "Text") return generate_operation(name,"quote_json","Text",line);
+        // JSON has no infinity and no NaN, which become null.
+        if (type == "Decimal") return generate_operation(name,"json_decimal","Text",line,{{"value","Decimal"}});
         vector<Stmt> body;
         auto give = [&](const string &value) { return Stmt{"return","",value,line,{},{}}; };
-        if (type == "Decimal") {
-            // JSON has no infinity and no NaN.
-            body = {{"if","","value - value == 0",line,{give("toText(value)")},{}},give("\"null\"")};
+        if (type == "List[Int]") {
+            const string numbers = "__nave_m_join_int";
+            if (!units.count(numbers)) generate_operation(numbers,"join_int","Text",line,{{"values",type},{"separator","Text"}});
+            body = {give("\"[\" + " + numbers + "(value, \",\") + \"]\"")};
         } else if (list_type(type)) {
             body = {{"var","parts","List[Text]()",line,{},{}},
                     {"for","item","value",line,{{"set","parts","append(parts, toJson(item))",line,{},{}}},{}},
@@ -794,8 +804,8 @@ struct Program {
             else {
                 string parts;
                 for (const auto &field : r.fields)
-                    parts += string(parts.empty() ? "\"{" : ", \",") + "\\\"" + field.first + "\\\":\", toJson(value." + field.first + ")";
-                body = {give("joinText([" + parts + ", \"}\"], \"\")")};
+                    parts += string(parts.empty() ? "\"{" : " + \",") + "\\\"" + field.first + "\\\":\" + toJson(value." + field.first + ")";
+                body = {give(parts + " + \"}\"")};
             }
         }
         return generate(name,{{"value",type}},"Text",body,line);
@@ -822,9 +832,33 @@ struct Value {
     vector<Op> ir = {};
     bool again = false;          // A call of the unit itself, with these inputs.
     vector<string> inputs = {};
+    bool counts = false;         // A call of an operation that lists the numbers from one input to the next.
     bool literal = false;        // A list written as [a, b], with these items.
     vector<Value> items = {};
+    vector<std::pair<char,string>> parts = {}; // Of a Text that is joined from values, with their kinds in heap.hpp.
 };
+// C code for a Text joined in one step, without texts for its parts.
+string joined_code(const vector<std::pair<char,string>> &parts) {
+    string code;
+    for (const auto &part : parts) {
+        string value = part.first == '1' ? part.second : (part.first > '2' ? "n_bits(" : "(long long)(uintptr_t)(") + part.second + ")";
+        code += (code.empty() ? "{" : ", {") + string(1,part.first) + ", " + value + "}";
+    }
+    return "n_concat_parts(&n_runtime, (n_part[]){" + code + "}, " + std::to_string(parts.size()) + ")";
+}
+vector<std::pair<char,string>> joined(const Value &a, const Value &b) {
+    vector<std::pair<char,string>> parts;
+    for (const Value *v : {&a,&b}) {
+        if (v->parts.empty()) parts.emplace_back('0',v->code);
+        else parts.insert(parts.end(),v->parts.begin(),v->parts.end());
+    }
+    return parts;
+}
+// The kind of part that an operation makes from its input, or 0.
+char part_kind(const External &code) {
+    if (!code.kind.empty()) return 0;
+    return code.symbol == "quote_json" ? '2' : code.symbol == "json_decimal" ? '4' : 0;
+}
 // The types of list literals that only get a type where one is expected.
 const string empty_list = "an empty list";
 bool untyped(const string &type) { return type == empty_list || type.rfind("a list of ",0) == 0; }
@@ -1020,7 +1054,8 @@ struct Expression {
         if (!ir.empty()) ir.push_back({"map-" + name,kind});
         return {name == "has" ? "Bool" : type,"n_" + name + code + ")",ir};
     }
-    static string map_kind(const string &type) { return key_type(type) == "Text" ? "1" : "0"; }
+    // The kinds in heap.hpp.
+    static string map_kind(const string &type) { return key_type(type) == "Text" ? "1" : primitive(value_type(type)) && value_type(type) != "Text" ? "2" : "0"; }
     static string key_code(const Value &key) { return key.type == "Text" ? "(long long)(intptr_t)(" + key.code + ")" : key.code; }
     void check_key(const string &type, const Value &key) {
         if (key.type != key_type(type)) fail(line,"the keys of this map are " + key_type(type) + ", got " + key.type);
@@ -1165,7 +1200,9 @@ struct Expression {
         unit.implied.insert(name);
         unit.needs_runtime = true;
         program.used_types.insert(target.output);
-        return {target.output,code + ")",ir};
+        Value made{target.output,code + ")",ir};
+        if (char kind = part_kind(target.code)) made.parts = {{kind,args[0].code}};
+        return made;
     }
     // Give a value the expected type where the language converts it. Other values
     // stay as they are, and the caller reports them.
@@ -1221,6 +1258,14 @@ struct Expression {
         bool returns = s.kind == "return";
         if (returns && take("fail")) return failure();
         Value v = evaluate();
+        if (s.alone) {
+            if (!v.ir.empty()) v.ir.back().kind += "-own";
+            // Maps are values in C, and lists share their buffer there without an extra step.
+            if (v.code.rfind("n_put_",0) == 0 || v.code.rfind("n_remove_",0) == 0) {
+                v.code.insert(2,"own_");
+                v.code.insert(v.code.find('(') + 1,"&");
+            }
+        }
         if (returns) v = returned(v,s.name == "else");
         else if (s.kind == "set" && env.count(s.name)) v = convert(v,env.at(s.name));
         if (v.type == empty_list) fail(line,"empty list needs a type, such as List[Int]()");
@@ -1249,8 +1294,11 @@ struct Expression {
     Value to_json(const Value &v) {
         if (untyped(v.type)) fail(line,"toJson needs a list with a type");
         unit.needs_runtime = true;
-        if (v.type == "Int" || v.type == "Bool")
-            return {"Text","n_text_" + v.type + "(" + v.code + ")",post_ir(v,"to-text",v.type)};
+        if (v.type == "Int" || v.type == "Bool") {
+            Value made{"Text","n_text_" + v.type + "(" + v.code + ")",post_ir(v,"to-text",v.type)};
+            if (v.type == "Int") made.parts = {{'1',v.code}};
+            return made;
+        }
         string type = inner_type(v.type);
         track_type(unit,v.type,program);
         // The JSON shows every field, so the line reads them all.
@@ -1272,17 +1320,23 @@ struct Expression {
         vector<Argument> given = arguments();
         if (given.size() == 1 && given[0].name.empty()) return to_json(given[0].value);
         if (given.empty()) fail(line,"toJson needs a value, or names and values for an object");
-        vector<Value> parts;
+        Value made;
         std::set<string> names;
+        auto add = [&](const Value &part) {
+            if (made.type.empty()) { made = part; return; }
+            auto parts = joined(made,part);
+            made = {"Text",joined_code(parts),raw_ir(made,part,"concat")};
+            made.parts = std::move(parts);
+        };
+        unit.needs_runtime = true;
         for (const auto &argument : given) {
             if (argument.name.empty()) fail(line,"toJson takes one value, or a name for every value to write an object");
             if (!names.insert(argument.name).second) fail(line,"name " + argument.name + " is given twice");
-            parts.push_back(text_value((parts.empty() ? "{\"" : ",\"") + argument.name + "\":"));
-            parts.push_back(to_json(argument.value));
+            add(text_value((made.type.empty() ? "{\"" : ",\"") + argument.name + "\":"));
+            add(to_json(argument.value));
         }
-        parts.push_back(text_value("}"));
-        Value list = make_list("List[Text]",parts), separator = text_value("");
-        return {"Text","n_join_text(" + list.code + ", " + separator.code + ")",raw_ir(list,separator,"join-text")};
+        add(text_value("}"));
+        return made;
     }
     Value construct(const Record &record) {
         const string &t = record.name;
@@ -1532,7 +1586,9 @@ struct Expression {
                 if (native) ir.push_back({"call",t});
                 else ir.clear();
                 unit.deps.insert(t);
-                return {target.output,code + ")",ir,t == unit.name,inputs};
+                Value made{target.output,code + ")",ir,t == unit.name,inputs,target.code.symbol == "range_int" && target.code.kind.empty()};
+                if (char kind = part_kind(target.code)) made.parts = {{kind,args[0].code}};
+                return made;
             }
             if (t == "fail") fail(line,"fail must follow => or else");
             if (t == "try") fail(line,"try must start the right side of let, var, set or do");
@@ -1602,8 +1658,10 @@ struct Expression {
             if (args.size() != 1 || !primitive(args[0].type))
                 fail(line,"toText requires Int, Decimal, Bool or Text, or a number and Int decimal places");
             if (is(0,"Text")) return args[0];
-            return {"Text","n_text_" + args[0].type + "(" + args[0].code + ")",
+            Value made{"Text","n_text_" + args[0].type + "(" + args[0].code + ")",
                     post_ir(args[0],"to-text",args[0].type)};
+            if (!is(0,"Bool")) made.parts = {{is(0,"Int") ? '1' : '3',args[0].code}};
+            return made;
         }
         if (name == "splitText") {
             if (args.size() != 2 || !is(0,"Text") || !is(1,"Text")) fail(line,"splitText requires Text and Text");
@@ -1641,7 +1699,9 @@ struct Expression {
             Value b = product();
             if (op == "+" && a.type == "Text" && b.type == "Text") {
                 unit.needs_runtime = true;
-                a = {"Text","n_concat(&n_runtime, " + a.code + ", " + b.code + ")",raw_ir(a,b,"concat")};
+                auto parts = joined(a,b);
+                a = {"Text",joined_code(parts),raw_ir(a,b,"concat")};
+                a.parts = std::move(parts);
                 continue;
             }
             if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text, got " + a.type + " and " + b.type + (a.type == "Text" || b.type == "Text" ? ", use toText for a number" : ""));
@@ -1776,6 +1836,105 @@ vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
     if (s.kind != "do") steps.push_back({s.kind,s.name,result + (has_field(p,type,"value","") ? ".value" : ""),s.line,{},{}});
     return steps;
 }
+// Find maps and lists that only one name refers to when they change, so that
+// changing them in place cannot be noticed. They start as a new value and change
+// only by set m = put(m, ...), remove(m, ...) or append(m, ...). Between its first
+// value and its last change, a name is otherwise only read.
+struct Sharing {
+    const Program &p;
+    string name;
+    int clock = 0;
+    bool possible = true;
+    struct Loop { bool changes = false, escapes = false; };
+    vector<Loop> loops = {};
+    int first_escape = -1;
+    vector<Stmt *> changes = {};
+
+    static vector<string> split(const string &s) {
+        vector<string> out;
+        for (size_t i=0; i<s.size();) {
+            if (std::isspace(static_cast<unsigned char>(s[i]))) { ++i; continue; }
+            size_t start = i++;
+            if (s[start] == '"') {
+                while (i < s.size() && s[i] != '"') i += s[i] == '\\' ? 2 : 1;
+                ++i;
+            } else if (ident_char(s[start])) while (i < s.size() && ident_char(s[i])) ++i;
+            out.push_back(s.substr(start,i-start));
+        }
+        return out;
+    }
+    // The position after the bracket that closes the one at a position.
+    static size_t closing(const vector<string> &t, size_t at) {
+        int depth = 0;
+        for (; at < t.size(); ++at) {
+            if (t[at] == "(" || t[at] == "[") ++depth;
+            else if ((t[at] == ")" || t[at] == "]") && !--depth) return at + 1;
+        }
+        return at + 1;
+    }
+    // A new map or list, which is the whole expression.
+    static bool created(const vector<string> &t) {
+        if (t.size() > 1 && t[0] == "[") return closing(t,0) == t.size();
+        if (t.size() < 4 || (t[0] != "Map" && t[0] != "List") || t[1] != "[") return false;
+        size_t open = closing(t,1);
+        return open < t.size() && t[open] == "(" && closing(t,open) == t.size() && (t[0] == "Map" || open + 2 == t.size());
+    }
+    bool built_in(const string &word) const { return !p.units.count(word) && !p.records.count(word); }
+    void escape() {
+        if (first_escape < 0) first_escape = clock;
+        for (auto &loop : loops) loop.escapes = true;
+    }
+    void look(const vector<string> &t, size_t from) {
+        static const std::set<string> readers = {"get","has","keys","size","joinText"};
+        for (size_t i=from; i<t.size(); ++i) {
+            if (t[i] != name || (i && t[i-1] == ".")) continue;
+            if (i + 1 < t.size() && (t[i+1] == ":" || t[i+1] == "[")) continue;
+            if (i > 1 && t[i-1] == "(" && readers.count(t[i-2]) && built_in(t[i-2])) continue;
+            escape();
+        }
+    }
+    void scan(vector<Stmt> &body, size_t from) {
+        for (size_t at=from; at<body.size() && possible; ++at) {
+            Stmt &s = body[at];
+            ++clock;
+            auto t = split(s.expr);
+            if (s.kind == "return") continue; // Nothing changes after it.
+            if (s.kind == "set" && s.name == name) {
+                bool change = t.size() > 4 && (t[0] == "append" || ((t[0] == "put" || t[0] == "remove") && built_in(t[0]))) &&
+                    t[1] == "(" && t[2] == name && t[3] == "," && closing(t,1) == t.size();
+                if (!change && !created(t)) { possible = false; return; }
+                look(t,change ? 3 : 0);
+                if (!change) continue;
+                changes.push_back(&s);
+                for (auto &loop : loops) loop.changes = true;
+                if (first_escape >= 0) possible = false;
+                continue;
+            }
+            if (s.kind != "for" || t.size() != 1 || t[0] != name) look(t,0);
+            if (s.kind == "for") loops.push_back({});
+            scan(s.yes,0);
+            scan(s.no,0);
+            if (s.kind == "for") {
+                if (loops.back().changes && loops.back().escapes) possible = false;
+                loops.pop_back();
+            }
+        }
+    }
+};
+void mark_sharing(vector<Stmt> &body, const Program &p) {
+    for (size_t at=0; at<body.size(); ++at) {
+        Stmt &s = body[at];
+        s.alone = false;
+        mark_sharing(s.yes,p);
+        mark_sharing(s.no,p);
+    }
+    for (size_t at=0; at<body.size(); ++at) {
+        if (body[at].kind != "var" || !Sharing::created(Sharing::split(body[at].expr))) continue;
+        Sharing sharing{p,body[at].name};
+        sharing.scan(body,at+1);
+        if (sharing.possible) for (Stmt *s : sharing.changes) s->alone = true;
+    }
+}
 string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                      bool &returned, int depth, std::set<string> mutable_vars = {}) {
     string code, pad(depth * 4,' ');
@@ -1840,6 +1999,11 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 inner[s.name] = elem;
                 bool ignored;
                 string loop = compile_block(s.yes,inner,u,p,ignored,depth+2,mutable_vars);
+                if (v.counts) {
+                    // Count instead of making a list of the numbers.
+                    code += pad + "for (long long v_" + s.name + " = " + v.inputs[0] + ", " + collection + " = " + v.inputs[1] + "; v_" + s.name + " < " + collection + "; ++v_" + s.name + ") {\n" + loop + pad + "}\n";
+                    continue;
+                }
                 code += pad + "{\n" + pad + "    " + ctype(v.type) + " " + collection + " = " + v.code + ";\n";
                 code += pad + "    for (long long " + index + " = 0; " + index + " < " + collection + ".len; ++" + index + ") {\n";
                 code += pad + "        " + ctype(elem) + " v_" + s.name + " = n_at_" + mangle(v.type) + "(" + collection + ", " + index + ");\n";
@@ -1907,8 +2071,11 @@ string external_code(const Unit &u, const string &signature) {
     string types, args;
     for (const auto &input : u.inputs) {
         types += (types.empty() ? "" : ", ") + ctype(input.second);
-        args += ", v_" + input.first;
+        args += list_type(input.second) ? ", (n_span){v_" + input.first + ".len, (long long *)(void *)v_" + input.first + ".data}" : ", v_" + input.first;
     }
+    if (u.code.kind.empty() && list_type(u.output))
+        return signature + " {\n    n_span out = n_op_" + u.code.symbol + "(&n_runtime" + args + ");\n    "
+             + ctype(u.output) + " list; list.len = out.length; list.data = (void *)out.data; return list;\n}\n\n";
     if (u.code.kind.empty())
         return signature + " {\n    return n_op_" + u.code.symbol + "(&n_runtime" + args + ");\n}\n\n";
     static const std::map<string,string> results = {{"int","int"},{"unsigned","unsigned"},{"long","long long"},
@@ -1951,6 +2118,12 @@ string compile(Program &p) {
         }
         string signature = ctype(u.output) + " u_" + name + "(" + params + ")";
         if (u.external) {
+            if (u.code.kind.empty() && (u.code.symbol == "json_nodes" || u.code.symbol == "json_places")) {
+                string type = element_type(u.code.symbol == "json_nodes" ? u.output : u.inputs[0].second);
+                vector<string> types;
+                for (const auto &field : p.records.at(type).fields) types.push_back(field.second);
+                if (types != vector<string>{"Text","Text","Text","Int"}) { report(SourceError(u.line,u.code.symbol + " needs a record of three Texts and an Int")); continue; }
+            }
             declarations += signature + ";\n";
             bodies += external_code(u,signature);
             external = true;
@@ -1961,6 +2134,7 @@ string compile(Program &p) {
         string body;
         size_t known = problems.size() + skipped.size();
         try {
+            mark_sharing(u.body,p);
             body = compile_block(u.body,env,u,p,returned,1);
             if (u.cut || problems.size() + skipped.size() != known || has_problem(u.line,u.end)) {
                 u.failed = true;

@@ -7,7 +7,7 @@ Nave programs reach the system and other libraries through external units. This 
 There are three layers.
 
 1. **Ordinary units** are written in Nave and checked completely.
-2. **Runtime operations** are about seventy small functions that come with the compiler. They cover files, the console, sockets, HTTP message framing, SQLite databases, clocks and a few text and number operations. The standard library is built on them, and the compiler checks the types and the capability of each one.
+2. **Runtime operations** are about ninety small functions that come with the compiler. They cover files, the console, sockets, HTTP message framing, SQLite databases, clocks, and work on texts, lists and JSON that must be fast. The standard library is built on them, and the compiler checks the types and the capability of each one.
 3. **Other libraries** are shared C libraries such as `libm.so.6`. The author of the external unit describes the function, and the compiler trusts the description.
 
 Each external unit states a capability, and every unit that calls it must state it too. `nave context` shows the capabilities of a unit in its contract. See [Capabilities](language.md#capabilities).
@@ -132,6 +132,21 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `db_decimal` | Int, Int | Decimal | files | sqlite |
 | `db_end` | Int | Int | files | sqlite |
 | `db_last_id` | Int | Int | files | sqlite |
+| `range_int` | Int, Int | List[Int] | nothing | collections |
+| `sort_int` | List[Int] | List[Int] | nothing | collections |
+| `sort_text` | List[Text] | List[Text] | nothing | collections |
+| `join_int` | List[Int], Text | Text | nothing | `joinText` of numbers |
+| `index_of` | Text, Text | Int | nothing | text |
+| `contains` | Text, Text | Bool | nothing | text |
+| `starts_with` | Text, Text | Bool | nothing | text |
+| `ends_with` | Text, Text | Bool | nothing | text |
+| `slice_text` | Text, Int, Int | Text | nothing | text |
+| `trim_text` | Text, Int | Text | nothing | text |
+| `is_short_int` | Text | Bool | nothing | text |
+| `read_int` | Text | Int | nothing | text |
+| `json_decimal` | Decimal | Text | nothing | `toJson` |
+| `json_nodes` | Text | List[Node] | nothing | json |
+| `json_places` | List[Node] | List[Int] | nothing | json |
 | `byte_size` | Text | Int | nothing | http |
 | `code_point` | Text | Int | nothing | encoding, json |
 | `from_code_point` | Int | Text | nothing | encoding, json |
@@ -152,11 +167,11 @@ The `db_` operations call the SQLite library, which is loaded when a program ope
 
 ### What is written in Nave
 
-Everything else in `std` is Nave. For HTTP, the operations find where a message begins and ends, and the library does the rest: requests, responses, headers, status codes, queries, URLs and checks of outgoing headers. Nave code also includes JSON parsing and writing, Base64, hexadecimal and UTF-8 bytes, dates and their text forms, paths, exact arithmetic apart from the three operations above, and all of `std.text`, `std.math` and `std.collections` except number parsing and the functions from `libm.so.6`. File and stream units in Nave add error messages and result records.
+Everything else in `std` is Nave. For HTTP, the operations find where a message begins and ends, and the library does the rest: requests, responses, headers, status codes, queries, URLs and checks of outgoing headers. Nave code also includes the JSON units, Base64, hexadecimal and UTF-8 bytes, dates and their text forms, paths, exact arithmetic apart from the three operations above, and all of `std.text`, `std.math` and `std.collections` except the operations above and the functions from `libm.so.6`. `json_nodes` reads correct JSON. For a text with a mistake it gives an empty list, and Nave code reads the text again to say what is wrong and where. File and stream units in Nave add error messages and result records.
 
 ### Where the operations live
 
-`src/operations.hpp`, `src/network.hpp` and `src/database.hpp` hold one C source for both backends, so they behave the same. The C backend includes it in the program it generates, with the network and database parts only when they are used. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. Together with the memory management in `src/heap.hpp`, it takes about 18 KB in each program that uses texts, records or lists. The network part adds about 16 KB and the database part about 10 KB to programs that use them.
+`src/operations.hpp`, `src/network.hpp` and `src/database.hpp` hold one C source for both backends, so they behave the same. The C backend includes it in the program it generates, with the network and database parts only when they are used. For the direct backend, `src/build_operations.sh` compiles it to position-independent machine code when the compiler is built, and the code is copied into programs that need it. Together with the memory management in `src/heap.hpp`, it takes about 44 KB in each program that uses texts, records or lists. The network part adds about 16 KB and the database part about 10 KB to programs that use them.
 
 ## Platform support
 

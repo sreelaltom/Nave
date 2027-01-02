@@ -16,16 +16,6 @@
         operations_address(); call("operation:" + name);
         b({0xc9,0xc3});
     }
-    void runtime_text_size() {
-        label("runtime:text-size");
-        string loop = fresh(), skip = fresh(), done = fresh();
-        b({0x31,0xc0}); label(loop);
-        b({0x0f,0xb6,0x0f,0x84,0xc9}); condition(0x84,done);
-        b({0x81,0xe1,0xc0,0,0,0,0x81,0xf9,0x80,0,0,0}); condition(0x84,skip);
-        b({0x48,0xff,0xc0});
-        label(skip); b({0x48,0xff,0xc7}); jump(loop);
-        label(done); b({0xc3});
-    }
     void print_literal(const string &s) {
         text_address(s); call("runtime:print:Text");
     }
@@ -107,11 +97,9 @@
         b({0xc9,0xc3});
     }
     void emit_runtime(const string &root_type, const Program &p) {
-        for (const string name : {"strcmp","printf"}) lib_wrapper(name);
-        for (const string name : {"alloc","concat","int_text","decimal_text","places_text","join_text","split_text","append","append_number",
-                                  "map_new","map_put","map_remove","map_find","map_at","map_keys","map_values"})
-            operation_wrapper(name);
-        runtime_text_size();
+        lib_wrapper("printf");
+        for (const string name : {"decimal_text","map_keys","map_values"}) operation_wrapper(name);
+        for (const string name : {"alloc","append","append_number","append_own","append_number_own"}) keeping_wrapper(name);
         std::set<string> types = {"Text"};
         collect_print_type(root_type,p,types);
         for (const auto &t : types) print_type(t,p);
