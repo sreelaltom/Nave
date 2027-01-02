@@ -56,7 +56,7 @@ The optional Python reference in `nave/` covers the original v0.1 subset and doe
 
 ## Corrections
 
-Most places that find a mistake also propose new text for the line, such as `swapped(line, from, to)` in `src/main.cpp`. `src/corrections.hpp` then puts all proposals in place at once, in memory, and checks the whole program again. When a corrected line has another mistake, its proposal is added, and a line without one loses its correction. Mistakes that only appear now, such as a caller that needs a new `uses` line, join the list. A proposal that guesses, such as a similar name, is also dropped when its unit gets a new mistake without a correction. This repeats until nothing changes, at most 12 times. A program without mistakes is checked once as before.
+Most places that find a mistake also propose new text for the line, such as `swapped(line, from, to)` in `src/main.cpp`. `src/corrections.hpp` then puts all proposals in place at once, in memory, and checks the whole program again. When a corrected line has another mistake, its proposal is added, and a line without one loses its correction when nothing else changes. Mistakes that only appear now, such as a caller that needs a new `uses` line, join the list. A statement that the check had to skip, because it uses a value with a mistake, keeps no correction either. A proposal that guesses, such as a similar name, is dropped when its unit gets a new mistake without a correction. This repeats until nothing changes, at most 40 times. A program without mistakes is checked once as before.
 
 `tests/test_corrections.py` damages programs at random, puts the printed corrections into them and checks them again.
 

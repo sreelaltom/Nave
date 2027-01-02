@@ -46,22 +46,24 @@ struct Corrections {
         for (const auto &item : first) known.insert(item.place);
         vector<Mistake> now = first;
         bool settled = false;
-        for (int round=0; round<12 && !settled; ++round) {
+        for (int round=0; round<40 && !settled; ++round) {
             settled = true;
             auto drop = [&](const Place &place) {
                 changes.erase(place);
                 given_up.insert(place);
                 settled = false;
             };
+            // A line that is still wrong may only wait for the correction of another.
+            vector<Place> wrong;
             for (const auto &item : now) {
                 auto change = changes.find(item.place);
                 if (change != changes.end()) {
                     // The new line has another mistake.
                     vector<string> lines = change->second.lines;
-                    if (!item.fix.line || change->second.steps > 5 || item.part >= lines.size()) { drop(item.place); continue; }
+                    if (!item.fix.line || change->second.steps > 5 || item.part >= lines.size()) { wrong.push_back(item.place); continue; }
                     lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(item.part));
                     lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(item.part),item.fix.lines.begin(),item.fix.lines.end());
-                    if (lines == change->second.lines) { drop(item.place); continue; }
+                    if (lines == change->second.lines) { wrong.push_back(item.place); continue; }
                     Change &c = change->second;
                     c.lines = lines;
                     c.sure = c.sure && item.fix.sure;
@@ -73,13 +75,22 @@ struct Corrections {
                     settled = false;
                 }
             }
+            if (!settled) { now = check(); continue; }
+            for (const auto &place : wrong) drop(place);
+            if (!settled) { now = check(); continue; }
             // A guess that causes a mistake elsewhere in its unit is probably wrong.
             for (const auto &item : now) {
                 if (known.count(item.place) || changes.count(item.place)) continue;
-                vector<Place> wrong;
+                wrong.clear();
                 for (const auto &change : changes)
                     if (!change.second.sure && change.second.unit == item.unit) wrong.push_back(change.first);
                 for (const auto &place : wrong) drop(place);
+            }
+            // A line that could not be checked says nothing about its correction.
+            if (settled) {
+                vector<Place> open;
+                for (const auto &change : changes) if (unchecked.count(change.first)) open.push_back(change.first);
+                for (const auto &place : open) drop(place);
             }
             if (!settled) now = check();
         }
@@ -89,6 +100,8 @@ struct Corrections {
         }
         for (const auto &item : now) left[item.place] = item.message;
     }
+
+    std::set<Place> unchecked; // Statements that the last check did not find right.
 
     static bool in_library(const string &file) {
         if (library_dir.empty()) return false;
@@ -118,6 +131,8 @@ struct Corrections {
             auto fix = fixes.find(problem.first);
             found.push_back({place(at),part,locations[at].path,problem.second,fix == fixes.end() ? Fix{} : fix->second,unit_around(at,place)});
         }
+        unchecked.clear();
+        for (int line : statements) if (!checked.count(line) && static_cast<size_t>(line) <= locations.size()) unchecked.insert(place(static_cast<size_t>(line)-1));
         return found;
     }
     // Check the program again with the changes, without writing them.
@@ -131,6 +146,8 @@ struct Corrections {
         problems.clear();
         fixes.clear();
         skipped.clear();
+        statements.clear();
+        checked.clear();
         try {
             Program program(path,also);
             compile(program);
@@ -151,22 +168,16 @@ struct Corrections {
         }
         return text;
     }
-    // The corrected line shows what the hint of a message says.
+    // The corrected line shows what the hint of a message says, and what the steps to it were.
     static string brief(const string &messages) {
-        string result;
-        for (size_t at=0; at<=messages.size();) {
-            const size_t next = std::min(messages.find("; ",at),messages.size());
-            const string message = messages.substr(at,next-at);
-            size_t end = message.size();
-            for (const char *hint : {", use ",", compare with ",", / between ",", a statement ends ",", import ",", call a unit ",", a block starts ",", so ",", add ",", start the line ",", a Text needs ",", leave out ",", check for "}) {
-                const size_t found = message.find(hint);
-                if (found != string::npos && found) end = std::min(end,found);
-            }
-            if (("; " + result + "; ").find("; " + message.substr(0,end) + "; ") == string::npos)
-                result += (result.empty() ? "" : "; ") + message.substr(0,end);
-            at = next + 2;
+        const string message = messages.substr(0,messages.find("; "));
+        size_t end = message.size();
+        for (const char *hint : {", use ",", copy the record ",", create a record ",", such as ",", multiply an ",", compare with ",", / between ",", a statement ends ",", import ",
+                                 ", call a unit ",", a block starts ",", so ",", add ",", start the line ",", a Text needs ",", leave out ",", check for "}) {
+            const size_t found = message.find(hint);
+            if (found != string::npos && found) end = std::min(end,found);
         }
-        return result;
+        return message.substr(0,end);
     }
     // Each mistake as file:line: message, and below it the line as a diff.
     string text(bool applied, size_t limit = 20) const {

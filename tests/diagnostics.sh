@@ -19,7 +19,7 @@ body() {
 body '    while true\n' 'there is no while, use for with RangeInt or a unit that calls itself'
 body '    break\n' 'there is no break, use if, or return from a separate unit'
 printf 'unit Main\n    out Int\n    return 1\n    => 1\nend\n' | reports 'main.nave:3: use => to return a value' 'main.nave:4: unreachable statement'
-body '    x = 1\n' 'use let for a new value or set to change a var; x has no value yet'
+body '    x = 1\n' 'use let for a new value or set to change a var'
 body '    Main()\n' 'the result of this expression is not used, start the line with let, set or =>'
 body '    let x = [1,\n        2]\n' 'missing ], a statement must fit on one line'
 printf 'unit Main\n    out Text\n    => text.Trim("a")\nend\n' | reports 'main.nave:1: text is not imported'
@@ -161,7 +161,7 @@ if "$nave" check main.nave 2> err; then exit 1; fi
 reports 'main.nave:2: unknown type int' \
     'main.nave:12: F uses clock' \
     'main.nave:13: types are inferred' \
-    'main.nave:14: use let for a new value or set to change a var; y has no value yet' \
+    'main.nave:14: use let for a new value or set to change a var' \
     'main.nave:16: use set total = total + x' \
     'main.nave:17: for takes one name, use RangeInt from std/collections.nave for positions' \
     'main.nave:19: unknown unit len' \
@@ -231,8 +231,20 @@ let x = 1 < 2 < 3|unexpected token <, comparisons do not chain, join two with an
 let x = l == l|cannot compare List[Int] and List[Int], compare their fields or elements
 let x = 1 +|expected expression after +, a statement must fit on one line
 set l[0] = 2|an element cannot be changed, use set l = put(l, key, value) for a map, or build a new list with append
-set p.a = 2|a field cannot be changed, copy the record instead: set p = RecordName(p, a: ...)|set p = P(p, a: 2)
+set p.a = 2|a field cannot be changed|set p = P(p, a: 2)
 // note|a comment starts with #|# note
+let x = 5.5 // 2|unexpected token /, use Floor from std/math.nave around a / b
+let x = toFloat(l[0]) / 2|unknown unit toFloat|let x = (l[0] * 1.0) / 2
+let x = float(1 + 2)|unknown unit float, use ParseDecimal from std/text.nave
+l.add(2)|the result of this expression is not used|set l = append(l, 2)
+set l = l + [2]|lists are not joined with +|set l = append(l, 2)
+let x = size(l + [2])|expected numeric operands or Text + Text, got List[Int] and List[Int]|let x = size(append(l, 2))
+let x = Map[Text, Int]("a": 1).get("a")|a map has no fields or methods|let x = Map[Text, Int]("a": 1)["a"]
+let x = "a,b".split(",")|Text has no fields or methods|let x = splitText("a,b", ",")
+let x = ", ".join(["a"])|Text has no fields or methods|let x = joinText(["a"], ", ")
+let x = l.total()|List[Int] has no fields or methods, call a unit such as Name(value)
+p.a += 1|a field cannot be changed|set p = P(p, a: p.a + 1)
+l[0] = 1|an element cannot be changed, use put for a map, or build a new list with append
 P
 reports 'main.nave:1: write only the name here, then a line for each input and one for out' <<'P'
 unit Main(a: Int) -> Int
@@ -240,7 +252,7 @@ unit Main(a: Int) -> Int
 end
 P
 grep -qx '+    out Int' err
-reports 'main.nave:1: expected unit or record Name; unknown type str; unknown type List[int]' 'main.nave:2: use => to return a value' <<'P'
+reports 'main.nave:1: expected unit or record Name' 'main.nave:2: use => to return a value' <<'P'
 def Main(a: str, b: List[int]) -> str:
     return a
 end
@@ -250,6 +262,46 @@ func Main
     => 1
 end
 P
+# The first value shows the type of an empty list or map. A line that depends on
+# another mistake cannot be checked, so it has no correction.
+cat > main.nave <<'P'
+unit Main
+    names: List<str>
+    out Text
+    counts = {}
+    parts = []
+    for name in names
+        counts[name] = 1
+        parts.append(name.upper())
+        parts.push("x")
+    end
+    return ", ".join(parts)
+end
+P
+if "$nave" check main.nave 2> err; then exit 1; fi
+cat > expected <<'P'
+main.nave:2: unknown type List<str>
+-    names: List<str>
++    names: List[Text]
+main.nave:4: use let for a new value or set to change a var
+-    counts = {}
++    var counts = Map[Text, Int]()
+main.nave:5: use let for a new value or set to change a var
+-    parts = []
++    var parts = List[Text]()
+main.nave:7: an element cannot be changed
+-        counts[name] = 1
++        set counts = put(counts, name, 1)
+main.nave:8: the result of this expression is not used, start the line with let, set or =>
+         parts.append(name.upper())
+main.nave:9: the result of this expression is not used
+-        parts.push("x")
++        set parts = append(parts, "x")
+main.nave:11: use => to return a value
+-    return ", ".join(parts)
++    => joinText(parts, ", ")
+P
+diff expected err
 # Deep nesting is refused instead of exhausting the compiler's stack.
 deep() { printf 'unit Main\n    out Int\n    => %s1%s\nend\n' "$(printf "%0$1d" 0 | tr 0 '(')" "$(printf "%0$1d" 0 | tr 0 ')')"; }
 deep 150 > main.nave

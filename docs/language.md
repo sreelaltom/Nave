@@ -736,14 +736,14 @@ The compiler shows every line with a mistake in the same form: `file:line: messa
 main.nave:1: text is not imported
 +import "std/text.nave" as text
  record Item
-main.nave:8: unknown field prise, Item has name, price; expected numeric operands or Text + Text, got Text and Decimal
+main.nave:8: unknown field prise, Item has name, price
 -    => text.Trim(item.name) + ": " + item.prise
 +    => text.Trim(item.name) + ": " + toText(item.price)
 main.nave:19: Total expects 2 inputs, got 1: Total(items: List[Item], tax: Decimal) out Decimal
      let total = Total(items)
 ```
 
-A correction is shown only after the compiler checked the whole program with all corrections in place. Then the line has no other mistake, and the corrections cause none elsewhere. It can need several steps, as in the second mistake above. Corrections can still differ from what you meant, above all those of a name that is only similar. `nave check FILE --fix` writes all of them into the files, shows them with `fixed` before each, and prints `OK` when no mistake is left.
+A correction is shown only after the compiler checked the whole program with all corrections in place. Then the line has no other mistake, and the corrections cause none elsewhere. It can need several steps, as in line 8 above, and the message names the first. Corrections can still differ from what you meant, above all those of a name that is only similar. `nave check FILE --fix` writes all of them into the files, shows them with `fixed` before each, and prints `OK` when no mistake is left.
 
 The output leaves out mistakes that only follow from another one, such as the use of a value whose own line is wrong, and names an unknown value once in each unit. When the blocks of a unit do not close correctly, the rest of that unit is not checked. Run `nave check` again after changing the lines without a correction. At most 20 mistakes are shown, and then how many more there are. Each statement below is checked by the test suite.
 
@@ -764,7 +764,7 @@ The output leaves out mistakes that only follow from another one, such as the us
 | `let x = 1 and true` | `and requires Bool operands` |  |
 | `let size = 1` | `invalid or reserved name size` |  |
 | `set x = 1` | `x has no value yet` | `let x = 1` |
-| `x = 1` | `use let for a new value or set to change a var; x has no value yet` | `let x = 1` |
+| `x = 1` | `use let for a new value or set to change a var` | `let x = 1` |
 | `while true` | `there is no while, use for with RangeInt or a unit that calls itself` |  |
 | `return 1` | `use => to return a value` | `=> 1` |
 | `let x = [1, 2` | `missing ], a statement must fit on one line` |  |
