@@ -12,7 +12,7 @@ make
 ./build/nave run examples/order.nave
 ```
 
-The example prints `63.5`. To use the short command in your current terminal
+The example prints `63.5`. Run `make install` to install the compiler with its library, or use the short command in your current terminal
 
 ```sh
 export PATH="$PWD/build:$PATH"
@@ -224,7 +224,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Add the operations these libraries need: division, remainder, list append, text splitting and number conversion.
 - [x] Add `and` and `or`, `else if` chains and optional `else`.
 - [x] Add edit context: one unit's source with the contracts it uses and its callers.
-- [x] Support records and programs with errors in edit context, and report the first error in each unit.
+- [x] Support records and programs with errors in edit context, and report errors in several units at once.
 - [x] Add named arguments for units and records, copying a record with changes and an error for swapped names.
 - [x] Add a compact language guide for AI models and measure its size.
 - [x] Document every language feature, built-in operation and library unit with examples that the test suite runs.
@@ -272,6 +272,11 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Load long JSON lists in linear time.
 - [x] Reuse the compiled program when `nave run` is repeated without changes.
 - [x] Show several units, records and fields in one edit context, with uses that are alike shown once.
+- [x] Report every wrong line in one check, with hints for what other languages write differently.
+- [x] Let records hold lists of their own type, for trees.
+- [x] Find the standard library from any folder, and install the compiler with `make install`.
+- [x] Write Decimals with the fewest digits that read back as the same number.
+- [x] Compare random programs on both backends with Python in the test suite.
 - [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications

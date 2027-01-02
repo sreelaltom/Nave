@@ -685,7 +685,8 @@ struct X64 {
         }
         for (const auto &input : root.inputs)
             if (!primitive(input.second)) throw Error("entry arguments must be Int, Decimal, Bool or Text");
-        dynamic = complex || root.output == "Decimal";
+        if (root.output == "Decimal") complex = true; // Its digits come from an operation.
+        dynamic = complex;
         for (const auto &arg : root.inputs) if (arg.second == "Decimal") dynamic = true;
         if (complex) operations_used = true;
         // Save the initial stack pointer for argv while pushing entry arguments.
@@ -728,12 +729,7 @@ struct X64 {
             print_literal("\n");
             b({0x31,0xff}); external("exit");
         } else if (root.output == "Int") call("runtime:integer");
-        else if (root.output == "Decimal") {
-            b({0x66,0x48,0x0f,0x6e,0xc0}); // xmm0 = result
-            b({0x48,0x8d,0x3d}); relative("data:format");
-            b({0xb8,1,0,0,0}); external("printf");
-            b({0x31,0xff}); external("exit");
-        } else {
+        else {
             string is_false = fresh(), done = fresh();
             b({0x48,0x85,0xc0}); condition(0x84,is_false);
             write_bool("data:true",5); jump(done);
@@ -764,9 +760,6 @@ struct X64 {
         else if (root.output == "Bool") {
             label("data:true"); b({'t','r','u','e',10});
             label("data:false"); b({'f','a','l','s','e',10});
-        }
-        if (!complex && root.output == "Decimal") {
-            label("data:format"); b({'%','.','1','7','g',10,0});
         }
         if (complex) emit_runtime(root.output,p);
         emit_literals();

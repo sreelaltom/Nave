@@ -65,4 +65,4 @@ qualified  := name "." name
 type       := ... | qualified | "List[" type "]"
 ```
 
-A qualified name identifies an exported declaration in an imported file. Imports must precede declarations. The compiler resolves paths relative to the importing file.
+A qualified name identifies an exported declaration in an imported file. Imports must precede declarations. The compiler resolves paths relative to the importing file. A path that starts with `std/` and leads to no file there is resolved in the library of the compiler.

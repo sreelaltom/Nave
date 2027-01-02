@@ -11,11 +11,14 @@ make
 make test
 ```
 
-The example prints `Hello, Alex!`. Add the repository's `build` directory to your shell's `PATH` to use `nave` from other directories.
+The example prints `Hello, Alex!`. Add the repository's `build` directory to your shell's `PATH` to use `nave` from other directories, or run `make install`. It copies the compiler to `PREFIX/bin` and the library to `PREFIX/lib/nave/std`, where `PREFIX` is `/usr/local` unless you set it. `make uninstall` removes both.
+
+An import that starts with `std/` is looked up beside the importing file first. If there is no such file, the compiler uses its own library, which it finds in `std` in its directory, in `../std` or in `../lib/nave/std`.
 
 ## Commands
 
 ```sh
+nave --version
 nave check FILE
 nave run FILE [--entry NAME] [--backend auto|native|c] [--allow LIST] [VALUES...]
 nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--allow LIST]
@@ -23,7 +26,7 @@ nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]
 nave context FILE NAME... [--source | --lines] [--also FILE] [--json]
 ```
 
-`check` parses and type-checks without building an executable. It reports the first mistake in each unit, and `run` and `build` print the same messages. See [error messages](language.md#error-messages). `run` builds an executable, runs it and [keeps it for the next time](#stored-programs). `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
+`check` parses and type-checks without building an executable. It reports every line with a mistake, up to 20, and `run` and `build` print the same messages. See [error messages](language.md#error-messages). `run` builds an executable, runs it and [keeps it for the next time](#stored-programs). `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
 
 Int and Decimal arguments may have leading whitespace and a sign. Trailing characters and out-of-range values are rejected. Bool arguments must be exactly `true` or `false`. Both backends report `wrong number of arguments`, `invalid number` or `expected Bool` on standard error and exit with status 2.
 
@@ -81,7 +84,7 @@ Incremental checking and building are opt-in. A sidecar `.nave-cache` file recor
 
 With the direct backend, `nave run` keeps the executable. When the same command runs again and nothing changed, the program starts without being compiled. The arguments of the program can differ.
 
-Each stored program contains the full text of all its source files and where each import led. They are compared with the current files before every use, so dates do not matter. The compiler itself, the entry unit, `--backend`, `--allow` and the current directory must be the same too. Programs with errors are not stored.
+Each stored program contains the full text of all its source files and where each import led, including library files that were first looked for beside the program. They are compared with the current files before every use, so dates do not matter. The compiler itself, the entry unit, `--backend`, `--allow` and the current directory must be the same too. Programs with errors are not stored.
 
 The programs are in `~/.cache/nave`, or in `nave` inside `XDG_CACHE_HOME`. Set `NAVE_CACHE` to the absolute path of another directory, or to an empty text to store nothing. The directory must belong to the user and not be writable by others. Otherwise, or when it cannot be written, `run` compiles every time. Only the 50 programs used last are kept, and the directory can be deleted at any time. The C backend, Windows and `build` do not use it.
 

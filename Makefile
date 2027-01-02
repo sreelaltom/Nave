@@ -1,7 +1,9 @@
 CXX ?= c++
 CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra -pedantic
 
-.PHONY: all test clean
+PREFIX ?= /usr/local
+
+.PHONY: all test clean install uninstall
 all: build/nave
 
 build/nave: src/main.cpp src/native_x64.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp build/operations.inc
@@ -31,12 +33,24 @@ test: build/nave
 	sh tests/v03.sh
 	sh tests/direct_runtime.sh
 	sh tests/modules.sh
+	sh tests/library_path.sh
+	sh tests/trees.sh
 	sh tests/std_core.sh
 	sh tests/std_text.sh
 	sh tests/std_math_collections.sh
-	python3 -m unittest tests.test_capabilities tests.test_libraries tests.test_memory tests.test_network tests.test_sqlite
+	python3 -m unittest tests.test_capabilities tests.test_libraries tests.test_memory tests.test_network tests.test_random_programs tests.test_sqlite
 	sh tests/docs.sh
 	sh tests/doc_examples.sh
+
+# The compiler finds the library in lib/nave/std next to its own bin directory.
+install: build/nave
+	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/lib/nave/std"
+	install -m 755 build/nave "$(DESTDIR)$(PREFIX)/bin/nave"
+	install -m 644 std/*.nave "$(DESTDIR)$(PREFIX)/lib/nave/std"
+
+uninstall:
+	rm -f "$(DESTDIR)$(PREFIX)/bin/nave"
+	rm -rf "$(DESTDIR)$(PREFIX)/lib/nave"
 
 clean:
 	rm -rf build

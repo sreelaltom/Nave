@@ -83,7 +83,7 @@ The search covers the directory that holds all files of the program and everythi
 1. Retrieve the edit context of all units, records and fields that change, in one command.
 2. Read the source of a used unit when its contract and comments are not enough.
 3. Edit the smallest relevant unit. Preserve its contract unless the task requires a change.
-4. Run `nave check FILE`. It reports the first error in each unit, so one run shows most of the places to fix.
+4. Run `nave check FILE`. It reports every line with an error, so one run shows most of the places to fix.
 5. Run relevant examples or tests. When a contract or record changes, update the lines listed in its context.
 6. Refresh context after editing.
 

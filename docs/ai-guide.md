@@ -40,6 +40,7 @@ end
 - `let` is immutable. `var` is changed with `set`. Types are inferred. A name cannot be declared again while it is in scope, including as a loop variable. Separate blocks and loop passes can reuse names.
 - Declarations can be in any order.
 - Arguments can be named, in any order: `Item(price: 4, name: "Jam")`. Unnamed ones come first: `Item("Jam", price: 4)`. Name them when neighbours share a type. Swapped names such as `Size(height, width)` are an error.
+- A record can have a field that is a list of its own type, for trees.
 - Records and list elements cannot be modified. Copy a record with changes: `Item(item, price: 5)`.
 - Reserved names: the keywords and types shown here, plus `try`, `fail`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.
 - Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.
@@ -49,7 +50,7 @@ end
 - `+` joins two Texts only, so convert numbers with `toText`. `==` works on Int, Decimal, Bool and Text, not on records or lists. `<` works on numbers and on two Texts.
 - `[a, b]` infers its element type. `[]` works as an argument or field and after `set` and `=>`. Elsewhere an empty list needs its type: `var x = List[Int]()`. Text escapes: `\" \\ \n \r \t`.
 - Lists index from 0: `values[i]`. Text cannot be indexed: use `splitText(text, "")`.
-- Imports come first and are relative to the file. Use `alias.Name`. Only `export` declarations are visible. An alias cannot also be a variable name.
+- Imports come first and are relative to the file. `"std/text.nave"` also finds the library from any folder. Use `alias.Name`. Only `export` declarations are visible. An alias cannot also be a variable name.
 - A unit that reaches outside the program says so with a `uses` line between its inputs and `out`. The capabilities are `console`, `files`, `network`, `clock` and `native`. Write `uses console, files` when it calls units that use them, and leave the line out when none do. At most one such call fits in a statement.
 - `do io.WriteLine("hi")` runs such a call and drops its result. It is an error when the result has an `ok` field.
 - A call that can fail gives a record with `ok`, `value` and `error`. `try` takes the `value`, or returns from the unit:
@@ -174,6 +175,6 @@ nave context FILE
 nave context FILE NAME...
 ```
 
-`FILE` is the entry file of the program. Run `check` after every edit. It reports the first error in each unit as `file:line: message`, so after a changed contract it lists the lines to correct.
+`FILE` is the entry file of the program. Run `check` after every edit. It reports every wrong line as `file:line: message`, without errors that only follow from others, so after a changed contract it lists the lines to correct.
 
 To find what a change affects, use `context` with names instead of searching the text and opening files. One command takes all units, records and fields that will change, as in `nave context main.nave Total Item.price Base`. It prints each one with its source, the contracts it uses and the whole units that use it, so there is no need to open their files. It knows which record a field belongs to. Units that are alike in several files appear once with all their places, and `_` marks texts and numbers that differ. Long units are shown only as the lines that matter. Add `--source` to see them whole, or `--lines` to see only lines. To add a field to a record, name the record. To change the meaning of a field, name the field. Write `pricing.Total` or `path/pricing.nave::Total` to choose one file. It works while the program has errors. Without names, `context` lists every unit with its inputs and output, which is long for a large program.

@@ -367,6 +367,18 @@ Four fresh agents then repeated the changes, with one sentence of the prompt ada
 
 These rounds repeat the changes for which the tool was improved, so they favor Nave. In this generated program many units are alike, which makes the grouping more useful than it would be in most projects. Other changes and programs were not tried.
 
+### Decimal text
+
+Decimals were written with 17 digits, so 33.1 appeared as `33.100000000000001` in results, texts and JSON. They now have the fewest digits that read back as the same number. Each program below turns one million Decimals into texts. The figures are medians of 15 interleaved runs on one machine, including process startup.
+
+| Values | Direct before | Direct now | C before | C now |
+| --- | --- | --- | --- | --- |
+| Whole numbers | 211 ms | 51 ms | 187 ms | 35 ms |
+| Two places | 315 ms | 175 ms | 292 ms | 155 ms |
+| All digits needed, such as `i / 7.0` | 297 ms | 811 ms | 274 ms | 777 ms |
+
+Values that need 16 or 17 digits take about 2.7 times as long, because shorter texts are tried first. Checking the example backend took 14.3 ms, compared with 14.4 ms before, and checking the 119 files of the large project 58.9 ms, compared with 57.6 ms. The compiler file grew by 7 percent, and the AI guide from 10.9 to 11.1 KB. Whether reporting all mistakes at once and the new hints save tokens has not been measured with models.
+
 ### Code placement
 
 On one AMD Ryzen 7 5800H, shifting otherwise identical native code by nine different offsets changed the median time of recursive `fib(31)` and a self-tail-call loop by about 2 ms, or 15 to 20 percent. With each unit aligned to 64 bytes, the spread fell to 0.44 ms and 0.28 ms. Alignment to 16 or 32 bytes was less consistent. These are medians of 58 interleaved runs of two small workloads on one machine, including process startup. Treat small timing differences between compiler versions with caution.

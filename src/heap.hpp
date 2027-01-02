@@ -7,8 +7,8 @@
 // Values are freed by marking. The collector looks for anything that could be a
 // pointer on the stack and in reachable values, so compiled code does not record
 // where its values are. A number that looks like a pointer only keeps something
-// longer. Values never change after creation and types cannot contain
-// themselves, so the nesting of types bounds the depth of marking.
+// longer. Values never change after creation. Records can hold lists of their own
+// type to any depth, so marking keeps a list of ranges instead of recursing.
 //
 // The heap is divided into blocks that hold values of one size, or are part of
 // one large value. Mark bits double as the record of occupied places, so freeing
@@ -450,12 +450,47 @@ static const char *n_int_text(n_ops *r, long long value) {
     if (value < 0) digits[--at] = '-';
     return n_piece(r, digits + at, sizeof(digits) - at);
 }
+// Write the shortest digits that read back as the same Decimal into 32 bytes at text.
+static size_t n_decimal_digits(n_ops *r, double value, char *text) {
+    (void)r;
+    if (value != value) { N_C(memcpy)(text, "nan", 4); return 3; }
+    double size = value < 0 ? -value : value, scale = 1;
+    // Most values are whole or have few places. A whole number below 2^53 divided by
+    // such a power of ten is rounded once, as when its digits are read.
+    for (int places = 0; places <= 6 && size >= 1e-4 && size < 1e15; ++places, scale *= 10) {
+        double whole = size * scale + 0.5;
+        if (whole >= 1e15) break;
+        unsigned long long rest = (unsigned long long)whole;
+        if ((double)rest / scale != size) continue;
+        char digits[24];
+        size_t at = sizeof(digits);
+        for (int i = 0; i < places || rest; ++i, rest /= 10) {
+            if (i == places && places) digits[--at] = '.';
+            digits[--at] = (char)('0' + rest % 10);
+        }
+        if (size < 1) { digits[--at] = '.'; digits[--at] = '0'; }
+        if (value < 0) digits[--at] = '-';
+        size_t length = sizeof(digits) - at;
+        N_C(memcpy)(text, digits + at, length);
+        text[length] = 0;
+        return length;
+    }
+    // Whole numbers below 1e17 have at most 17 digits and need no exponent.
+    if (size < 1e17 && (double)(long long)value == value) return (size_t)N_C(snprintf)(text, 32, "%.0f", value);
+    // Fifteen digits are always kept, except by the numbers closest to zero.
+    for (int digits = size < 2.3e-308 ? 1 : 15;; ++digits) {
+        size_t length = (size_t)N_C(snprintf)(text, 32, "%.*g", digits, value);
+        if (digits >= 17 || N_C(strtod)(text, NULL) == value) return length;
+    }
+}
 static const char *n_decimal_text(n_ops *r, double value) {
     char text[32];
-    return n_piece(r, text, (size_t)N_C(snprintf)(text, sizeof(text), "%.17g", value));
+    size_t length = n_decimal_digits(r, value, text);
+    return n_piece(r, text, length);
 }
 static const char *n_places_text(n_ops *r, double value, int places) {
     char text[512];
+    if (value != value) return "nan";
     return n_piece(r, text, (size_t)N_C(snprintf)(text, sizeof(text), "%.*f", places, value));
 }
 // List elements follow this header. Appending to a list whose length equals

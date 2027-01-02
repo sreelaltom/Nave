@@ -27,7 +27,7 @@ Programs followed by an output block are run by the test suite, which checks the
 
 ## Source files
 
-Nave programs are UTF-8 text files, conventionally ending in `.nave`. A file contains imports, then units and records in any order. Declarations may refer to units or records declared later.
+Nave programs are UTF-8 text files, conventionally ending in `.nave`. A line that is not valid UTF-8 is an error, and a byte order mark at the start is ignored. A file contains imports, then units and records in any order. Declarations may refer to units or records declared later.
 
 Each statement occupies one line. Blocks end with `end`. Indentation is for readability. A `#` outside a text literal starts a comment.
 
@@ -102,7 +102,7 @@ end
 [3.5, 1.5, 0.30000000000000004, inf, 2]
 ```
 
-If either operand is a Decimal, the result is a Decimal. Decimal uses binary rounding, so values such as 0.1 are approximate and unsuitable for exact financial calculations. Use [std.exact](standard-library.md#exact) or Int cents for money. Decimal operations may give infinities or NaN, and NaN is unequal to itself. `%` accepts Int operands only.
+If either operand is a Decimal, the result is a Decimal. Decimal uses binary rounding, so values such as 0.1 are approximate and unsuitable for exact financial calculations. Use [std.exact](standard-library.md#exact) or Int cents for money. A Decimal is written with the fewest digits that read back as the same number, so 0.1 stays `0.1`. Decimal operations may give infinities or NaN, and NaN is unequal to itself. `%` accepts Int operands only.
 
 `toInt(decimal)` truncates toward zero and stops the program when the result does not fit an Int. To round instead, use `Round` from [std.math](standard-library.md#math).
 
@@ -121,7 +121,7 @@ Name:	Zoë
 Quoted: "Zoë"
 ```
 
-Text literals use double quotes with the escapes `\"`, `\\`, `\n`, `\r` and `\t`. `+` joins two Texts. `==` and `!=` compare their bytes. Text cannot be ordered with `<`, and cannot contain a null byte.
+Text literals use double quotes with the escapes `\"`, `\\`, `\n`, `\r` and `\t`. `+` joins two Texts. `==` and `!=` compare their bytes. `<`, `<=`, `>` and `>=` order them by code point, so capital letters come before small ones. Text cannot contain a null byte.
 
 ```nave
 unit Main
@@ -216,7 +216,38 @@ end
 {name: Alex, age: 25, address: {city: Kochi}}
 ```
 
-Create a record by calling its name with all fields, in order or [by name](#named-arguments). Read a field with `value.field`, which can be chained as in `user.address.city`. Fields cannot be changed, so [copy the record](#copying-a-record-with-changes) instead. Records cannot contain themselves, directly or through other records or lists, and cannot be compared with `==`.
+Create a record by calling its name with all fields, in order or [by name](#named-arguments). Read a field with `value.field`, which can be chained as in `user.address.city`. Fields cannot be changed, so [copy the record](#copying-a-record-with-changes) instead. Records cannot be compared with `==`.
+
+A record can hold a list of its own type, which makes trees. The lists may be empty, so a smallest value exists. A record cannot contain itself directly or through a field of another record.
+
+```nave
+record Folder
+    name: Text
+    files: Int
+    folders: List[Folder]
+end
+
+unit CountFiles
+    folder: Folder
+    out Int
+    var total = folder.files
+    for inner in folder.folders
+        set total = total + CountFiles(inner)
+    end
+    => total
+end
+
+unit Main
+    out Int
+    let notes = Folder("notes", 3, [])
+    => CountFiles(Folder("home", 2, [notes, Folder("old", 1, [notes])]))
+end
+```
+
+```output
+9
+```
+
 
 ### Copying a record with changes
 
@@ -521,7 +552,7 @@ These are available without an import. Each row is run by the test suite.
 
 ## Modules
 
-Each file is a module. Put relative imports before declarations and give each import a local alias. Only declarations marked `export` can be referenced from another file. With `pricing.nave` containing
+Each file is a module. Put imports before declarations and give each import a local alias. Paths are relative to the importing file. A path that starts with `std/` leads to the [standard library](standard-library.md) of the compiler, unless there is such a file beside the importing one. Only declarations marked `export` can be referenced from another file. With `pricing.nave` containing
 
 ```nave
 export record Item
@@ -636,7 +667,7 @@ The `uses` line is required. `uses nothing` states that the function only comput
 
 ## Error messages
 
-The compiler prints one line, `file:line: message`, for the first mistake in each unit. It leaves out mistakes that only follow from another one, such as calls to a unit whose inputs are wrong, so run `nave check` again after fixing them. At most 20 mistakes are shown. Each statement below is checked by the test suite.
+The compiler prints one line, `file:line: message`, for every line with a mistake. It leaves out mistakes that only follow from another one, such as the use of a value whose own line is wrong, and names an unknown value once in each unit. When the blocks of a unit do not close correctly, the rest of that unit is not checked. Run `nave check` again after fixing the reported lines. Many messages say how Nave writes something that other languages write differently. At most 20 mistakes are shown. Each statement below is checked by the test suite.
 
 | Statement | Message |
 | --- | --- |
@@ -645,13 +676,13 @@ The compiler prints one line, `file:line: message`, for the first mistake in eac
 | `let x = text.Trim("a")` | `unknown value text, import a file as text if it is a module` |
 | `let x = Main(a: 1)` | `Main has no input a: Main() out Int` |
 | `let x = Main(1)` | `Main expects 0 inputs, got 1: Main() out Int` |
-| `let x = "Total: " + 5` | `expected numeric operands or Text + Text` |
+| `let x = "Total: " + 5` | `expected numeric operands or Text + Text, got Text and Int, use toText for a number` |
 | `let x = size(5)` | `size requires Text or List` |
 | `let x = [1, "a"]` | `list expects Int, got Text` |
 | `let x = []` | `empty list needs a type, such as List[Int]()` |
 | `let x = 1.5 % 2` | `% requires Int operands` |
-| `let x = "a" < 2` | `invalid comparison` |
-| `let x = 1 < 2 < 3` | `unexpected token <` |
+| `let x = "a" < 2` | `cannot compare Text and Int` |
+| `let x = 1 < 2 < 3` | `unexpected token <, comparisons do not chain, join two with and` |
 | `let x = 1 and true` | `and requires Bool operands` |
 | `let size = 1` | `invalid or reserved name size` |
 | `set x = 1` | `cannot set immutable or unknown value x` |

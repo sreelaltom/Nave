@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check that mistakes are explained, and reported once for each unit.
+# Check that mistakes are explained, and that one check reports all of them once.
 set -eu
 nave=$PWD/build/nave
 tmp=$(mktemp -d)
@@ -65,9 +65,9 @@ unit Main
     => a
 end
 P
-reports 'main.nave:1: record Node cannot contain itself' <<'P'
+reports 'main.nave:1: record Node cannot contain itself, use a field of type List[Node]' <<'P'
 record Node
-    next: List[Node]
+    next: Node
 end
 unit Main
     out Int
@@ -154,4 +154,107 @@ diff expected err
 if "$nave" check main.nave 2> err; then exit 1; fi
 [ "$(wc -l < err)" = 21 ]
 [ "$(tail -1 err)" = 'nave: 5 more errors' ]
+# One check shows every mistake, and no consequences of them.
+reports 'main.nave:2: unknown type int, use Int' \
+    'main.nave:13: types are inferred, so leave out : Int' \
+    'main.nave:14: use let for a new value or set to change a var' \
+    'main.nave:16: use set total = total + x' \
+    'main.nave:17: for takes one name, use RangeInt from std/collections.nave for positions' \
+    'main.nave:19: unknown unit len, use size' \
+    'main.nave:21: unexpected token =, compare with ==' \
+    'main.nave:22: unknown value nope' \
+    'main.nave:25: there is no while, use for with RangeInt or a unit that calls itself' \
+    'main.nave:26: expected numeric operands or Text + Text, got Int and Text, use toText for a number' \
+    'main.nave:28: F uses clock, so Main needs the line uses clock before out' \
+    'main.nave:30: use => to return a value' \
+    'main.nave:36: unreachable statement' <<'P'
+record P
+    a: int
+    b: Int
+end
+unit F
+    # Milliseconds
+    uses clock
+    out Int
+    from "nave" call unix_milliseconds
+end
+unit Main
+    out Int
+    let x: Int = 1
+    y = 2
+    var total = 0
+    total += x
+    for i, v in [1, 2]
+        set total = total + i
+        let bad = len("abc")
+    end
+    if total = 3
+        let q = nope + 1
+        let r = nope + 2
+    end
+    while total < 3
+        set total = total + "x"
+    end
+    let k = F()
+    let m = F()
+    return total
+end
+unit G
+    out Int
+    let a = 1
+    => a
+    let b = 2
+end
+P
+# Hints for what other languages write differently. Each line is a statement and the end of its message.
+while IFS='|' read -r statement message; do
+    printf 'record P\n    a: Int\nend\nunit Main\n    out Int\n    var l = [1]\n    var p = P(1)\n    %s\n    => 1\nend\n' "$statement" > main.nave
+    if "$nave" check main.nave 2> err; then echo "accepted: $statement" >&2; exit 1; fi
+    [ "$(cat err)" = "nave: main.nave:8: $message" ] || { echo "$statement gave $(cat err)" >&2; exit 1; }
+done <<'P'
+let x = 1;|unexpected character ;, a statement ends with its line
+let x = true && false|unexpected character &, use and
+let x = !true|unexpected token !, use not
+let x = 1 !== 2|unexpected token =, use !=
+let x = 'a'|unexpected character ', a Text needs double quotes
+let x = P{a: 1}|unexpected character {, create a record with Name(field: value)
+let x = null|unknown value null, there is no null, use a record with present and value, such as core.MaybeInt
+let x = l.size|use size(value) for the length of a Text or List
+let x = 2 ** 3|unexpected token *, use PowInt from std/math.nave for powers
+let x = 5 // 2|unexpected token /, / between Ints already gives an Int
+let x = l[0:1]|there are no slices, use SliceInt or SliceText from std/collections.nave, or Slice from std/text.nave
+let x = 1 < 2 < 3|unexpected token <, comparisons do not chain, join two with and
+let x = l == l|cannot compare List[Int] and List[Int], compare their fields or elements
+let x = 1 +|expected expression after +, a statement must fit on one line
+set l[0] = 2|a list element cannot be changed, build a new list with append
+set p.a = 2|a field cannot be changed, copy the record instead: set p = RecordName(p, a: ...)
+// note|a comment starts with #
+P
+reports 'main.nave:1: write only the name here, then a line for each input and one for out' <<'P'
+unit Main(a: Int) -> Int
+    => 1
+end
+P
+reports 'main.nave:1: expected unit or record Name, use unit instead of func' <<'P'
+func Main
+    => 1
+end
+P
+# Deep nesting is refused instead of exhausting the compiler's stack.
+deep() { printf 'unit Main\n    out Int\n    => %s1%s\nend\n' "$(printf "%0$1d" 0 | tr 0 '(')" "$(printf "%0$1d" 0 | tr 0 ')')"; }
+deep 150 > main.nave
+"$nave" check main.nave > /dev/null
+deep 50000 | reports 'main.nave:3: this expression is nested too deeply, name parts of it with let'
+awk 'BEGIN { print "unit Main\n    out Int"; for (i=0;i<5000;++i) print "    if true"; for (i=0;i<5000;++i) print "    end"; print "    => 1\nend" }' > main.nave
+if "$nave" check main.nave 2> err; then exit 1; fi
+grep -q 'blocks are nested too deeply, move some into another unit' err
+# Encodings.
+printf '\357\273\277unit Main\n    out Text\n    => "bom"\nend\n' > main.nave
+[ "$("$nave" run main.nave)" = bom ]
+printf 'unit Main\n    out Text\n    => "\377"\nend\n' | reports 'main.nave:3: this line is not valid UTF-8, save the file as UTF-8'
+# The ends of the ranges of both number types.
+printf 'unit Main\n    out List[Text]\n    => [toText(-9223372036854775808), toText(5e-324), toText(1.7976931348623157e308), toText(0e-999)]\nend\n' > main.nave
+for backend in native c; do [ "$("$nave" run main.nave --backend $backend)" = '[-9223372036854775808, 5e-324, 1.7976931348623157e+308, 0]' ]; done
+printf 'unit Main\n    out Decimal\n    => 1e-999\nend\n' | reports 'main.nave:3: decimal outside Decimal range'
+printf 'unit Main\n    out Int\n    => 9223372036854775808\nend\n' | reports 'main.nave:3: integer outside Int range'
 echo "Diagnostics tests passed"
