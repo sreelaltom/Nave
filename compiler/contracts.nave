@@ -166,12 +166,6 @@ unit CheckUnit
     => Declared(program.Program(known, units: put(known.units, head.name, program.Contract(head, variables, wrong))), state)
 end
 
-unit NameOfTest
-    head: declarations.Unit
-    out Text
-    => "__nave_test_" + toText(head.line)
-end
-
 # The contracts of a program. before has the mistakes that were found before its units were parsed, and problems
 # all those found so far.
 export unit Check

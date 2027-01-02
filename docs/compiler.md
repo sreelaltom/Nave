@@ -96,25 +96,30 @@ The optional Python reference in `nave/` covers the original v0.1 subset and doe
 
 ## The compiler in Nave
 
-Nave is being moved to a compiler that is written in Nave, one part at a time. The C++ compiler stays the one to use until the new one passes every test. The first part is done: it loads a program with its imports, finds what each name stands for and parses units, records, tests, statements and expressions.
+Nave is being moved to a compiler that is written in Nave, one part at a time. The C++ compiler stays the one to use until the new one passes every test. Two parts are done. The first loads a program with its imports and parses it. The second finds what each name stands for and checks types, capabilities and results on every path.
 
-| File in `compiler/` | Work |
+| Files in `compiler/` | Work |
 | --- | --- |
-| `tokens.nave` | Splits a line into names, numbers, texts and signs. |
-| `expressions.nave` | Parses tokens into a tree. |
-| `statements.nave` | Parses the blocks of a unit, and explains statements of other languages. |
-| `files.nave` | Loads the files and finds their declarations and imports. |
-| `names.nave` | Gives types and calls the names that the whole program uses. |
-| `declarations.nave` | Parses units, records and tests. |
-| `main.nave` | Prints how a program was read. |
+| `main.nave` | Checks a program and prints `OK` or its mistakes. |
+| `syntax.nave` | Prints how a program was read, for the tests. |
+| `reading.nave`, `files.nave`, `names.nave` | Load the files and their imports, and give types and calls the names that the whole program uses. |
+| `tokens.nave`, `expressions.nave`, `statements.nave`, `declarations.nave` | Split lines into names, numbers, texts and signs, and parse them into trees. |
+| `checker.nave`, `blocks.nave`, `contracts.nave` | Check the units in order, their statements, and the types that they declare. |
+| `values.nave`, `calls.nave`, `operators.nave`, `conversions.nave`, `scope.nave` | Find the names and types in an expression. |
+| `program.nave`, `types.nave`, `operations.nave`, `generated.nave`, `expand.nave`, `hints.nave` | Contracts of all units, helpers for types, the runtime operations, units that the compiler writes itself, lines with `try`, and hints in messages. |
 
 ```sh
 build/nave run compiler/main.nave --allow files examples/order.nave std
 ```
 
-It checks the form of a program, not its types, and it makes no executable yet. Its messages have no corrections.
+A mistake is shown as `path:line: message` with the source line. There are no corrections yet, and no executable is made. Both are the next parts.
 
-`nave syntax FILE` prints the same from the C++ compiler. It is only for this comparison, which `tests/nave_parser.py` makes for every program in the repository and for 600 with random damage. Set `NAVE_PARSER_DAMAGED` and `NAVE_PARSER_FIRST` to try more programs or others. Trees and messages must be the same. Differences remain in files that are not valid UTF-8, which the new parser refuses as a whole, and in a few messages about a type that has other words in it. The table of [runtime operations](interoperability.md#runtime-operations) is not checked yet. See the [measurements](../benchmarks/README.md#the-parser-in-nave).
+Two tests compare it with the C++ compiler. Lines and messages must be the same.
+
+- `tests/nave_parser.py` compares the trees of every program in the repository and of 600 copies with random damage, and the table of [runtime operations](interoperability.md#runtime-operations). Set `NAVE_PARSER_DAMAGED` and `NAVE_PARSER_FIRST` to try more programs or others. It uses `nave syntax FILE`, which exists only for this.
+- `tests/nave_checker.py` compares the mistakes in 671 programs, most of them with one mistake each, and in 1,500 copies with random damage to names, types, arguments and operators. `NAVE_CHECKER_DAMAGED` and `NAVE_CHECKER_FIRST` work in the same way.
+
+Files that are not valid UTF-8 are refused as a whole by the new compiler, and paths through symbolic links are not resolved. [compiler/NOTES.md](../compiler/NOTES.md) has the design, the known differences and what is left. See also the [measurements](../benchmarks/README.md#the-compiler-in-nave).
 
 ## Corrections
 

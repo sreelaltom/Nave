@@ -105,6 +105,20 @@ def damaged(source, seed):
     return "\n".join(lines)
 
 
+def operations():
+    """The names that differ between the table of runtime operations in C++ and the one in Nave."""
+    table = (ROOT / "src/operations.hpp").read_text().split("> operations = {\n")[1].split("\n};")[0]
+    first = {}
+    for row in table.splitlines():
+        name, inputs, output, capability = re.fullmatch(r'\s*\{"(\w+)",\{(.*?)\},"([^"]+)","(\w+)"\},?', row).groups()
+        first[name] = f'{name}({", ".join(re.findall(chr(34) + "(.*?)" + chr(34), inputs))}) {output} {capability}'
+    second = {}
+    for text in re.findall(r'set table = table \+ "(.*)"', (ROOT / "compiler/operations.nave").read_text()):
+        for row in text.split("\\n")[:-1]:
+            second[row.split("(")[0]] = row
+    return len(first), sorted(name for name in first.keys() | second.keys() if first.get(name) != second.get(name))
+
+
 def main():
     programs = sorted({path for folder in ("examples", "std", "benchmarks", "compiler", "docs") for path in (ROOT / folder).rglob("*.nave")})
     count, first = int(os.environ.get("NAVE_PARSER_DAMAGED", "600")), int(os.environ.get("NAVE_PARSER_FIRST", "1"))
@@ -129,12 +143,14 @@ def main():
 
         whole = list(pool.map(lambda path: compare(parser, path), programs))
         hurt = list(pool.map(broken, range(first, first + count)))
-    failed = [(path, result[0]) for path, result in zip(programs, whole) if result[0]]
+    known, strange = operations()
+    failed = [("runtime operation " + name, ["differs between src/operations.hpp and compiler/operations.nave"]) for name in strange]
+    failed += [(path, result[0]) for path, result in zip(programs, whole) if result[0]]
     failed += [(f"{small[seed % len(small)]} damaged by {seed}", result[0]) for seed, result in zip(range(first, first + count), hurt) if result[0]]
     for path, wrong in failed[:int(os.environ.get("SHOW", "12"))]:
         print(path, *wrong[:3], sep="\n    ")
     both, alone = (sum(result[i] for result in whole) for i in (1, 2))
-    print(f"{len(programs)} programs, {both} statements alike, {alone} that only the Nave parser read, {count} damaged programs, {len(failed)} different")
+    print(f"{len(programs)} programs, {both} statements alike, {alone} that only the Nave parser read, {count} damaged programs, {known} runtime operations, {len(failed)} different")
     sys.exit(bool(failed))
 
 

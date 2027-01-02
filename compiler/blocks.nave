@@ -321,7 +321,7 @@ unit Problem
     let name = statement.name
     let type = value.type
     let output = task.head.output
-    if (kind == "let" or kind == "var" or kind == "for") and kind != "for" and has(names, name)
+    if (kind == "let" or kind == "var") and has(names, name)
         => fail "duplicate value " + name
     else if kind == "set"
         let before = names[name]

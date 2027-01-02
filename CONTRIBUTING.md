@@ -23,7 +23,7 @@ These need little knowledge of the rest.
 5. Write an example program that is not in the [list](docs/README.md#examples).
 6. Write a Redis library in Nave. [std/postgres.nave](std/postgres.nave) shows how a database library talks to its server.
 
-Larger steps, such as a formatter, a debugger or generic records, need a plan first. Open an issue and describe your idea before you write much code. The type checker of the [compiler in Nave](docs/compiler.md#the-compiler-in-nave) and the steps under "Servers" in the roadmap are being worked on.
+Larger steps, such as a formatter, a debugger or generic records, need a plan first. Open an issue and describe your idea before you write much code. The corrections of the [compiler in Nave](docs/compiler.md#the-compiler-in-nave) and the steps under "Servers" in the roadmap are being worked on.
 
 ## Build and test
 

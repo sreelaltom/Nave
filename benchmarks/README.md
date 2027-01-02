@@ -561,7 +561,7 @@ Source:
 
 These are small programs that one AI model wrote, so a specialist in each language could improve them. They say nothing about large programs, threads or how well an AI edits each language. Bytes are not tokens. `--tokens` counts those of a model with tiktoken, which downloads a table on first use, and has not been run yet.
 
-### The parser in Nave
+### The compiler in Nave
 
 The first part of the [compiler in Nave](../docs/compiler.md#the-compiler-in-nave) reads programs and prints their trees. These are medians of 21 interleaved runs on the same machine, including process startup.
 
@@ -573,6 +573,15 @@ The first part of the [compiler in Nave](../docs/compiler.md#the-compiler-in-nav
 The two do not do the same work. `nave check` also checks all types, and the parser prints a tree of 2,547 and 7,598 lines. The figures show that the new parser is fast enough, not that it is faster. It has 2,800 lines or 89 KB of source, builds in 53 ms and is a program of 202 KB.
 
 It read 246 programs in the repository as the C++ parser did. 34,076 statements were compared. For another 19,875, the C++ compiler had no tree to compare with, because older trial programs import files that are no longer there. Of the last 8,000 programs with random damage, all but 2 gave the same trees and messages. In those 2, other words stood inside a type or the name of an import. The comparison also found a crash of the C++ compiler, which is fixed.
+
+The second part finds names and checks types, so it does the same work as `nave check`, except for corrections. These are also medians of 21 interleaved runs, both on correct programs.
+
+| Program | Checker in Nave | `nave check` in C++ |
+| --- | --- | --- |
+| Example backend with the library | 11 ms, 11 MB | 16 ms, 11 MB |
+| The compiler in Nave, 23 files with 6,885 lines, and the library | 36 ms, 23 MB | 48 ms, 13 MB |
+
+An earlier run on the same machine with other work gave 19 and 26 ms, and 95 and 80 ms, so the two are about equally fast. The checker needs more memory for the larger program. It builds in 112 ms and is a program of 444 KB. Both compilers found the same 711 mistakes in 671 programs, and the same ones in 10,500 programs with random damage.
 
 ### Error messages
 

@@ -1,6 +1,5 @@
 # The operations of the runtime that the library reaches with from "nave" call.
 # tests/nave_parser.py compares them with the table in src/operations.hpp.
-import "std/collections.nave" as items
 import "std/text.nave" as text
 
 export record Operation

@@ -42,15 +42,14 @@ python3 tests/nave_checker.py -v  # NAVE_CHECKER_DAMAGED, NAVE_CHECKER_FIRST, SH
 
 `nave_parser.py` takes every program in the repository. `nave_checker.py` takes `tests/nave_checker_cases.py` and the programs in `tests/*.sh`, and damages programs in names, types, arguments and operators. Both compare trees, lines and messages without exemptions. Last results, without differences: 268 programs and 9600 damaged (seeds 1-600 and 50000-58999); 671 programs and 10500 damaged (seeds 1-1500 and 100000-108999). 9000 take about a minute, and the normal run of `nave_checker.py` about 13 s.
 
-Medians of 21 runs: `compiler/main.nave` 95 ms, C++ 80 ms; `examples/backend/main.nave` 19 ms, C++ 26 ms.
+`nave_parser.py` also compares `operations.nave` with the table in `src/operations.hpp`.
+
+Medians of 21 runs: `compiler/main.nave` 36 ms, C++ 48 ms; `examples/backend/main.nave` 11 ms, C++ 16 ms.
 
 ## Left, in this order
 
-1. Compare `operations.nave` with `src/operations.hpp` in `tests/nave_parser.py`. The comment in `operations.nave` already says so, but that test does not exist.
-2. Add `python3 tests/nave_checker.py` to `test` in the Makefile, after `nave_parser.py`, and run `make test`. It has not been run with these changes.
-3. Update "The compiler in Nave" in `docs/compiler.md`: the table, both entries, both tests. It still says that types are not checked.
-4. Tidy: the condition in unit `Problem` of `blocks.nave`, unused units and imports.
-5. Corrections, then code generation.
+1. Corrections.
+2. Code generation.
 
 ## Known differences
 
