@@ -125,15 +125,15 @@ while IFS= read -r row; do
 done < "$tmp/rows"
 
 # Error messages: compile-time statements, then run-time Int expressions.
-sed -n '/^| Statement | Message/,/^$/p' docs/language.md | grep '^| `' > "$tmp/rows"
+sed -n '/^| Statement | Message | Correction/,/^$/p' docs/language.md | grep '^| `' > "$tmp/rows"
 while IFS= read -r row; do
     statement=$(cell "$row" 1)
     case $statement in
-        '=>'*) printf 'unit Main\n    out Int\n    %s\nend\n' "$statement";;
+        '=>'*|return*) printf 'unit Main\n    out Int\n    %s\nend\n' "$statement";;
         *) printf 'unit Main\n    out Int\n    %s\n    => 0\nend\n' "$statement";;
     esac > "$tmp/row.nave"
     if "$nave" check "$tmp/row.nave" > /dev/null 2> "$tmp/err"; then echo "$statement compiles" >&2; exit 1; fi
-    [ "$(cat "$tmp/err")" = "nave: $tmp/row.nave:3: $(cell "$row" 2)" ] ||
+    [ "$(head -1 "$tmp/err" | cut -d: -f3-)" = " $(cell "$row" 2)" ] && [ "$(sed -n 's/^+ *//p' "$tmp/err")" = "$(cell "$row" 3)" ] ||
         { echo "$statement: $(cat "$tmp/err")" >&2; exit 1; }
     rows=$((rows+1))
 done < "$tmp/rows"

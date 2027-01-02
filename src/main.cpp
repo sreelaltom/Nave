@@ -25,8 +25,9 @@ using std::vector;
 
 struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
 struct ProblemsError : Error { using Error::Error; };
-struct Location { string path; int line; };
+struct Location { string path; int line; string file; }; // file is the full path.
 vector<Location> locations;
+vector<string> read_lines; // The text of each of them.
 string source_location(int line) {
     if (line > 0 && static_cast<size_t>(line) <= locations.size()) {
         const auto &loc = locations[line-1];
@@ -34,16 +35,22 @@ string source_location(int line) {
     }
     return std::to_string(line);
 }
+// New text for a wrong line, which can be several lines or none. A fix that is
+// not sure guesses what was meant.
+struct Fix { int line = 0; vector<string> lines; bool sure = true; };
 struct SourceError : Error {
     int line;
     string message;
+    Fix fix;
     SourceError(int line, const string &message)
         : Error(source_location(line) + ": " + message), line(line), message(message) {}
 };
 // Turns internal names into the names used in the file that contains a line.
 std::function<string(int,const string &)> readable = [](int, const string &message) { return message; };
-[[noreturn]] void fail(int line, const string &message) {
-    throw SourceError(line,readable(line,message));
+[[noreturn]] void fail(int line, const string &message, const Fix &fix = {}) {
+    SourceError error(line,readable(line,message));
+    error.fix = fix;
+    throw error;
 }
 // Stop checking code that depends on a declaration with a reported mistake. An
 // empty message is not shown, because the mistake itself already is.
@@ -51,10 +58,18 @@ std::function<string(int,const string &)> readable = [](int, const string &messa
 // The first mistake found on each line. Checking continues after a mistake, so
 // that one run shows the mistakes of every unit.
 std::map<int,string> problems;
+std::map<int,Fix> fixes; // Proposed for some of them, see corrections.hpp.
 std::set<int> skipped; // Lines not checked because of a mistake elsewhere.
 void report(const SourceError &e) {
     if (e.message.empty()) skipped.insert(e.line);
-    else problems.emplace(e.line,e.message);
+    else if (problems.emplace(e.line,e.message).second && e.fix.line) fixes[e.line] = e.fix;
+}
+// Report a mistake on the line that has to change, and leave the line that needs it.
+[[noreturn]] void fail_at(const Fix &fix, const string &message, int line) {
+    SourceError error(fix.line,readable(fix.line,message));
+    error.fix = fix;
+    report(error);
+    give_up(line);
 }
 void report(int line, const string &message) { problems.emplace(line,message); }
 bool has_problem(int first, int last) {
@@ -63,15 +78,7 @@ bool has_problem(int first, int last) {
     return (it != problems.end() && it->first <= last) || (other != skipped.end() && *other <= last);
 }
 [[noreturn]] void fail_with_problems() {
-    const size_t limit = 20;
-    string text;
-    size_t shown = 0;
-    for (const auto &item : problems) {
-        if (shown == limit) break;
-        text += (shown++ ? "\nnave: " : "") + source_location(item.first) + ": " + item.second;
-    }
-    if (problems.size() > limit) text += "\nnave: " + std::to_string(problems.size() - limit) + " more errors";
-    throw ProblemsError(text);
+    throw ProblemsError("the program has mistakes");
 }
 string trim(const string &s) {
     auto a = s.find_first_not_of(" \t\r\n");
@@ -153,6 +160,87 @@ string strip_comment(const string &s) {
     }
     return s;
 }
+// Replace from, a part of a line in internal names, by to. Without a match there is no fix.
+Fix swapped(int line, const string &from, const string &to, bool sure = true) {
+    if (line < 1 || static_cast<size_t>(line) > read_lines.size()) return {};
+    const string &raw = read_lines[static_cast<size_t>(line)-1];
+    const string code = strip_comment(raw), old = readable(line,from);
+    size_t at = old.empty() ? string::npos : code.rfind(old);
+    if (at == string::npos || from == to) return {};
+    return {line,{raw.substr(0,at) + readable(line,to) + raw.substr(at+old.size())},sure};
+}
+// Replace everything on a line except its indentation and comment.
+Fix statement_fix(int line, const string &text, bool sure = true) {
+    if (line < 1 || static_cast<size_t>(line) > read_lines.size()) return {};
+    return swapped(line,trim(strip_comment(read_lines[static_cast<size_t>(line)-1])),text,sure);
+}
+Fix inserted(int line, const string &text, bool before) {
+    if (line < 1 || static_cast<size_t>(line) > read_lines.size()) return {};
+    const string &raw = read_lines[static_cast<size_t>(line)-1];
+    const string added = raw.substr(0,raw.find_first_not_of(" \t")) + text;
+    return {line,before ? vector<string>{added,raw} : vector<string>{raw,added}};
+}
+// The changes between two names, counting neighbours in the wrong order once.
+size_t distance(const string &a, const string &b) {
+    vector<vector<size_t>> d(a.size()+1,vector<size_t>(b.size()+1));
+    for (size_t i=0; i<=a.size(); ++i) d[i][0] = i;
+    for (size_t j=0; j<=b.size(); ++j) d[0][j] = j;
+    for (size_t i=1; i<=a.size(); ++i) for (size_t j=1; j<=b.size(); ++j) {
+        d[i][j] = std::min({d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1] != b[j-1])});
+        if (i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1]) d[i][j] = std::min(d[i][j],d[i-2][j-2]+1);
+    }
+    return d[a.size()][b.size()];
+}
+// The one name that was probably meant, or an empty text. Case and _ do not count.
+string closest(const string &name, const vector<string> &names) {
+    auto plain = [](const string &s) {
+        string out;
+        for (char c : s.substr(s.rfind('.') == string::npos ? 0 : s.rfind('.')+1))
+            if (c != '_') out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    };
+    const string wanted = plain(name);
+    size_t best = wanted.size() < 3 ? 1 : wanted.size() < 6 ? 2 : 3; // One more than allowed.
+    string found;
+    bool tied = false;
+    for (const auto &item : names) {
+        size_t now = distance(wanted,plain(item));
+        if (now < best) { best = now; found = item; tied = false; }
+        else if (now == best && !found.empty() && item != found) tied = true;
+    }
+    return tied ? "" : found;
+}
+// The lines of a unit whose first line was written as in other languages, as in
+// def Total(a: Int, b: Text) -> Int: or unit Total(a: Int) out Int.
+Fix signature_fix(int line) {
+    if (line < 1 || static_cast<size_t>(line) > read_lines.size()) return {};
+    string text = trim(strip_comment(read_lines[static_cast<size_t>(line)-1])), head;
+    if (text.rfind("export ",0) == 0) { head = "export "; text = trim(text.substr(7)); }
+    auto space = text.find(' '), from = text.find('('), to = text.rfind(')');
+    if (space == string::npos || from == string::npos || to == string::npos || from < space || to < from) return {};
+    vector<string> lines = {head + "unit " + trim(text.substr(space+1,from-space-1))};
+    string inputs = text.substr(from+1,to-from-1), rest = trim(text.substr(to+1)), input;
+    int depth = 0;
+    for (char c : inputs + ",") {
+        depth += (c == '[') - (c == ']');
+        if (c != ',' || depth) { input += c; continue; }
+        input = trim(input);
+        if (!input.empty()) {
+            if (input.find(':') == string::npos) return {};
+            lines.push_back("    " + input);
+        }
+        input.clear();
+    }
+    if (rest.rfind("uses ",0) == 0 && rest.find(" out ") != string::npos) {
+        lines.push_back("    " + trim(rest.substr(0,rest.find(" out "))));
+        rest = trim(rest.substr(rest.find(" out ")));
+    }
+    for (const char *word : {"out ","->","=>",":"}) if (rest.rfind(word,0) == 0) { rest = trim(rest.substr(std::strlen(word))); break; }
+    while (!rest.empty() && (rest.back() == ':' || rest.back() == '{')) rest = trim(rest.substr(0,rest.size()-1));
+    if (rest.empty() || rest.find(' ') < rest.find('[')) return {};
+    lines.push_back("    out " + rest);
+    return {line,lines};
+}
 string c_text(const string &s) {
     string out(1, char(34));
     const char *oct = "01234567";
@@ -192,6 +280,7 @@ struct Stmt {
     int line;
     vector<Stmt> yes, no;
     bool broken = false; // It has a reported mistake. Its name may still be used.
+    string part = "";    // What follows the name in a set that is a mistake, as in .price or [0].
     bool alone = false;  // Nothing else refers to the map or list that it changes.
 };
 #include "operations.hpp"
@@ -209,7 +298,7 @@ struct Unit {
     bool external = false;
     bool repeats = false; // Returns a call of itself.
     External code;
-    int uses_line = 0;
+    int uses_line = 0, out_line = 0;
     int line = 0, end = 0;
     vector<std::pair<string,string>> inputs;
     vector<Stmt> body;
@@ -293,36 +382,82 @@ struct Program {
             fail(line,string("missing ") + open_brackets.back() + ", a statement must fit on one line");
         return text;
     }
+    // Where a line has = or an operator such as +=, outside texts and brackets, or npos.
+    static size_t assignment(const string &text) {
+        int depth = 0;
+        for (size_t i=0; i<text.size(); ++i) {
+            if (text[i] == '"') for (++i; i < text.size() && text[i] != '"'; ++i) { if (text[i] == '\\') ++i; }
+            else if (text[i] == '(' || text[i] == '[') ++depth;
+            else if (text[i] == ')' || text[i] == ']') --depth;
+            else if (text[i] == '=' && !depth) {
+                if (i+1 < text.size() && (text[i+1] == '=' || text[i+1] == '>')) return string::npos;
+                char before = i ? text[i-1] : ' ';
+                if (before == '<' || before == '>' || before == '!') return string::npos;
+                return string("+-*/%").find(before) != string::npos ? i-1 : i;
+            }
+        }
+        return string::npos;
+    }
+    // x -= a + b as set x = x - (a + b).
+    static string changed(const string &text, size_t at) {
+        if (at == string::npos || at + 2 >= text.size()) return "";
+        string target = trim(text.substr(0,at)), value = trim(text.substr(at+2));
+        if (text[at] != '+' && value.find(' ') != string::npos) value = "(" + value + ")";
+        return "set " + target + " = " + target + " " + text[at] + " " + value;
+    }
     // Explain statements that other languages have and Nave does not.
     [[noreturn]] void unknown_statement(const Line &l) const {
         size_t length = 0;
         while (length < l.text.size() && ident_char(l.text[length])) ++length;
         string word = l.text.substr(0,length), rest = trim(l.text.substr(length)), hint;
-        string first = rest.substr(0,2);
-        if (l.text.rfind("//",0) == 0 || l.text.rfind("/*",0) == 0) hint = "a comment starts with #";
-        else if (word == "const") hint = "use let for a value that does not change";
-        else if (word == "print" || word == "println") hint = other_name("print");
+        string first = rest.substr(0,2), fixed;
+        string plain = l.text; // Without the signs that open or end a block or statement elsewhere.
+        while (!plain.empty() && (plain.back() == ':' || plain.back() == '{' || plain.back() == ';')) plain = trim(plain.substr(0,plain.size()-1));
+        const size_t change = assignment(l.text);
+        if (l.text.rfind("//",0) == 0 || l.text.rfind("/*",0) == 0) { hint = "a comment starts with #"; if (l.text[1] == '/') fixed = "#" + l.text.substr(2); }
+        else if (word == "const") { hint = "use let for a value that does not change"; fixed = "let " + rest; }
+        else if ((word == "print" || word == "println") && rest[0] == '(') { hint = other_name("print"); fixed = "do io.WriteLine" + rest; }
         else if (!word.empty() && (first == "+=" || first == "-=" || first == "*=" || first == "/="))
-            hint = "use set " + word + " = " + word + " " + rest[0] + " " + trim(rest.substr(2));
+            hint = "use " + (fixed = changed(l.text,change));
+        else if (!word.empty() && (rest == "++" || rest == "--")) hint = "use " + (fixed = "set " + word + " = " + word + " " + rest[0] + " 1");
         else if (word == "while") hint = "there is no while, use for with RangeInt or a unit that calls itself";
         else if (word == "break" || word == "continue") hint = "there is no " + word + ", use if, or return from a separate unit";
-        else if (word == "elif" || word == "elseif" || word == "elsif") hint = "use else if instead of " + word;
-        else if (word == "return") hint = "use => to return a value";
-        else if (word == "fail") hint = "use => fail to return a failure";
+        else if (word == "elif" || word == "elseif" || word == "elsif") { hint = "use else if instead of " + word; fixed = "else if " + trim(plain.substr(word.size())); }
+        else if (plain == "else") { hint = "write only else"; fixed = "else"; }
+        else if (l.text == "}" || l.text == "};") { hint = "blocks close with end"; fixed = "end"; }
+        else if (word == "return") { hint = "use => to return a value"; if (!rest.empty()) fixed = "=> " + rest; }
+        else if (word == "fail") { hint = "use => fail to return a failure"; fixed = "=> " + l.text; }
         else if (word == "import") hint = "imports must precede declarations";
         else if (word == "uses") hint = "uses must come after the inputs and before out";
         else if (word == "from") hint = "a from line must be the only statement of a unit";
         else if (!word.empty() && rest[0] == '=' && rest.rfind("==",0) != 0)
+        {
             hint = "use let for a new value or set to change a var";
+            fixed = "set " + l.text;
+        }
+        else if (!word.empty() && (rest[0] == '.' || rest[0] == '[') && change != string::npos) {
+            hint = rest[0] == '[' ? "an element cannot be changed, use put for a map, or build a new list with append" : "a field cannot be changed, copy the record with set " + word + " = RecordName(" + word + ", field: value)";
+            fixed = l.text[change] == '=' ? "set " + l.text : changed(l.text,change);
+        }
         else if (!word.empty() && (rest[0] == '(' || rest[0] == '.'))
+        {
             hint = "the result of this expression is not used, start the line with let, set or =>";
+            static const std::set<string> changes = {"append","push","add","put","remove","delete"};
+            string method = rest[0] == '.' ? leading_name(rest.substr(1)) : "";
+            fixed = (changes.count(method) ? "set " + word + " = " : string("do ")) + plain;
+        }
         else hint = "expected let, var, set, do, for, if, or =>";
-        fail(l.number,hint);
+        fail(l.number,hint,fixed.empty() ? Fix{} : statement_fix(l.number,fixed));
     }
     // Report a mistake in a statement, so that the lines after it are still read.
     void checked(Stmt &s, const std::function<void()> &read) {
         try { read(); }
         catch (const SourceError &e) { report(e); s.broken = true; }
+    }
+    Fix operator_fix(int line) const {
+        string text = trim(strip_comment(source[static_cast<size_t>(line)-1])), fixed;
+        if (text.rfind("set ",0) == 0) { text = trim(text.substr(4)); fixed = changed(text,assignment(text)); }
+        return fixed.empty() ? Fix{} : statement_fix(line,fixed);
     }
     // The name that let, var, set or for gives a value.
     string bound_name(const string &text, int line, const string &word) {
@@ -330,21 +465,22 @@ struct Program {
         while (length < text.size() && ident_char(text[length])) ++length;
         string name = text.substr(0,length), rest = trim(text.substr(length));
         if (rest.empty()) name_check(name,line);
+        else if (name == "mut" && word == "let") fail(line,"use var for a value that changes",swapped(line,"let " + text,"var " + rest));
         else if (word == "for" && rest[0] == ',') fail(line,"for takes one name, use RangeInt from std/collections.nave for positions");
-        else if (word != "set" && rest[0] == ':') fail(line,"types are inferred, so leave out " + rest);
+        else if (word != "set" && rest[0] == ':') fail(line,"types are inferred, so leave out " + rest,swapped(line,word + " " + text,word + " " + name));
         else if (word == "set" && rest[0] == '[') fail(line,"an element cannot be changed, use set " + name + " = put(" + name + ", key, value) for a map, or build a new list with append");
         else if (word == "set" && rest[0] == '.') {
             string field = trim(rest.substr(1));
             fail(line,"a field cannot be changed, copy the record instead: set " + name + " = " + (identifier(field) ? "RecordName(" + name + ", " + field + ": ...)" : "RecordName(" + name + ", field: ...)"));
         } else if (word == "set" && rest.size() == 1 && string("+-*/%").find(rest[0]) != string::npos)
-            fail(line,"use set " + name + " = " + name + " " + rest + " ...");
+            fail(line,"use set " + name + " = " + name + " " + rest + " ...",operator_fix(line));
         else name_check(text,line);
         return name;
     }
     // Lines that go on with a statement above are part of its mistake.
     void skip_rest(const string &text) {
         string last = text.size() > 3 ? text.substr(text.size()-4) : text;
-        bool open = text.find_last_of("+-*/%,([") == text.size()-1 || last == " and" || last.substr(last.size()-3) == " or";
+        bool open = text.find_last_of("+-*/%,([") == text.size()-1 || last == " and" || (last.size() >= 3 && last.compare(last.size()-3,3," or") == 0);
         if (!open) try { complete(text,0); } catch (const SourceError &) { open = true; }
         static const std::set<string> starts = {"let","var","set","do","for","if","else","end","return"};
         while (open && !at_boundary() && lines[pos].text.rfind("=>",0) != 0 && !starts.count(leading_name(lines[pos].text))) ++pos;
@@ -411,6 +547,7 @@ struct Program {
                     if (word != "set") check_alias(name,l.number);
                     complete(s.expr,l.number);
                 });
+                if (s.broken && word == "set") s.part = trim(header.substr(s.name.size()));
                 skip_rest(l.text);
                 body.push_back(std::move(s));
             } else if (l.text.rfind("=>",0) == 0 || l.text.rfind("do ",0) == 0) {
@@ -422,7 +559,8 @@ struct Program {
             } else {
                 string word = leading_name(l.text), rest = trim(l.text.substr(word.size()));
                 // A statement that may open a block leaves the lines after it unclear.
-                static const std::set<string> blocks = {"elif","elseif","elsif","end"};
+                static const std::set<string> blocks = {"elif","elseif","elsif","end","else"};
+                if (l.text[0] == '}') unknown_statement(l);
                 static const std::set<string> openers = {"while","loop","switch","match","unless","until","repeat","try","catch","with"};
                 if (blocks.count(word)) unknown_statement(l);
                 Stmt s{word == "return" ? "return" : "var","","",l.number,{},{}};
@@ -470,9 +608,19 @@ struct Program {
                 name = list_type(name) ? element_type(name) : value_type(name);
             }
             string hint = name == "int" ? "use Int" : name == "float" ? "use Decimal" : name == "str" ? "use Text" : other_name(name);
-            if (!name.empty() && (name.back() == ',' || name.back() == ';')) hint = string("leave out the ") + (name.back() == ',' ? "comma" : "semicolon");
-            else if (!name.empty() && name.back() == '?') hint = "use a record with present and value, such as core.MaybeInt";
-            fail(line,with_hint("unknown type " + t,hint));
+            Fix fix;
+            if (!name.empty() && (name.back() == ',' || name.back() == ';')) {
+                hint = string("leave out the ") + (name.back() == ',' ? "comma" : "semicolon");
+                fix = swapped(line,name,name.substr(0,name.size()-1));
+            } else if (hint.rfind("use ",0) == 0 && identifier(hint.substr(4))) fix = swapped(line,name,hint.substr(4));
+            else if (identifier(name)) {
+                vector<string> names = {"Int","Decimal","Bool","Text"};
+                for (const auto &symbol : modules.files[modules.owners.at(static_cast<size_t>(line)-1)].symbols) if (records.count(symbol.second)) names.push_back(symbol.first);
+                string near = closest(name,names);
+                if (!near.empty()) { hint = "use " + near; fix = swapped(line,name,near,false); }
+            }
+            if (!name.empty() && name.back() == '?') hint = "use a record with present and value, such as core.MaybeInt";
+            fail(line,with_hint("unknown type " + t,hint),fix);
         }
         used_types.insert(t);
     }
@@ -523,6 +671,7 @@ struct Program {
         if (at_boundary() || lines[pos].text.rfind("out ",0) != 0)
             fail(u.line,"unit " + name + " needs an out line with its output type after its inputs");
         u.output = trim(lines[pos].text.substr(4));
+        u.out_line = lines[pos].number;
         u.broken = has_problem(u.line,lines[pos].number);
         ++pos;
         unclosed = 0;
@@ -531,7 +680,7 @@ struct Program {
             Line from = lines[pos++];
             if (!u.uses_line) fail(from.number,"an external unit must state its effects, add a uses line or uses nothing");
             parse_external(u,from);
-        } else if (pure) fail(u.uses_line,"uses nothing is only for external units, leave it out");
+        } else if (pure) fail(u.uses_line,"uses nothing is only for external units, leave it out",{u.uses_line,{}});
         else u.body = block();
         if (!at("end")) {
             if (at_else()) fail(lines[pos].number,"else without a matching if");
@@ -618,8 +767,8 @@ struct Program {
                 else {
                     string word = l.text.substr(0,l.text.find(' '));
                     static const std::set<string> units_elsewhere = {"func","fn","def","function","fun","sub","proc"}, records_elsewhere = {"struct","class","type","data"};
-                    if (units_elsewhere.count(word)) fail(l.number,"expected unit or record Name, use unit instead of " + word);
-                    if (records_elsewhere.count(word)) fail(l.number,"expected unit or record Name, use record instead of " + word);
+                    if (units_elsewhere.count(word)) fail(l.number,"expected unit or record Name, use unit instead of " + word,l.text.find('(') == string::npos ? swapped(l.number,word + " ","unit ") : signature_fix(l.number));
+                    if (records_elsewhere.count(word)) fail(l.number,"expected unit or record Name, use record instead of " + word,l.text.find_first_of("({=") == string::npos ? statement_fix(l.number,"record " + trim(l.text.substr(word.size(),l.text.find(':')-word.size()))) : Fix{});
                     fail(l.number,last.empty() ? "expected unit or record Name"
                                                : "expected unit or record Name, check for an extra end above");
                 }
@@ -663,7 +812,7 @@ struct Program {
             Unit &u = pair.second;
             for (const auto &input : u.inputs)
                 if (!u.broken) require(input.second,declared_at(u.line,input.first),u.broken);
-            if (!u.broken) require(u.output,u.line,u.broken);
+            if (!u.broken) require(u.output,u.out_line,u.broken);
         }
     }
     // The module that declares a record, to find the units that convert it.
@@ -939,8 +1088,11 @@ bool has_field(const Program &p, const string &type, const string &name, const s
         if (field.first == name && (wanted.empty() || field.second == wanted)) return true;
     return false;
 }
-struct Token { string text; };
+struct Token { string text; size_t at; }; // at is its place in the expression.
+// The tokens from first up to last, without last.
+struct Span { size_t first = 0, last = 0; };
 struct Expression {
+    string text;
     vector<Token> tokens;
     size_t pos = 0;
     int line;
@@ -951,7 +1103,7 @@ struct Expression {
     int depth = 0;   // Of the brackets and unary operators around the current value.
 
     Expression(const string &s, int l, const Env &e, Unit &u, Program &p)
-        : line(l), env(e), unit(u), program(p) {
+        : text(s), line(l), env(e), unit(u), program(p) {
         size_t i = 0;
         while (i < s.size()) {
             char c = s[i];
@@ -987,11 +1139,132 @@ struct Expression {
                     {'`',"a Text needs double quotes"},{';',"a statement ends with its line"},{'{',"create a record with Name(field: value) or a map with Map[Text, Int](\"a\": 1)"},
                     {'}',"blocks close with end"},{'?',"use an if block"},{'$',"join texts with +"},{'^',"use PowInt from std/math.nave for powers"}};
                 auto hint = hints.find(c);
-                fail(line,with_hint(static_cast<unsigned char>(c) < 128 ? string("unexpected character ") + c : "unexpected character outside a Text",hint == hints.end() ? "" : hint->second));
+                fail(line,with_hint(static_cast<unsigned char>(c) < 128 ? string("unexpected character ") + c : "unexpected character outside a Text",hint == hints.end() ? "" : hint->second),character_fix(start));
             }
-            tokens.push_back({s.substr(start,i-start)});
+            tokens.push_back({s.substr(start,i-start),start});
         }
-        tokens.push_back({""});
+        tokens.push_back({"",s.size()});
+    }
+    // Other languages write some operators and texts with other characters.
+    Fix character_fix(size_t at) const {
+        string now = text;
+        const char c = text[at];
+        if ((c == '&' || c == '|') && at+1 < text.size() && text[at+1] == c) {
+            const string left = trim(text.substr(0,at)), right = trim(text.substr(at+2));
+            now = left + (c == '&' ? " and " : " or ") + right;
+        } else if (c == ';' && at+1 == text.size()) now = text.substr(0,at);
+        else if (c == '\'' || c == '`') {
+            size_t end = text.find(c,at+1);
+            if (end == string::npos || text.substr(at,end-at).find('"') != string::npos) return {};
+            now = text.substr(0,at) + '"' + text.substr(at+1,end-at-1) + '"' + text.substr(end+1);
+        } else if (c == '{' && at+1 == text.size()) now = trim(text.substr(0,at));
+        return now == text ? Fix{} : swapped(line,text,now);
+    }
+    string written(const Span &span) const {
+        return span.last <= span.first ? "" : trim(text.substr(tokens[span.first].at,tokens[span.last-1].at + tokens[span.last-1].text.size() - tokens[span.first].at));
+    }
+    Fix replaced(vector<std::pair<Span,string>> parts, bool sure = true) const {
+        std::sort(parts.begin(),parts.end(),[](const auto &a, const auto &b) { return a.first.first > b.first.first; });
+        string now = text;
+        for (const auto &part : parts) {
+            const size_t at = tokens[part.first.first].at;
+            const size_t end = part.first.last > part.first.first ? tokens[part.first.last-1].at + tokens[part.first.last-1].text.size() : at;
+            now = now.substr(0,at) + part.second + now.substr(end);
+        }
+        return swapped(line,text,now,sure);
+    }
+    // Turn a value into a Text where one is needed.
+    Fix as_text(const Span &span, const string &given, const string &wanted) const {
+        if (wanted != "Text" || (given != "Int" && given != "Decimal" && given != "Bool")) return {};
+        return replaced({{span,"toText(" + written(span) + ")"}});
+    }
+    const Module &module() const { return program.modules.files[program.modules.owners.at(static_cast<size_t>(line)-1)]; }
+    // A unit of the library by the name this file gives its module. A missing
+    // import is the next mistake on the corrected line.
+    string library(const string &file, const string &name) const {
+        for (const auto &import : module().imports) {
+            const Module &target = program.modules.files[import.second];
+            if (target.path.filename() == file + ".nave" && target.exports.count(name)) return import.first + "." + name;
+        }
+        return program.modules.free_alias(program.modules.owners.at(static_cast<size_t>(line)-1),file) + "." + name;
+    }
+    // The module of the library that has an exported unit, or an empty text.
+    static string library_home(const string &name) {
+        static const vector<string> files = {"collections","core","math","text","io","fs","json","time","url","http","encoding","exact","net","sqlite"};
+        string found;
+        for (const auto &file : files) {
+            std::ifstream input(library_dir / (file + ".nave"));
+            for (string row; std::getline(input,row);) if (row == "export unit " + name) {
+                if (!found.empty()) return "";
+                found = file;
+            }
+        }
+        return found;
+    }
+    // What a call of an unknown unit probably means. Its name is the token at.
+    Fix call_fix(size_t at, string &hint) const {
+        const string &name = tokens[at].text;
+        static const std::map<string,string> builtins = {{"len","size"},{"length","size"},{"count","size"},{"str","toText"},{"String","toText"},
+            {"string","toText"},{"toString","toText"},{"push","append"},{"split","splitText"},{"join","joinText"},{"int","toInt"}};
+        static const std::map<string,std::pair<string,string>> units = {{"abs",{"math","AbsInt"}},{"trim",{"text","Trim"}},{"strip",{"text","Trim"}},
+            {"replace",{"text","Replace"}},{"startsWith",{"text","StartsWith"}},{"endsWith",{"text","EndsWith"}},{"contains",{"text","Contains"}},
+            {"indexOf",{"text","IndexOf"}},{"sorted",{"collections","SortInt"}},{"sum",{"collections","SumInt"}},{"parseInt",{"text","ParseInt"}},
+            {"min",{"math","MinInt"}},{"max",{"math","MaxInt"}},{"sqrt",{"math","Sqrt"}},{"floor",{"math","Floor"}},{"ceil",{"math","Ceil"}},{"round",{"math","Round"}}};
+        auto builtin = builtins.find(name);
+        if (builtin != builtins.end()) return replaced({{{at,at+1},builtin->second}});
+        if (name == "range") {
+            size_t depth = 1, commas = 0, i = at+2;
+            for (; i < tokens.size() && depth; ++i) {
+                const string &t = tokens[i].text;
+                if (t == "(" || t == "[") ++depth;
+                else if (t == ")" || t == "]") --depth;
+                else if (t == "," && depth == 1) ++commas;
+            }
+            if (commas > 1) return {};
+            return replaced({{{at,at+2},library("collections","RangeInt") + (commas ? "(" : "(0, ")}});
+        }
+        auto known = units.find(name);
+        string better;
+        if (known != units.end()) better = library(known->second.first,known->second.second);
+        else {
+            vector<string> names = {"size","append","toText","toInt","toJson","splitText","joinText"}, same;
+            for (const auto &symbol : module().symbols) names.push_back(symbol.first);
+            for (const auto &import : module().imports)
+                for (const auto &item : program.modules.files[import.second].exports) {
+                    names.push_back(import.first + "." + item);
+                    if (item == name) same.push_back(names.back());
+                }
+            string file = same.empty() ? library_home(name) : "";
+            better = same.size() == 1 ? same[0] : !file.empty() ? library(file,name) : closest(name,names);
+        }
+        if (better.empty()) return {};
+        if (hint.empty()) hint = "use " + better;
+        return replaced({{{at,at+1},better}},false);
+    }
+    // value.method(a) as a call, which Nave writes name(value, a).
+    Fix method_fix(size_t start, const string &type) const {
+        const string &name = tokens[pos-1].text;
+        static const std::set<string> sizes = {"size","length","len","count"};
+        static const std::map<string,string> lists = {{"append","append"},{"push","append"},{"add","append"}},
+            maps = {{"put","put"},{"set","put"},{"get","get"},{"has","has"},{"contains","has"},{"containsKey","has"},{"remove","remove"},{"delete","remove"},{"keys","keys"}},
+            texts = {{"split","splitText"}},
+            library_texts = {{"trim","Trim"},{"strip","Trim"},{"replace","Replace"},{"contains","Contains"},{"includes","Contains"},{"startsWith","StartsWith"},
+                {"startswith","StartsWith"},{"endsWith","EndsWith"},{"endswith","EndsWith"},{"indexOf","IndexOf"},{"find","IndexOf"}};
+        const bool call = peek() == "(";
+        const string value = written({start,pos-2});
+        const bool sized = type == "Text" || list_type(type) || map_type(type);
+        string target;
+        if (sizes.count(name) && sized) target = "size";
+        else if (call) {
+            const auto &names = list_type(type) ? lists : map_type(type) ? maps : texts;
+            auto found = names.find(name);
+            if (found != names.end()) target = found->second;
+            else if (type == "Text" && library_texts.count(name)) target = library("text",library_texts.at(name));
+            else if (name == "toString" && primitive(type)) target = "toText";
+        }
+        if (target.empty()) return {};
+        if (!call) return replaced({{{start,pos},target + "(" + value + ")"}});
+        return replaced({{{start,pos+1},target + "(" + value + (tokens[pos+1].text == ")" ? "" : ", ")}});
     }
     string peek() const { return tokens[pos].text; }
     bool take(const string &s) {
@@ -1098,7 +1371,7 @@ struct Expression {
     }
     // shown is the name an argument ends with, as in hours or user.hours. It is
     // empty for other expressions.
-    struct Argument { string name; Value value; string shown; };
+    struct Argument { string name; Value value; string shown; Span span; };
     vector<Argument> arguments() {
         vector<Argument> result;
         if (take(")")) return result;
@@ -1114,6 +1387,7 @@ struct Expression {
             for (size_t i=start; i<pos; ++i)
                 plain = plain && ((i-start) % 2 ? tokens[i].text == "." : identifier(tokens[i].text));
             if (plain) argument.shown = tokens[pos-1].text;
+            argument.span = {start,pos};
             result.push_back(std::move(argument));
         } while (take(","));
         expect(")");
@@ -1123,12 +1397,16 @@ struct Expression {
     size_t find_named(const Argument &argument, const Fields &fields, const string &owner,
                       const string &noun, const string &contract) {
         for (size_t i=0; i<fields.size(); ++i) if (fields[i].first == argument.name) return i;
-        fail(line,owner + " has no " + noun + " " + argument.name + ": " + contract);
+        vector<string> names;
+        for (const auto &field : fields) names.push_back(field.first);
+        const string near = closest(argument.name,names);
+        const size_t at = argument.span.first;
+        fail(line,owner + " has no " + noun + " " + argument.name + ": " + contract,near.empty() || at < 2 ? Fix{} : replaced({{{at-2,at-1},near}},false));
     }
-    Value check_argument(const Value &given, const std::pair<string,string> &field, const string &owner, const string &noun) {
+    Value check_argument(const Value &given, const std::pair<string,string> &field, const string &owner, const string &noun, const Span &span = {}) {
         Value value = convert(given,field.second);
         if (!compatible(value.type,field.second))
-            fail(line,owner + " " + noun + " " + field.first + " expects " + field.second + ", got " + value.type);
+            fail(line,owner + " " + noun + " " + field.first + " expects " + field.second + ", got " + value.type,span.last ? as_text(span,value.type,field.second) : Fix{});
         return value;
     }
     // Put arguments in declaration order. Those without a name come first and
@@ -1143,11 +1421,12 @@ struct Expression {
         vector<bool> seen(fields.size());
         for (size_t at=0; at<given.size(); ++at) {
             const Argument &argument = given[at];
-            if (at >= plain && argument.name.empty()) fail(line,"name every argument after " + given[plain].name + ": " + contract);
+            if (at >= plain && argument.name.empty()) fail(line,"name every argument after " + given[plain].name + ": " + contract,
+                     at < fields.size() && !seen[at] ? replaced({{{argument.span.first,argument.span.first},fields[at].first + ": "}},false) : Fix{});
             size_t i = at < plain ? at : find_named(argument,fields,owner,noun,contract);
             if (seen[i]) fail(line,noun + " " + argument.name + " is given twice");
             seen[i] = true;
-            result[i] = check_argument(argument.value,fields[i],owner,noun);
+            result[i] = check_argument(argument.value,fields[i],owner,noun,argument.span);
         }
         string missing;
         for (size_t i=0; i<fields.size(); ++i) if (!seen[i]) missing += (missing.empty() ? "" : ", ") + fields[i].first;
@@ -1170,7 +1449,15 @@ struct Expression {
                 names += " and " + given[next].shown;
                 next = position(given[next].shown);
             }
-            if (next == i) fail(line,names + " look swapped, reorder them or name the arguments: " + contract);
+            if (next != i) continue;
+            vector<std::pair<Span,string>> parts;
+            size_t at = i;
+            do {
+                const size_t to = position(given[at].shown);
+                parts.push_back({given[to].span,written(given[at].span)});
+                at = to;
+            } while (at != i);
+            fail(line,names + " look swapped, reorder them or name the arguments: " + contract,replaced(parts,false));
         }
     }
     Value make_record(const string &type, const vector<Value> &values) {
@@ -1385,6 +1672,7 @@ struct Expression {
         return {t,"(" + code + "}; }))",ir};
     }
     Value primary() {
+        const size_t start = pos;
         if (++depth > 200) fail(line,"this expression is nested too deeply, name parts of it with let");
         Value v = atom();
         --depth;
@@ -1397,8 +1685,8 @@ struct Expression {
                 if (record == program.records.end()) {
                     static const std::set<string> sizes = {"size","length","len","count"};
                     bool measured = sizes.count(field) && (v.type == "Text" || list_type(v.type) || map_type(v.type));
-                    if (map_type(v.type) && !measured) fail(line,"a map has no fields or methods, use put, get, has, remove, keys or size");
-                    fail(line,measured ? "use size(value) for the length of a Text, List or Map" : v.type + " has no fields or methods, call a unit such as Name(value)");
+                    if (map_type(v.type) && !measured) fail(line,"a map has no fields or methods, use put, get, has, remove, keys or size",method_fix(start,v.type));
+                    fail(line,measured ? "use size(value) for the length of a Text, List or Map" : v.type + " has no fields or methods, call a unit such as Name(value)",method_fix(start,v.type));
                 }
                 if (record->second.broken) give_up(line);
                 program.field_lines[v.type].insert(line);
@@ -1414,8 +1702,13 @@ struct Expression {
                 }
                 if (!found) {
                     string names;
-                    for (const auto &f : record->second.fields) names += (names.empty() ? "" : ", ") + f.first;
-                    fail(line,"unknown field " + field + ", " + record->first + " has " + names);
+                    vector<string> fields;
+                    for (const auto &f : record->second.fields) {
+                        names += (names.empty() ? "" : ", ") + f.first;
+                        fields.push_back(f.first);
+                    }
+                    const string near = closest(field,fields);
+                    fail(line,"unknown field " + field + ", " + record->first + " has " + names,near.empty() ? Fix{} : replaced({{{pos-1,pos},near}},false));
                 }
             } else if (take("[")) {
                 Value index = compare();
@@ -1551,7 +1844,9 @@ struct Expression {
                 auto it = program.units.find(t);
                 if (it == program.units.end()) {
                     if (!unit.reported.insert(t + "(").second) give_up(line);
-                    fail(line,with_hint("unknown unit " + t,other_name(t)));
+                    string hint = other_name(t);
+                    const Fix fix = call_fix(pos-2,hint);
+                    fail(line,with_hint("unknown unit " + t,hint),fix);
                 }
                 Unit &target = it->second;
                 vector<Argument> given = arguments();
@@ -1569,7 +1864,16 @@ struct Expression {
                     for (const auto &name : capabilities)
                         if (unit.used.count(name) || std::find(unit.uses.begin(),unit.uses.end(),name) != unit.uses.end())
                             wanted.uses.push_back(name);
-                    fail(line,t + " " + trim(uses_text(target)) + ", so " + unit.name + " needs the line " + trim(uses_text(wanted)) + " before out");
+                    const string message = t + " " + trim(uses_text(target)) + ", so " + unit.name + " needs the line " + trim(uses_text(wanted)) + " before out";
+                    const int at = unit.uses_line ? unit.uses_line : unit.out_line;
+                    const Fix fix = unit.uses_line ? statement_fix(at,trim(uses_text(wanted))) : inserted(at,trim(uses_text(wanted)),true);
+                    if (!at || !fix.line) fail(line,message);
+                    // The last message names every capability that is missing.
+                    if (fixes.count(at)) { fixes.erase(at); problems.erase(at); }
+                    SourceError error(at,readable(at,message));
+                    error.fix = fix;
+                    report(error);
+                    give_up(line);
                 }
                 string code = "u_" + t + "(";
                 vector<Op> ir;
@@ -1595,7 +1899,14 @@ struct Expression {
             auto it = env.find(t);
             if (it == env.end()) {
                 if (!unit.reported.insert(t).second) give_up(line);
-                fail(line,with_hint("unknown value " + t,peek() == "." ? "import a file as " + t + " if it is a module" : other_name(t)));
+                if (peek() == ".") program.modules.need_import(program.modules.owners.at(static_cast<size_t>(line)-1),t,line);
+                string hint = peek() == "." ? "import a file as " + t + " if it is a module" : other_name(t);
+                if (hint == "use true" || hint == "use false") fail(line,with_hint("unknown value " + t,hint),replaced({{{pos-1,pos},hint.substr(4)}}));
+                vector<string> names;
+                for (const auto &value : env) if (value.first.rfind("__nave",0) != 0) names.push_back(value.first);
+                const string near = closest(t,names);
+                if (!near.empty() && (hint.empty() || peek() == ".")) hint = "use " + near;
+                fail(line,with_hint("unknown value " + t,hint),near.empty() ? Fix{} : replaced({{{pos-1,pos},near}},false));
             }
             if (it->second.empty()) give_up(line); // Its own line has a mistake.
             vector<Op> ir;
@@ -1619,7 +1930,7 @@ struct Expression {
             } catch (const std::exception &) { fail(line,"integer outside Int range"); }
         }
         --pos;
-        fail(line,with_hint("unexpected token " + t,token_hint()));
+        fail(line,with_hint("unexpected token " + t,token_hint()),token_fix());
     }
     string here() const { return c_text(source_location(line)); }
     vector<Op> located(vector<Op> ir) const {
@@ -1638,13 +1949,19 @@ struct Expression {
     // Operations built into the language, called like units.
     Value builtin(const string &name) {
         vector<Value> args;
+        vector<Span> spans;
+        const size_t start = pos - 2;
         if (!take(")")) {
-            do { args.push_back(compare()); } while (take(","));
+            do {
+                const size_t first = pos;
+                args.push_back(compare());
+                spans.push_back({first,pos});
+            } while (take(","));
             expect(")");
         }
         auto is = [&](size_t i, const string &type) { return i < args.size() && args[i].type == type; };
         if (name == "toInt") {
-            if (args.size() != 1 || !is(0,"Decimal")) fail(line,"toInt requires a Decimal");
+            if (args.size() != 1 || !is(0,"Decimal")) fail(line,"toInt requires a Decimal",args.size() == 1 && is(0,"Int") ? replaced({{{start,pos},written(spans[0])}}) : Fix{});
             return {"Int","n_to_int(" + args[0].code + ", " + here() + ")",
                     located(unary_ir(args[0],"to-int"))};
         }
@@ -1672,7 +1989,7 @@ struct Expression {
         if (args.size() != 2 || !list_type(args[0].type)) fail(line,"append requires a List and a value");
         string element = element_type(args[0].type);
         args[1] = convert(args[1],element);
-        if (!compatible(args[1].type,element)) fail(line,"append expects " + element + ", got " + args[1].type);
+        if (!compatible(args[1].type,element)) fail(line,"append expects " + element + ", got " + args[1].type,as_text(spans[1],args[1].type,element));
         program.used_types.insert(args[0].type);
         Value value{element,args[1].code,convert_ir(args[1],element)};
         return {args[0].type,"n_append_" + mangle(args[0].type) + "(" + args[0].code + ", " + value.code + ")",
@@ -1693,9 +2010,11 @@ struct Expression {
         return a;
     }
     Value sum() {
+        const size_t start = pos;
         Value a = product();
         while (peek() == "+" || peek() == "-") {
             string op = tokens[pos++].text;
+            const size_t middle = pos;
             Value b = product();
             if (op == "+" && a.type == "Text" && b.type == "Text") {
                 unit.needs_runtime = true;
@@ -1704,7 +2023,8 @@ struct Expression {
                 a.parts = std::move(parts);
                 continue;
             }
-            if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text, got " + a.type + " and " + b.type + (a.type == "Text" || b.type == "Text" ? ", use toText for a number" : ""));
+            if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text, got " + a.type + " and " + b.type + (a.type == "Text" || b.type == "Text" ? ", use toText for a number" : ""),
+                op != "+" ? Fix{} : b.type == "Text" ? as_text({start,middle-1},a.type,"Text") : a.type == "Text" ? as_text({middle,pos},b.type,"Text") : Fix{});
             a = {a.type == "Decimal" || b.type == "Decimal" ? "Decimal" : "Int","(" + a.code + " " + op + " " + b.code + ")",binary_ir(a,b,op)};
         }
         return a;
@@ -1736,7 +2056,7 @@ struct Expression {
         static const std::set<string> ops = {"==","!=","<","<=",">",">="};
         if (ops.count(peek())) {
             string op = tokens[pos++].text;
-            if (peek() == "=") fail(line,"unexpected token =, use " + op.substr(0,2));
+            if (peek() == "=") fail(line,"unexpected token =, use " + op.substr(0,2),replaced({{{pos-1,pos+1},op.substr(0,2)}}));
             Value b = sum();
             if (a.type == "Text" && b.type == "Text") {
                 unit.needs_runtime = true;
@@ -1749,6 +2069,15 @@ struct Expression {
             return {"Bool","(" + a.code + " " + op + " " + b.code + ")",binary_ir(a,b,op)};
         }
         return a;
+    }
+    Fix token_fix() const {
+        const string &t = tokens[pos].text;
+        const bool last = tokens[pos+1].text.empty();
+        if (t == "=") return replaced({{{pos,pos+1},"=="}});
+        if (t == "!") return replaced({{{pos,pos+1},"not "}});
+        if ((t == ":" || t == "then") && last && pos) return swapped(line,text,trim(text.substr(0,tokens[pos].at)));
+        if (t == "/" && pos && tokens[pos-1].text == "/") return replaced({{{pos,pos+1},""}});
+        return {};
     }
     // Explain a token that other languages allow where it stands.
     string token_hint() const {
@@ -1771,7 +2100,7 @@ struct Expression {
     }
     Value evaluate() {
         Value result = compare();
-        if (!peek().empty()) fail(line,with_hint("unexpected token " + peek(),token_hint()));
+        if (!peek().empty()) fail(line,with_hint("unexpected token " + peek(),token_hint()),token_fix());
         if (effects > 1) fail(line,"only one call in a statement may use a capability, so that their order is clear");
         return result;
     }
@@ -1798,7 +2127,7 @@ bool tries(const Stmt &s) {
 }
 // Replace a statement with try by the let, if and return that it stands for.
 vector<Stmt> expand_try(const Stmt &s, const Env &env, Unit &u, Program &p) {
-    if (s.kind == "return") fail(s.line,"=> cannot use try, return the result itself or take its value with let first");
+    if (s.kind == "return") fail(s.line,"=> cannot use try, return the result itself or take its value with let first",find_word(s.expr,"else") == string::npos ? swapped(s.line,s.expr,trim(s.expr.substr(3))) : Fix{});
     string call = trim(s.expr.substr(3)), otherwise;
     auto split = find_word(call,"else");
     bool answers = split != string::npos;
@@ -1935,6 +2264,33 @@ void mark_sharing(vector<Stmt> &body, const Program &p) {
         if (sharing.possible) for (Stmt *s : sharing.changes) s->alone = true;
     }
 }
+// The line of the let that gives a name its value before a later line, or 0.
+int binding(const vector<Stmt> &body, const string &name, int before) {
+    int found = 0;
+    for (const auto &s : body) {
+        if (s.line >= before) break;
+        if (s.kind == "let" && s.name == name) found = s.line;
+        for (const auto *inner : {&s.yes, &s.no}) if (int line = binding(*inner,name,before)) found = line;
+    }
+    return found;
+}
+// Values do not change in place. Write set r.price = 2 as set r = Item(r, price: 2),
+// and set m[key] = 2 as set m = put(m, key, 2).
+void suggest_set(const Stmt &s, const Env &env, Unit &u, Program &p) {
+    auto known = env.find(s.name);
+    if (known == env.end() || fixes.count(s.line) || !has_problem(s.line,s.line) || s.expr.empty()) return;
+    const string &type = known->second;
+    string now;
+    if (s.part[0] == '.' && p.records.count(type)) {
+        const string field = trim(s.part.substr(1));
+        if (has_field(p,type,field,"")) now = type + "(" + s.name + ", " + field + ": " + s.expr + ")";
+    } else if (s.part[0] == '[' && s.part.back() == ']' && map_type(type))
+        now = "put(" + s.name + ", " + trim(s.part.substr(1,s.part.size()-2)) + ", " + s.expr + ")";
+    if (now.empty()) return;
+    (void)u;
+    const Fix fix = statement_fix(s.line,"set " + s.name + " = " + now);
+    if (fix.line) fixes[s.line] = fix;
+}
 string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                      bool &returned, int depth, std::set<string> mutable_vars = {}) {
     string code, pad(depth * 4,' ');
@@ -1947,6 +2303,7 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
             return code;
         }
         try {
+            if (body[at].broken && body[at].kind == "set" && !body[at].part.empty()) suggest_set(body[at],env,u,p);
             if (body[at].broken || has_problem(body[at].line,body[at].line)) give_up(body[at].line);
             if (tries(body[at])) {
                 auto steps = expand_try(body[at],env,u,p);
@@ -1959,14 +2316,20 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
             p.used_types.insert(v.type);
             track_type(u,v.type,p);
             if (s.kind == "let" || s.kind == "var") {
-                if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
+                if (env.count(s.name)) fail(s.line,"duplicate value " + s.name,swapped(s.line,s.kind + " " + s.name,"set " + s.name,false));
                 env[s.name] = v.type;
                 if (s.kind == "var") mutable_vars.insert(s.name);
                 code += pad + ctype(v.type) + " v_" + s.name + " = " + v.code + ";\n";
             } else if (s.kind == "set") {
-                if (!mutable_vars.count(s.name)) fail(s.line,"cannot set immutable or unknown value " + s.name);
+                if (!mutable_vars.count(s.name)) {
+                    if (!env.count(s.name)) fail(s.line,s.name + " has no value yet, use let or var",swapped(s.line,"set " + s.name,"let " + s.name,false));
+                    const int first = binding(u.body,s.name,s.line);
+                    const Fix fix = first ? swapped(first,"let " + s.name,"var " + s.name) : Fix{};
+                    if (fix.line) fail_at(fix,s.name + " is changed below, so it must be a var",s.line);
+                    fail(s.line,s.name + " is an input or loop value and cannot be set, give a var another name");
+                }
                 if (env.at(s.name).empty()) give_up(s.line);
-                if (!compatible(v.type,env.at(s.name))) fail(s.line,"cannot assign " + v.type + " to " + env.at(s.name));
+                if (!compatible(v.type,env.at(s.name))) fail(s.line,"cannot assign " + v.type + " to " + env.at(s.name),expression.as_text({0,expression.tokens.size()-1},v.type,env.at(s.name)));
                 code += pad + "v_" + s.name + " = " + v.code + ";\n";
             } else if (s.kind == "do") {
                 if (!expression.effects) fail(s.line,"do needs a call that uses a capability, this expression has no effect");
@@ -1974,10 +2337,11 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 if (record != p.records.end())
                     for (const auto &field : record->second.fields)
                         if (field.first == "ok" && field.second == "Bool")
-                            fail(s.line,"do would ignore a possible failure, use do try to return it or let to check ok");
+                            fail(s.line,"do would ignore a possible failure, use do try to return it or let to check ok",
+                                 has_field(p,u.output,"ok","Bool") && has_field(p,u.output,"error","Text") ? swapped(s.line,"do " + s.expr,"do try " + s.expr) : Fix{});
                 code += pad + "(void)(" + v.code + ");\n";
             } else if (s.kind == "return") {
-                if (!compatible(v.type,u.output)) fail(s.line,"expected " + u.output + ", got " + v.type);
+                if (!compatible(v.type,u.output)) fail(s.line,"expected " + u.output + ", got " + v.type,expression.as_text({0,expression.tokens.size()-1},v.type,u.output));
                 if (v.again) {
                     // Start over instead of calling, so that the stack does not grow.
                     string values, copies;
@@ -1991,7 +2355,7 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 } else code += pad + "return " + v.code + ";\n";
                 returned = true;
             } else if (s.kind == "for") {
-                if (!list_type(v.type)) fail(s.line,map_type(v.type) ? "for requires a List, use keys(map)" : "for requires a List");
+                if (!list_type(v.type)) fail(s.line,map_type(v.type) ? "for requires a List, use keys(map)" : "for requires a List",map_type(v.type) ? swapped(s.line," in " + s.expr," in keys(" + s.expr + ")") : Fix{});
                 if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
                 string elem = element_type(v.type), id = std::to_string(p.temp_id++);
                 string collection = "g_tmp_list_" + id, index = "g_tmp_index_" + id;
@@ -2009,7 +2373,10 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 code += pad + "        " + ctype(elem) + " v_" + s.name + " = n_at_" + mangle(v.type) + "(" + collection + ", " + index + ");\n";
                 code += loop + pad + "    }\n" + pad + "}\n";
             } else {
-                if (v.type != "Bool") fail(s.line,"if requires Bool");
+                if (v.type != "Bool") {
+                    const string test = v.type == "Text" ? s.expr + " != \"\"" : v.type == "Int" ? s.expr + " != 0" : list_type(v.type) || map_type(v.type) ? "size(" + s.expr + ") > 0" : "";
+                    fail(s.line,"if requires Bool, got " + v.type,test.empty() ? Fix{} : swapped(s.line,"if " + s.expr,"if " + test,false));
+                }
                 bool a, b;
                 string yes = compile_block(s.yes,env,u,p,a,depth+1,mutable_vars);
                 string no = compile_block(s.no,env,u,p,b,depth+1,mutable_vars);
@@ -2027,7 +2394,7 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
             compile_block(body[at].no,env,u,p,b,depth+1,mutable_vars);
             if (s.kind == "return") returned = true;
             if (s.kind == "if") returned = a && b;
-            if ((s.kind == "let" || s.kind == "var") && !s.name.empty() && env.insert({s.name,""}).second && s.kind == "var") mutable_vars.insert(s.name);
+            if ((s.kind == "let" || s.kind == "var" || s.kind == "set") && !s.name.empty() && env.insert({s.name,""}).second && s.kind != "let") mutable_vars.insert(s.name);
         }
     }
     return code;
@@ -2087,6 +2454,12 @@ string external_code(const Unit &u, const string &signature) {
          + ") __asm__(\"" + u.code.symbol + "\");\n" + signature + " {\n    "
          + (u.code.kind == "void" ? call + "; return 1" : "return " + call) + ";\n}\n\n";
 }
+// The uses line with the capabilities that the unit needs, or nothing.
+Fix unused_capability(const Unit &u) {
+    Unit wanted;
+    for (const auto &name : u.uses) if (u.used.count(name)) wanted.uses.push_back(name);
+    return wanted.uses.empty() ? Fix{u.uses_line,{}} : statement_fix(u.uses_line,trim(uses_text(wanted)));
+}
 string compile(Program &p) {
     string declarations, bodies;
     bool external = false;
@@ -2118,6 +2491,7 @@ string compile(Program &p) {
         }
         string signature = ctype(u.output) + " u_" + name + "(" + params + ")";
         if (u.external) {
+            if (has_problem(u.line,u.end)) { u.failed = true; continue; }
             if (u.code.kind.empty() && (u.code.symbol == "json_nodes" || u.code.symbol == "json_places")) {
                 string type = element_type(u.code.symbol == "json_nodes" ? u.output : u.inputs[0].second);
                 vector<string> types;
@@ -2143,7 +2517,7 @@ string compile(Program &p) {
             }
             if (!returned) fail(u.line,name + " does not return on every path");
             for (const auto &capability : u.uses)
-                if (!u.used.count(capability)) fail(u.uses_line,name + " declares " + capability + " but calls nothing that uses it");
+                if (!u.used.count(capability)) fail(u.uses_line,name + " declares " + capability + " but calls nothing that uses it",unused_capability(u));
         } catch (const SourceError &e) {
             report(e);
             u.failed = true;
@@ -3128,7 +3502,11 @@ vector<Focus> find_focus(const Program &p, const string &name) {
     }
     return result;
 }
+#include "corrections.hpp"
 int main(int argc, char **argv) {
+    string path;
+    vector<string> also;
+    bool correct = false;
     try {
         if (argc < 2 || string(argv[1]) == "--help" || string(argv[1]) == "-h") {
             usage(); return argc < 2 ? 1 : 0;
@@ -3138,10 +3516,11 @@ int main(int argc, char **argv) {
         if (command != "check" && command != "context" && command != "run" && command != "build")
             throw Error("unknown command " + command);
         if (argc < 3) throw Error("missing file");
-        string path = argv[2], selected, entry = "Main", output, backend = "auto", allow;
+        path = argv[2];
+        string selected, entry = "Main", output, backend = "auto", allow;
         bool limited = false;
         bool deps = false, source = false, json = false, compact = false, incremental = false, edit = false, lines = false, long_form = false;
-        vector<string> values, also, wanted;
+        vector<string> values, wanted;
         for (int i = 3; i < argc; ++i) {
             string a = argv[i];
             auto next = [&]() -> string {
@@ -3149,6 +3528,7 @@ int main(int argc, char **argv) {
                 return argv[i];
             };
             if ((command == "check" || command == "build") && a == "--incremental") incremental = true;
+            else if (command == "check" && a == "--fix") correct = true;
             else if (command == "context" && a == "--unit") selected = next();
             else if (command == "context" && a == "--deps") deps = true;
             else if (command == "context" && a == "--source") source = true;
@@ -3263,6 +3643,17 @@ int main(int argc, char **argv) {
         } catch (const SourceError &) { throw; }
           catch (const ProblemsError &) { throw; }
           catch (const Error &e) { throw Error(path + ": " + e.what()); }
+    } catch (const ProblemsError &) {
+        try {
+            const Corrections corrections(path,also);
+            if (correct) corrections.apply();
+            const bool done = correct && corrections.left.empty();
+            (done ? std::cout : std::cerr) << corrections.text(correct) << (done ? "OK\n" : "");
+            return done ? 0 : 1;
+        } catch (const std::exception &e) {
+            std::cerr << "nave: " << e.what() << "\n";
+            return 1;
+        }
     } catch (const std::exception &e) {
         std::cerr << "nave: " << e.what() << "\n";
         return 1;

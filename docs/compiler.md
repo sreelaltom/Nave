@@ -19,14 +19,14 @@ An import that starts with `std/` is looked up beside the importing file first. 
 
 ```sh
 nave --version
-nave check FILE
+nave check FILE [--fix]
 nave run FILE [--entry NAME] [--backend auto|native|c] [--allow LIST] [VALUES...]
 nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--allow LIST]
 nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]
 nave context FILE NAME... [--source | --lines] [--also FILE] [--json]
 ```
 
-`check` parses and type-checks without building an executable. It reports every line with a mistake, up to 20, and `run` and `build` print the same messages. See [error messages](language.md#error-messages). `run` builds an executable, runs it and [keeps it for the next time](#stored-programs). `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
+`check` parses and type-checks without building an executable. It shows every line with a mistake, up to 20, and the corrected line where it can find one. `run` and `build` print the same. `--fix` writes the corrections into the files. See [error messages](language.md#error-messages). `run` builds an executable, runs it and [keeps it for the next time](#stored-programs). `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
 
 Int and Decimal arguments may have leading whitespace and a sign. Trailing characters and out-of-range values are rejected. Bool arguments must be exactly `true` or `false`. Both backends report `wrong number of arguments`, `invalid number` or `expected Bool` on standard error and exit with status 2.
 
@@ -48,11 +48,17 @@ nave build examples/order.nave --backend native -o order
 
 ## Implementation
 
-`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
+`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/corrections.hpp` finds the [corrections](#corrections) for mistakes. `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
 
 Direct executables report exhausted stack space as `nave: stack overflow` on standard error and exit with status 1. A signal handler installed at startup detects the fault, so calls carry no extra check. The available depth depends on the operating system's stack limit and the size of each call frame. A unit that directly returns a call to itself does not consume stack on either backend. The C backend does not provide the diagnostic, and the depth of its other recursion depends on the C compiler's optimizations.
 
 The optional Python reference in `nave/` covers the original v0.1 subset and does not implement v0.3. Other operating systems and architectures currently require the C backend. Direct executables do not require a C compiler, though the compiler itself is built with C++17.
+
+## Corrections
+
+Most places that find a mistake also propose new text for the line, such as `swapped(line, from, to)` in `src/main.cpp`. `src/corrections.hpp` then puts all proposals in place at once, in memory, and checks the whole program again. When a corrected line has another mistake, its proposal is added, and a line without one loses its correction. Mistakes that only appear now, such as a caller that needs a new `uses` line, join the list. A proposal that guesses, such as a similar name, is also dropped when its unit gets a new mistake without a correction. This repeats until nothing changes, at most 12 times. A program without mistakes is checked once as before.
+
+`tests/test_corrections.py` damages programs at random, puts the printed corrections into them and checks them again.
 
 ## Memory
 

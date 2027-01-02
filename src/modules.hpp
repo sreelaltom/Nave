@@ -6,7 +6,10 @@ struct Module {
     std::map<string,string> symbols;
     std::set<string> exports, failed_imports;
     bool loading = true;
+    int first_line = 0, import_line = 0; // The first line and the last import.
 };
+// Files with changes that are checked before anything is written, see corrections.hpp.
+std::map<string,string> changed_files;
 // The standard library that came with the compiler, or an empty path.
 fs::path library_dir;
 bool valid_utf8(const string &text) {
@@ -88,10 +91,12 @@ struct Modules {
         std::ifstream file(path,std::ios::binary);
         if (!file) throw Error("cannot read module " + message_path(path));
         std::stringstream input;
-        input << file.rdbuf();
+        auto changed = changed_files.find(key);
+        if (changed != changed_files.end()) input << changed->second;
+        else input << file.rdbuf();
         size_t id = files.size();
         by_path[key] = id;
-        files.push_back({path,display_name_of(path),input.str(),{},{},{},{},true});
+        files.push_back({path,display_name_of(path),input.str(),{},{},{},{},true,0,0});
         struct Import { string alias, target; int line; };
         vector<Import> imports;
         string raw;
@@ -102,12 +107,15 @@ struct Modules {
             if (!raw.empty() && raw.back() == '\r') raw.pop_back();
             if (!local && raw.rfind("\xef\xbb\xbf",0) == 0) raw.erase(0,3); // A byte order mark.
             source.push_back(raw);
+            read_lines.push_back(raw);
             owners.push_back(id);
-            locations.push_back({shown_path,++local});
+            locations.push_back({shown_path,++local,key});
             int line = static_cast<int>(source.size());
             if (!valid_utf8(raw)) report(line,"this line is not valid UTF-8, save the file as UTF-8");
             string clean = trim(strip_comment(raw));
+            if (local == 1) files[id].first_line = line;
             if (clean.rfind("import ",0) == 0) {
+                files[id].import_line = line;
                 if (declared) report(line,"imports must precede declarations");
                 string rest = trim(clean.substr(7));
                 if (rest.empty() || rest[0] != '"') { report(line,"expected import \"file\" as name"); continue; }
@@ -135,6 +143,7 @@ struct Modules {
                 if (!identifier(name) || reserved.count(name) || name.rfind("__nave_m",0) == 0) {
                     bool contract = clean.rfind("unit ",0) == 0 && name.find('(') != string::npos;
                     report(line,contract ? "write only the name here, then a line for each input and one for out" : "invalid declaration name " + name);
+                    if (contract && !fixes.count(line)) { Fix fix = signature_fix(line); if (fix.line) fixes[line] = fix; }
                     continue;
                 }
                 if (files[id].symbols.count(name)) { report(line,"duplicate name " + name); continue; }
@@ -157,6 +166,33 @@ struct Modules {
         files[id].loading = false;
         return id;
     }
+    // A name for an import of a library file that no value in the file has.
+    string free_alias(size_t id, const string &name) const {
+        for (size_t i=0; i<source.size(); ++i) {
+            if (owners[i] != id) continue;
+            const string text = trim(source[i]);
+            for (const char *word : {"let ","var ","for ",""}) {
+                const string start = word + name;
+                if (text.rfind(start,0) != 0) continue;
+                const string rest = trim(text.substr(start.size()));
+                if (*word ? text.size() > start.size() && !ident_char(text[start.size()]) : rest[0] == ':') return "std_" + name;
+            }
+        }
+        return name;
+    }
+    // Ask for an import when a name is used like a module and there is such a file.
+    void need_import(size_t id, const string &name, int line) const {
+        const Module &file = files[id];
+        std::error_code error;
+        string target;
+        const string library = name.rfind("std_",0) == 0 ? name.substr(4) : name;
+        if (!library_dir.empty() && fs::exists(library_dir / (library + ".nave"),error)) target = "std/" + library + ".nave";
+        else if (fs::exists(file.path.parent_path() / (name + ".nave"),error)) target = name + ".nave";
+        if (target.empty() || file.imports.count(name) || file.failed_imports.count(name) || !file.first_line) return;
+        const string import = "import \"" + target + "\" as " + name;
+        const int at = file.import_line ? file.import_line : file.first_line;
+        fail_at(inserted(at,import,!file.import_line),name + " is not imported, add " + import,line);
+    }
     string resolve(size_t id, const string &name, int line) const {
         if (name.rfind("__nave_m",0) == 0) fail(line,"reserved module name " + name);
         auto dot = name.find('.');
@@ -164,9 +200,16 @@ struct Modules {
             string alias = name.substr(0,dot), member = name.substr(dot+1);
             auto it = files[id].imports.find(alias);
             if (files[id].failed_imports.count(alias)) give_up(line);
-            if (it == files[id].imports.end()) fail(line,"unknown import " + alias);
+            if (it == files[id].imports.end()) {
+                need_import(id,alias,line);
+                fail(line,"unknown import " + alias);
+            }
             const Module &target = files[it->second];
-            if (!target.exports.count(member)) fail(line,"module " + alias + " does not export " + member);
+            if (!target.exports.count(member)) {
+                string near = closest(member,{target.exports.begin(),target.exports.end()});
+                fail(line,with_hint("module " + alias + " does not export " + member,near.empty() ? "" : "use " + alias + "." + near),
+                     near.empty() ? Fix{} : swapped(line,name,alias + "." + near,false));
+            }
             return target.symbols.at(member);
         }
         auto it = files[id].symbols.find(name);
