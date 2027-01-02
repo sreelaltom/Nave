@@ -36,11 +36,12 @@ end
 
 ## Rules
 
-- Types: `Int` (64-bit, wraps), `Decimal` (binary float), `Bool` (`true`, `false`), `Text`, `List[T]`, records. No null, generics, lambdas, methods or classes.
+- Types: `Int` (64-bit, wraps), `Decimal` (binary float), `Bool` (`true`, `false`), `Text`, `List[T]`, `Map[Int, T]`, `Map[Text, T]`, records. No null, own generics, lambdas, methods or classes.
 - `let` is immutable. `var` is changed with `set`. Types are inferred. A name cannot be declared again while it is in scope, including as a loop variable. Separate blocks and loop passes can reuse names.
 - Declarations can be in any order.
 - Arguments can be named, in any order: `Item(price: 4, name: "Jam")`. Unnamed ones come first: `Item("Jam", price: 4)`. Name them when neighbours share a type. Swapped names such as `Size(height, width)` are an error.
-- A record can have a field that is a list of its own type, for trees.
+- A record can have a list or map of its own type as a field, for trees.
+- Maps are values too: `var m = Map[Text, Int]("a": 1)`, then `set m = put(m, "b", 2)`. Keys keep the order they were added in. There is no `in`, method or `m[key] = x`.
 - Records and list elements cannot be modified. Copy a record with changes: `Item(item, price: 5)`.
 - Reserved names: the keywords and types shown here, plus `try`, `fail`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.
 - Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.
@@ -71,8 +72,11 @@ let name = try http.QueryOf(request, "name") else Missing()   # Maybe records (p
 
 | Call | Result |
 | --- | --- |
-| `size(x)` | Length of a list, or code points in a Text |
+| `size(x)` | Length of a list or map, or code points in a Text |
 | `append(list, value)` | New list with the value added |
+| `map[key]`, `get(map, key, fallback)` | The value. Without a fallback, a missing key stops the program |
+| `put(map, key, value)`, `remove(map, key)` | New map |
+| `has(map, key)`, `keys(map)` | `Bool`, and the list of keys for a loop |
 | `splitText(text, separator)` | `List[Text]`, keeping empty pieces. `""` gives one empty piece. An empty separator gives characters |
 | `joinText(list, separator)` | `Text` |
 | `toText(value)`, `toText(number, places)` | `Text`. Places are rounded, not cut off |

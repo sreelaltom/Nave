@@ -543,6 +543,151 @@ static const char *n_join(n_ops *r, const char *const *pieces, long long count, 
     *out = 0;
     return text;
 }
+// A map is a version of a table that only grows, as a list is a length of its buffer.
+// Each change adds an entry that hides the one before it with the same key. Entries
+// from version on belong to newer maps. A full table, or a change to an older map,
+// copies what is visible. Keys keep the order in which they were first added.
+enum { N_TEXT_KEYS = 1 };  // A kind of map.
+#define N_REMOVED 0x80000000u
+typedef struct {
+    long long used, capacity;
+    size_t size;                // Bytes of a value. Keys and then values follow.
+    uint64_t *hashes;           // Start of a second buffer, without pointers.
+    uint32_t *older, *first;    // Previous entry of the key plus one. Entry that set its place.
+    uint32_t *slots, mask;      // Newest entry of each key plus one, by hash.
+} n_table;
+typedef struct { long long length, version; n_table *table; } n_map;
+static inline long long *n_map_keys(const n_table *t) { return (long long *)(void *)(uintptr_t)(t + 1); }
+static inline char *n_map_value(const n_table *t, long long entry) {
+    return (char *)(n_map_keys(t) + t->capacity) + (size_t)entry * t->size;
+}
+static inline uint64_t n_mix(uint64_t a, uint64_t b) {
+    unsigned __int128 product = (unsigned __int128)a * b;
+    return (uint64_t)product ^ (uint64_t)(product >> 64);
+}
+// The start differs in each run, so that input cannot be chosen to make keys collide.
+static uint64_t n_hash(n_ops *r, long long key, int text) {
+#ifdef N_PLAIN
+    uint64_t hash = (uint64_t)(uintptr_t)r * 0x9e3779b97f4a7c15ull;
+#else
+    uint64_t hash = (uint64_t)(uintptr_t)r->heap->base * 0x9e3779b97f4a7c15ull;
+#endif
+    if (!text) return n_mix((uint64_t)key ^ 0xa0761d6478bd642full, hash ^ 0xe7037ed1a0b428dbull);
+    const char *s = (const char *)(uintptr_t)key;
+    size_t size = N_C(strlen)(s), at = 0;
+    for (uint64_t part; size - at >= 8; at += 8) {
+        __builtin_memcpy(&part, s + at, 8);
+        hash = n_mix(part ^ 0xa0761d6478bd642full, hash ^ 0xe7037ed1a0b428dbull);
+    }
+    uint64_t rest = size;
+    for (; at < size; ++at) rest = rest << 8 | (unsigned char)s[at];
+    return n_mix(rest ^ 0x8ebc6af09c88c6e3ull, hash ^ 0x589965cc75374cc3ull);
+}
+static int n_equal(const char *a, const char *b) {
+    while (*a && *a == *b) { ++a; ++b; }
+    return *a == *b;
+}
+// The slot of a key, or the empty slot where it belongs.
+static inline uint32_t n_map_slot(const n_table *t, long long key, uint64_t hash, int text) {
+    for (uint32_t at = (uint32_t)hash & t->mask;; at = (at + 1) & t->mask) {
+        uint32_t entry = t->slots[at];
+        if (!entry) return at;
+        if (t->hashes[entry - 1] != hash) continue;
+        long long other = n_map_keys(t)[entry - 1];
+        if (other == key || (text && n_equal((const char *)(uintptr_t)other, (const char *)(uintptr_t)key))) return at;
+    }
+}
+// The entry of a key that a map shows, or -1.
+static long long n_map_entry(const n_map *m, long long key, uint64_t hash, int text) {
+    const n_table *t = m->table;
+    if (!t) return -1;
+    long long entry = (long long)t->slots[n_map_slot(t, key, hash, text)] - 1;
+    while (entry >= m->version) entry = (long long)(t->older[entry] & ~N_REMOVED) - 1;
+    return entry < 0 || t->older[entry] & N_REMOVED ? -1 : entry;
+}
+static const void *n_map_find(n_ops *r, n_map m, long long key, int kind) {
+    if (!m.length) return NULL;
+    long long entry = n_map_entry(&m, key, n_hash(r, key, kind & N_TEXT_KEYS), kind & N_TEXT_KEYS);
+    N_SEEN(m.table);
+    return entry < 0 ? NULL : n_map_value(m.table, entry);
+}
+// The entry with the value of the key whose place is at, or -1 if at is not such a place.
+static long long n_map_place(const n_map *m, long long at, int text) {
+    const n_table *t = m->table;
+    if (t->first[at] != (uint32_t)at) return -1;
+    long long entry = n_map_entry(m, n_map_keys(t)[at], t->hashes[at], text);
+    return entry >= 0 && t->first[entry] == (uint32_t)at ? entry : -1;
+}
+static void n_map_write(n_ops *r, n_table *t, long long key, uint64_t hash, const void *value, int text) {
+    (void)r;
+    uint32_t slot = n_map_slot(t, key, hash, text), older = t->slots[slot], entry = (uint32_t)t->used++;
+    n_map_keys(t)[entry] = key;
+    if (value) N_C(memcpy)(n_map_value(t, entry), value, t->size);
+    t->hashes[entry] = hash;
+    t->first[entry] = older && !(t->older[older - 1] & N_REMOVED) ? t->first[older - 1] : entry;
+    t->older[entry] = older | (value ? 0 : N_REMOVED);
+    t->slots[slot] = entry + 1;
+}
+static void n_zero(void *data, size_t size) { for (uint64_t *p = (uint64_t *)data, *end = p + size / 8; p < end; ++p) *p = 0; }
+N_SLOW static n_table *n_map_copy(n_ops *r, const n_map *m, size_t value, int kind) {
+    long long capacity = m->length * 2 + 8;
+    uint32_t slots = 16;
+    if (capacity >= 0x40000000) n_stop(r, "allocation failed");
+    while (slots < capacity + capacity / 2) slots *= 2;
+    size_t size = sizeof(n_table) + (size_t)capacity * 8 + (((size_t)capacity * value + 7) & ~(size_t)7);
+    n_table *t = (n_table *)n_take(r, size, 0);
+    n_zero(t, size);  // Old contents would keep other values alive.
+    size_t side = (size_t)capacity * 16 + (size_t)slots * 4;
+    uint64_t *hashes = (uint64_t *)n_take(r, side, 1);
+    n_zero(hashes, side);
+    t->capacity = capacity;
+    t->size = value;
+    t->hashes = hashes;
+    t->older = (uint32_t *)(void *)(hashes + capacity);
+    t->first = t->older + capacity;
+    t->slots = t->first + capacity;
+    t->mask = slots - 1;
+    const n_table *from = m->table;
+    if (from) for (long long i = 0; i < m->version; ++i) {
+        long long entry = n_map_place(m, i, kind & N_TEXT_KEYS);
+        if (entry >= 0) n_map_write(r, t, n_map_keys(from)[i], from->hashes[i], n_map_value(from, entry), kind & N_TEXT_KEYS);
+    }
+    N_SEEN(from);
+    return t;
+}
+// The map with a key set to a value, or removed when value is NULL.
+static n_map n_map_change(n_ops *r, n_map m, long long key, const void *value, size_t size, int kind) {
+    int text = kind & N_TEXT_KEYS;
+    uint64_t hash = n_hash(r, key, text);
+    int present = n_map_entry(&m, key, hash, text) >= 0;
+    if (!value && !present) return m;
+    if (!m.table || m.table->used != m.version || m.version == m.table->capacity) m.table = n_map_copy(r, &m, size, kind);
+    n_map_write(r, m.table, key, hash, value, text);
+    m.version = m.table->used;
+    m.length += (value != NULL) - present;
+    N_SEEN(key);
+    return m;
+}
+// The keys of a map, or its values when they take eight bytes, in an element buffer.
+static long long *n_map_list(n_ops *r, n_map m, int kind, int values) {
+    if (!m.length) return NULL;
+    long long *data = (long long *)n_list_alloc(r, m.length, m.length, 8, !values && !(kind & N_TEXT_KEYS)), count = 0;
+    n_zero(data, (size_t)m.length * 8);
+    for (long long i = 0; i < m.version; ++i) {
+        long long entry = n_map_place(&m, i, kind & N_TEXT_KEYS);
+        if (entry >= 0) data[count++] = values ? *(long long *)(void *)n_map_value(m.table, entry) : n_map_keys(m.table)[i];
+    }
+    N_SEEN(m.table);
+    return data;
+}
+static void n_map_missing(n_ops *r, long long key, int kind, const char *location) {
+    char message[512];
+    if (kind & N_TEXT_KEYS) N_C(snprintf)(message, sizeof(message), "nave:%s: the map has no key \"%.200s\"\n", location, (const char *)(uintptr_t)key);
+    else N_C(snprintf)(message, sizeof(message), "nave:%s: the map has no key %lld\n", location, key);
+    N_C(fflush)(NULL);
+    N_C(fwrite)(message, 1, N_C(strlen)(message), N_STREAM(stderr));
+    N_C(exit)(1);
+}
 #ifdef N_TABLE
 // Entry points for the direct backend, where every element takes eight bytes
 // and a list is a pointer to its length and its first element.
@@ -581,6 +726,30 @@ static inline n_list *n_append(n_ops *r, n_list *list, long long value, int plai
 N_OP(n_list *) n_op_append(n_ops *r, n_list *list, long long value) { return n_append(r, list, value, 0); }
 // For elements that are not pointers, which need not be searched.
 N_OP(n_list *) n_op_append_number(n_ops *r, n_list *list, long long value) { return n_append(r, list, value, 1); }
+N_OP(n_map *) n_op_map_new(n_ops *r) {
+    n_map *m = (n_map *)n_take(r, sizeof(*m), 0);
+    n_zero(m, sizeof(*m));
+    return m;
+}
+static n_map *n_new_map(n_ops *r, n_map value) {
+    n_map *m = (n_map *)n_take(r, sizeof(*m), 0);
+    *m = value;
+    return m;
+}
+N_OP(n_map *) n_op_map_put(n_ops *r, n_map *m, long long key, long long value, int kind) {
+    return n_new_map(r, n_map_change(r, *m, key, &value, 8, kind));
+}
+N_OP(n_map *) n_op_map_remove(n_ops *r, n_map *m, long long key, int kind) {
+    return n_new_map(r, n_map_change(r, *m, key, NULL, 8, kind));
+}
+N_OP(const void *) n_op_map_find(n_ops *r, n_map *m, long long key, int kind) { return n_map_find(r, *m, key, kind); }
+N_OP(long long) n_op_map_at(n_ops *r, n_map *m, long long key, int kind, const char *location) {
+    const void *value = n_map_find(r, *m, key, kind);
+    if (!value) { n_map_missing(r, key, kind, location); return 0; }
+    return *(const long long *)value;
+}
+N_OP(n_list *) n_op_map_keys(n_ops *r, n_map *m, int kind) { return n_new_list(r, m->length, n_map_list(r, *m, kind, 0)); }
+N_OP(n_list *) n_op_map_values(n_ops *r, n_map *m, int kind) { return n_new_list(r, m->length, n_map_list(r, *m, kind, 1)); }
 #endif
 )NAVE";
 }

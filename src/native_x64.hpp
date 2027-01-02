@@ -287,6 +287,29 @@ struct X64 {
                 push();
             } else if (op.kind == "concat") {
                 b({0x5e,0x5f}); call("runtime:concat"); push();
+            } else if (op.kind == "map-new") {
+                call("runtime:map_new"); push();
+            } else if (op.kind == "map-keys") {
+                b({0x5f,0xbe}); number(std::stoull(op.arg),4); call("runtime:map_keys"); push();
+            } else if (op.kind == "map-put") {
+                b({0x59,0x5e,0x5f,0x48,0x89,0xca,0xb9}); number(std::stoull(op.arg),4); // value in RDX, kind in RCX
+                call("runtime:map_put"); push();
+            } else if (op.kind == "map-remove" || op.kind == "map-has") {
+                b({0x5e,0x5f,0xba}); number(std::stoull(op.arg),4);
+                call(op.kind == "map-has" ? "runtime:map_find" : "runtime:map_remove");
+                if (op.kind == "map-has") b({0x48,0x85,0xc0,0x0f,0x95,0xc0,0x0f,0xb6,0xc0});
+                push();
+            } else if (op.kind == "map-at") {
+                text_address(source_location(static_cast<int>(op.count))); b({0x48,0x89,0xc1});
+                b({0x5e,0x5f,0xba}); number(std::stoull(op.arg),4);
+                call("runtime:map_at"); push();
+            } else if (op.kind == "map-get") {
+                // The fallback stays on the stack during the search.
+                b({0x48,0x8b,0x7c,0x24,16,0x48,0x8b,0x74,0x24,8,0xba}); number(std::stoull(op.arg),4);
+                call("runtime:map_find");
+                string missing = fresh();
+                b({0x59,0x5a,0x5a,0x48,0x85,0xc0,0x48,0x0f,0x44,0xc1}); condition(0x84,missing); // the fallback if nothing was found
+                b({0x48,0x8b,0x00}); label(missing); push();
             } else if (op.kind == "join-text") {
                 b({0x5e,0x5f}); call("runtime:join_text"); push();
             } else if (op.kind.size() > 4 && op.kind.rfind("text",0) == 0 && string("=!<>").find(op.kind[4]) != string::npos) {

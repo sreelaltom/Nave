@@ -10,6 +10,7 @@ Programs followed by an output block are run by the test suite, which checks the
 - [Numbers](#numbers)
 - [Text](#text)
 - [Lists](#lists)
+- [Maps](#maps)
 - [Records](#records)
 - [Named arguments](#named-arguments)
 - [Local values](#local-values)
@@ -72,6 +73,7 @@ The entry unit is `Main` unless `--entry` names another. Its inputs come from th
 | `Bool` | Truth value | `true`, `false` |
 | `Text` | UTF-8 text | `"Hello"` |
 | `List[T]` | Ordered values of type `T` | `[1, 2, 3]` |
+| `Map[Key, T]` | Values of type `T` by Int or Text key | `Map[Text, Int]("a": 1)` |
 | Record name | Named fields | `User("Alex", 24)` |
 
 Types are checked before the program runs. An `Int` becomes a `Decimal` where a Decimal is expected. No other conversion is automatic. There is no null value. Use `MaybeInt` or `MaybeText` from [std.core](standard-library.md#core) for a value that may be absent.
@@ -186,6 +188,67 @@ end
 
 Indexes start at zero. An index outside the list stops the program. Lists cannot be modified in place. `append(list, value)` returns a list with one more element and leaves the original unchanged. Repeatedly appending to the newest list is efficient because lists share storage. Appending to an older list copies it. Lists cannot be compared with `==`.
 
+## Maps
+
+A map holds values by key. `Map[Text, Int]` has Text keys and Int values. Keys are Int or Text, and values have any type.
+
+```nave
+unit CountWords
+    words: List[Text]
+    out Map[Text, Int]
+    var counts = Map[Text, Int]()
+    for word in words
+        set counts = put(counts, word, get(counts, word, 0) + 1)
+    end
+    => counts
+end
+
+unit Main
+    out Text
+    let counts = CountWords(splitText("tea jam tea", " "))
+    var lines = List[Text]()
+    for word in keys(counts)
+        set lines = append(lines, word + " " + toText(counts[word]))
+    end
+    => joinText(lines, ", ")
+end
+```
+
+```output
+tea 2, jam 1
+```
+
+`Map[Text, Int]()` is empty, and `Map[Text, Int]("a": 1, "b": 2)` starts with entries. The types are always written.
+
+| Operation | Result |
+| --- | --- |
+| `map[key]` | The value. A key that is not in the map stops the program with a message that names the key |
+| `get(map, key, fallback)` | The value, or the fallback, which is always evaluated |
+| `has(map, key)` | Whether the key is in the map |
+| `put(map, key, value)` | A map with this entry added or replaced |
+| `remove(map, key)` | A map without this key. The same map if it is not there |
+| `keys(map)` | The list of keys |
+| `size(map)` | The number of entries |
+
+Like other values, a map does not change. `put` and `remove` return a new map, and the original keeps its entries.
+
+```nave
+unit Main
+    out List[Map[Text, Int]]
+    let first = Map[Text, Int]("a": 1, "b": 2)
+    let second = put(remove(first, "a"), "c", 3)
+    => [first, second]
+end
+```
+
+```output
+[{a: 1, b: 2}, {b: 2, c: 3}]
+```
+
+Keys keep the order in which they were first added. Replacing a value does not move its key. A key that is removed and added again goes to the end. Use `SortText(keys(map))` from [std.collections](standard-library.md#collections) for another order.
+
+Finding a key takes about the same time in a map of any size. Changing the newest map is fast, because it shares storage with the one before. Changing an older map copies it, as with lists, so avoid changing the same large map again and again in different ways. Maps cannot be compared with `==`, and `for` needs `keys(map)`. Names such as `get` and `keys` are not reserved. A unit of the program with such a name is called instead.
+
 ## Records
 
 ```nave
@@ -218,7 +281,7 @@ end
 
 Create a record by calling its name with all fields, in order or [by name](#named-arguments). Read a field with `value.field`, which can be chained as in `user.address.city`. Fields cannot be changed, so [copy the record](#copying-a-record-with-changes) instead. Records cannot be compared with `==`.
 
-A record can hold a list of its own type, which makes trees. The lists may be empty, so a smallest value exists. A record cannot contain itself directly or through a field of another record.
+A record can hold a list or map of its own type, which makes trees. These may be empty, so a smallest value exists. A record cannot contain itself directly or through a field of another record.
 
 ```nave
 record Folder
@@ -284,7 +347,7 @@ A record can also be made from a [database row](standard-library.md#rows-as-reco
 
 ### Records as JSON
 
-`toJson(value)` writes a value as JSON. A record becomes an object with its fields in order, and a list an array. With names, `toJson` writes an object without a record.
+`toJson(value)` writes a value as JSON. A record becomes an object with its fields in order, a list an array, and a map an object with its keys in order. Int keys are written as texts. With names, `toJson` writes an object without a record.
 
 ```nave
 import "std/core.nave" as core
@@ -677,7 +740,7 @@ The compiler prints one line, `file:line: message`, for every line with a mistak
 | `let x = Main(a: 1)` | `Main has no input a: Main() out Int` |
 | `let x = Main(1)` | `Main expects 0 inputs, got 1: Main() out Int` |
 | `let x = "Total: " + 5` | `expected numeric operands or Text + Text, got Text and Int, use toText for a number` |
-| `let x = size(5)` | `size requires Text or List` |
+| `let x = size(5)` | `size requires Text, List or Map` |
 | `let x = [1, "a"]` | `list expects Int, got Text` |
 | `let x = []` | `empty list needs a type, such as List[Int]()` |
 | `let x = 1.5 % 2` | `% requires Int operands` |
@@ -723,4 +786,4 @@ Running out of stack prints `nave: stack overflow` on the direct Linux backend. 
 
 ## Reserved names
 
-`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `try`, `fail`, `for`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.
+`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `try`, `fail`, `for`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `Map`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.

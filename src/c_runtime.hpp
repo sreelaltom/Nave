@@ -46,7 +46,7 @@ struct TypeEmitter {
     // Whether values of a type can refer to allocated memory.
     bool allocated(const string &t) const {
         if (primitive(t)) return t == "Text";
-        if (list_type(t)) return true;
+        if (list_type(t) || map_type(t)) return true;
         for (const auto &field : p.records.at(t).fields) if (allocated(field.second)) return true;
         return false;
     }
@@ -64,6 +64,36 @@ struct TypeEmitter {
         if (primitive(t) || done.count(t)) return;
         string &code = functions;
         done.insert(t);
+        if (map_type(t)) {
+            // Every map has the type n_map. These functions know the type of its values.
+            emit(value_type(t));
+            emit("List[" + key_type(t) + "]");
+            const string tag = mangle(t), value = ctype(value_type(t)), kind = key_type(t) == "Text" ? "N_TEXT_KEYS" : "0";
+            names += "static void n_print_" + tag + "(n_map x);\n";
+            code += "static n_map n_put_" + tag + "(n_map m, long long key, " + value + " value) {\n";
+            code += "    return n_map_change(&n_runtime, m, key, &value, sizeof(value), " + kind + ");\n}\n";
+            code += "static n_map n_remove_" + tag + "(n_map m, long long key) {\n";
+            code += "    return n_map_change(&n_runtime, m, key, NULL, sizeof(" + value + "), " + kind + ");\n}\n";
+            code += "static int n_has_" + tag + "(n_map m, long long key) { return n_map_find(&n_runtime, m, key, " + kind + ") != NULL; }\n";
+            code += "static " + value + " n_get_" + tag + "(n_map m, long long key, " + value + " otherwise) {\n";
+            code += "    const void *found = n_map_find(&n_runtime, m, key, " + kind + ");\n";
+            code += "    return found ? *(const " + value + " *)found : otherwise;\n}\n";
+            code += "static " + value + " n_at_" + tag + "(n_map m, long long key, const char *location) {\n";
+            code += "    const void *found = n_map_find(&n_runtime, m, key, " + kind + ");\n";
+            code += "    if (!found) n_map_missing(&n_runtime, key, " + kind + ", location);\n";
+            code += "    return *(const " + value + " *)found;\n}\n";
+            const string keys = ctype("List[" + key_type(t) + "]");
+            code += "static " + keys + " n_keys_" + tag + "(n_map m) {\n";
+            code += "    " + keys + " r; r.len = m.length; r.data = (void *)n_map_list(&n_runtime, m, " + kind + ", 0); return r;\n}\n";
+            code += "static void n_print_" + tag + "(n_map x) {\n    int more = 0; putchar('{');\n";
+            code += "    for (long long i = 0; i < x.version; ++i) {\n";
+            code += "        long long entry = n_map_place(&x, i, " + kind + "); if (entry < 0) continue;\n";
+            code += "        if (more++) fputs(\", \",stdout);\n";
+            code += "        n_print_p_" + key_type(t) + "((" + ctype(key_type(t)) + ")n_map_keys(x.table)[i]); fputs(\": \",stdout);\n";
+            code += "        n_print_" + mangle(value_type(t)) + "(*(" + value + " *)(void *)n_map_value(x.table, entry));\n";
+            code += "    }\n    putchar('}');\n}\n";
+            return;
+        }
         names += "typedef struct s_" + ctype(t) + " " + ctype(t) + ";\nstatic void n_print_" + mangle(t) + "(" + ctype(t) + " x);\n";
         if (list_type(t)) {
             string elem = element_type(t);
