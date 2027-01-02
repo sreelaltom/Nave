@@ -6,7 +6,17 @@ Every program on this page is compiled and run by the test suite, and its output
 
 ## Install
 
-You need a C++17 compiler and Make on Linux or macOS. From the repository root, run
+You need Git, a C++17 compiler and Make. On Ubuntu and Debian, install them and get the source with
+
+```sh
+sudo apt install git g++ make
+git clone https://github.com/sreelaltom/Nave.git
+cd Nave
+```
+
+On macOS, `xcode-select --install` provides all three. Nave is developed and tested on Linux with x86-64 processors. macOS uses the [C backend](compiler.md#backends) and has not been tested.
+
+From the repository root, run
 
 ```sh
 make
@@ -14,9 +24,13 @@ export PATH="$PWD/build:$PATH"
 nave --help
 ```
 
+The last line prints the commands. `export` only holds for the terminal in which you typed it.
+
 To install Nave for all users instead, run `sudo make install`. It copies the compiler to `/usr/local/bin` and the standard library to `/usr/local/lib/nave`. `PREFIX` chooses another place, as in `make install PREFIX="$HOME/.local"`.
 
-You can save the programs below in any folder. Imports such as `"std/text.nave"` find the library that came with the compiler.
+You can save the programs below in any folder. Imports such as `"std/text.nave"` find the library that came with the compiler. Any text editor works, and there is no editor plugin yet.
+
+If a step fails, see [Help](help.md#installing). To get a newer version later, run `git pull` and `make` again.
 
 ## First program
 
@@ -357,6 +371,8 @@ Programs cannot open windows or start other programs, unless they call a C libra
 
 ## Next steps
 
+- [Build a backend](backend.md) continues with a server, a database and logins.
+- [Help](help.md) compares Nave with languages you may know.
 - The [language reference](language.md) describes every feature.
 - The [standard library](standard-library.md) lists every unit with an example.
 - The [HTTP library](standard-library.md#http) shows how to write a server, and [examples/backend](../examples/backend) is a complete one with a database.

@@ -391,9 +391,93 @@ def main(limit):
     return best
 print(main(300000))
 """),
+    "trees: build and count 40 trees of 131,071": ("""
+record Node
+    children: List[Node]
+end
+unit Build
+    depth: Int
+    out Node
+    if depth == 0
+        => Node([])
+    end
+    => Node([Build(depth - 1), Build(depth - 1)])
+end
+unit Count
+    node: Node
+    out Int
+    var total = 1
+    for child in node.children
+        set total = total + Count(child)
+    end
+    => total
+end
+unit Main
+    out Int
+    var total = 0
+    for i in collections.RangeInt(0, 40)
+        set total = total + Count(Build(16))
+    end
+    => total
+end
+""", """
+class Node:
+    def __init__(self, children):
+        self.children = children
+def build(depth):
+    if depth == 0:
+        return Node([])
+    return Node([build(depth - 1), build(depth - 1)])
+def count(node):
+    return 1 + sum(count(child) for child in node.children)
+print(sum(count(build(16)) for _ in range(40)))
+"""),
+    "short: make and drop 3 million texts": ("""
+unit Main
+    out Int
+    var total = 0
+    for i in collections.RangeInt(0, 3000000)
+        let label = "item " + toText(i) + ": " + toText(i * 7)
+        set total = total + size(label)
+    end
+    => total
+end
+""", """
+def main():
+    total = 0
+    for i in range(3000000):
+        label = f"item {i}: {i * 7}"
+        total += len(label)
+    return total
+print(main())
+"""),
+    "hold: keep 5 million numbers": ("""
+unit Main
+    out Int
+    var numbers = List[Int]()
+    for i in collections.RangeInt(0, 5000000)
+        set numbers = append(numbers, i * 3 % 1000003)
+    end
+    var total = 0
+    for number in numbers
+        set total = total + number
+    end
+    => total + numbers[4000000]
+end
+""", """
+def main():
+    numbers = []
+    for i in range(5000000):
+        numbers.append(i * 3 % 1000003)
+    total = 0
+    for number in numbers:
+        total += number
+    return total + numbers[4000000]
+print(main())
+"""),
 }
 # The name of the program of each task in the speed_ folders, in order.
-NAMES = ["calls", "numbers", "decimals", "primes", "lists", "records", "sorting", "text", "words", "squares", "write", "read", "steps"]
+NAMES = ["calls", "numbers", "decimals", "primes", "lists", "records", "sorting", "text", "words", "squares", "write", "read", "steps", "trees", "short", "hold"]
 EMPTY = {
     "nave": "\nunit Main\n    out Int\n    => 1\nend\n",
     "py": "print(1)\n",
@@ -493,6 +577,7 @@ def main():
                     if (title, language) in times} for title in titles}
     others = {"start of an empty program, ms": {language: round(times["empty", language], 1) for language in languages},
               "build of an empty program, ms": {language: round(builds["empty", language], 1) for language in languages if ("empty", language) in builds},
+              "memory of an empty program, MB": {language: memory["empty", language] for language in languages if ("empty", language) in memory},
               "build of a task, median, ms": {language: round(statistics.median(builds[title, language] for title in titles if (title, language) in builds), 1)
                                               for language in languages if any((title, language) in builds for title in titles)}}
     used = {title: {language: memory[title, language] for language in languages if (title, language) in memory} for title in titles}

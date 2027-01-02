@@ -30,6 +30,8 @@ On Windows, a compatible C++ compiler can build the bootstrap directly with `c++
 - [Language reference](docs/language.md) describes every feature with examples.
 - [Standard library](docs/standard-library.md) lists every library unit with an example.
 - [Interoperability](docs/interoperability.md) explains how programs reach files, the console, the network and C libraries.
+- [Build a backend](docs/backend.md) makes a server with users and a database, and puts it on the internet.
+- [Help](docs/help.md) answers common questions and compares Nave with other languages.
 - [Documentation index](docs/README.md) also covers the grammar, compiler and AI guides.
 
 The test suite runs the examples in the first three documents. Update these documents alongside language changes.
@@ -166,7 +168,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap and is not self-hosted yet. A [compiler in Nave](docs/compiler.md#the-compiler-in-nave) has its first part, the parser. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project. In a [comparison of thirteen small tasks](benchmarks/README.md#speed-of-common-tasks) on one machine, Nave took a fourteenth to a fiftieth of Python's time on calls, loops, numbers, lists, records and sorting, and a quarter to a sixth on texts, maps and JSON. Recursive calls, matrices and very short loops take 2 to 3 times as long as in C. The same tasks in [C++, Go, Rust and Java](benchmarks/README.md#other-languages) give a similar picture: Nave is fastest on sorting, texts and maps and builds fastest, but Go and Rust programs are about a quarter shorter.
+The compiler is a C++ bootstrap and is not self-hosted yet. A [compiler in Nave](docs/compiler.md#the-compiler-in-nave) has its first part, the parser. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project. In a [comparison of thirteen small tasks](benchmarks/README.md#speed-of-common-tasks) on one machine, Nave took a fourteenth to a fiftieth of Python's time on calls, loops, numbers, lists, records and sorting, and a quarter to a sixth on texts, maps and JSON. Recursive calls, matrices and very short loops take 2 to 3 times as long as in C. The same tasks and three more in [C++, Go, Rust and Java](benchmarks/README.md#other-languages) give a similar picture. Over fourteen tasks Nave took 666 ms, compared with 767 for C++, 955 for C, 962 for Rust, 1,277 for Java and 9,975 for Python. It builds fastest, but needs more memory with much data, 388 MB in all compared with 251 for C and 713 for Python. Go and Rust programs are about a quarter shorter.
 
 ## Development roadmap
 
@@ -321,7 +323,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Change units and records by name with `nave edit`, as whole declarations or single lines.
 - [x] Write one unit for every type, as in `Contains(values: List[T], item: T)`.
 - [ ] Generic records.
-- [x] Compare the run time, build time, memory and source size of the thirteen tasks with [C++, Go, Rust and Java](benchmarks/README.md#other-languages).
+- [x] Compare the run time, build time, memory and source size of sixteen tasks with [C++, Go, Rust and Java](benchmarks/README.md#other-languages).
 - [ ] Compare the speed of complete applications with other languages on several machines.
 - [ ] Test AI comprehension, edit success and context cost against established languages on larger projects, harder tasks and independent models.
 - [ ] Rewrite the compiler in Nave.
