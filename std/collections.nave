@@ -10,9 +10,9 @@ export unit SumInt
     => total
 end
 
-export unit ContainsInt
-    values: List[Int]
-    item: Int
+export unit Contains
+    values: List[T]
+    item: T
     out Bool
     for value in values
         if value == item
@@ -22,29 +22,31 @@ export unit ContainsInt
     => false
 end
 
-export unit FirstInt
-    values: List[Int]
-    out core.MaybeInt
+# The first element, or otherwise when there is none.
+export unit First
+    values: List[T]
+    otherwise: T
+    out T
     if size(values) == 0
-        => core.NoneInt()
-    else
-        => core.SomeInt(values[0])
+        => otherwise
     end
+    => values[0]
 end
 
-export unit LastInt
-    values: List[Int]
-    out core.MaybeInt
+# The last element, or otherwise when there is none.
+export unit Last
+    values: List[T]
+    otherwise: T
+    out T
     if size(values) == 0
-        => core.NoneInt()
-    else
-        => core.SomeInt(values[size(values) - 1])
+        => otherwise
     end
+    => values[size(values) - 1]
 end
 
-export unit IndexOfInt
-    values: List[Int]
-    item: Int
+export unit IndexOf
+    values: List[T]
+    item: T
     out Int
     var index = 0
     for value in values
@@ -56,9 +58,9 @@ export unit IndexOfInt
     => -1
 end
 
-export unit CountInt
-    values: List[Int]
-    item: Int
+export unit Count
+    values: List[T]
+    item: T
     out Int
     var count = 0
     for value in values
@@ -69,10 +71,10 @@ export unit CountInt
     => count
 end
 
-export unit ConcatInt
-    first: List[Int]
-    second: List[Int]
-    out List[Int]
+export unit Concat
+    first: List[T]
+    second: List[T]
+    out List[T]
     var result = first
     for value in second
         set result = append(result, value)
@@ -80,11 +82,11 @@ export unit ConcatInt
     => result
 end
 
-export unit ReverseInt
-    values: List[Int]
-    out List[Int]
+export unit Reverse
+    values: List[T]
+    out List[T]
     var index = size(values)
-    var result = List[Int]()
+    var result = List[T]()
     for ignored in values
         set index = index - 1
         set result = append(result, values[index])
@@ -93,13 +95,13 @@ export unit ReverseInt
 end
 
 # Positions outside the list are ignored.
-export unit SliceInt
-    values: List[Int]
+export unit Slice
+    values: List[T]
     start: Int
     length: Int
-    out List[Int]
+    out List[T]
     var index = 0
-    var result = List[Int]()
+    var result = List[T]()
     for value in values
         if index >= start
             if index - start >= length
@@ -112,121 +114,12 @@ export unit SliceInt
     => result
 end
 
-export unit DistinctInt
-    values: List[Int]
-    out List[Int]
-    var result = List[Int]()
+export unit Distinct
+    values: List[T]
+    out List[T]
+    var result = List[T]()
     for value in values
-        if not ContainsInt(result, value)
-            set result = append(result, value)
-        end
-    end
-    => result
-end
-
-export unit ContainsText
-    values: List[Text]
-    item: Text
-    out Bool
-    => IndexOfText(values, item) >= 0
-end
-
-export unit FirstText
-    values: List[Text]
-    out core.MaybeText
-    if size(values) == 0
-        => core.NoneText()
-    else
-        => core.SomeText(values[0])
-    end
-end
-
-export unit LastText
-    values: List[Text]
-    out core.MaybeText
-    if size(values) == 0
-        => core.NoneText()
-    else
-        => core.SomeText(values[size(values) - 1])
-    end
-end
-
-export unit IndexOfText
-    values: List[Text]
-    item: Text
-    out Int
-    var index = 0
-    for value in values
-        if value == item
-            => index
-        end
-        set index = index + 1
-    end
-    => -1
-end
-
-export unit CountText
-    values: List[Text]
-    item: Text
-    out Int
-    var count = 0
-    for value in values
-        if value == item
-            set count = count + 1
-        end
-    end
-    => count
-end
-
-export unit ConcatText
-    first: List[Text]
-    second: List[Text]
-    out List[Text]
-    var result = first
-    for value in second
-        set result = append(result, value)
-    end
-    => result
-end
-
-export unit ReverseText
-    values: List[Text]
-    out List[Text]
-    var index = size(values)
-    var result = List[Text]()
-    for ignored in values
-        set index = index - 1
-        set result = append(result, values[index])
-    end
-    => result
-end
-
-# Positions outside the list are ignored.
-export unit SliceText
-    values: List[Text]
-    start: Int
-    length: Int
-    out List[Text]
-    var index = 0
-    var result = List[Text]()
-    for value in values
-        if index >= start
-            if index - start >= length
-                => result
-            end
-            set result = append(result, value)
-        end
-        set index = index + 1
-    end
-    => result
-end
-
-export unit DistinctText
-    values: List[Text]
-    out List[Text]
-    var result = List[Text]()
-    for value in values
-        if not ContainsText(result, value)
+        if not Contains(result, value)
             set result = append(result, value)
         end
     end
@@ -288,4 +181,51 @@ export unit SortText
     uses nothing
     out List[Text]
     from "nave" call sort_text
+end
+
+# The values in ascending order of their keys, which are numbers or texts in a list
+# of the same length. Values with equal keys keep their order.
+export unit SortBy
+    values: List[T]
+    keys: List[K]
+    out List[T]
+    var order = RangeInt(0, size(values))
+    var width = 1
+    while width < size(order)
+        var merged = List[Int]()
+        var start = 0
+        while start < size(order)
+            let middle = Smaller(start + width, size(order))
+            let stop = Smaller(start + width * 2, size(order))
+            var left = start
+            var right = middle
+            while left < middle or right < stop
+                if right == stop or (left < middle and not (keys[order[right]] < keys[order[left]]))
+                    set merged = append(merged, order[left])
+                    set left = left + 1
+                else
+                    set merged = append(merged, order[right])
+                    set right = right + 1
+                end
+            end
+            set start = stop
+        end
+        set order = merged
+        set width = width * 2
+    end
+    var sorted = List[T]()
+    for index in order
+        set sorted = append(sorted, values[index])
+    end
+    => sorted
+end
+
+unit Smaller
+    a: Int
+    b: Int
+    out Int
+    if a < b
+        => a
+    end
+    => b
 end

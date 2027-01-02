@@ -83,8 +83,17 @@ unit Named
     out Text
     let number = try text.ParseInt(given) else Show(error: "named", given: " else ")
     var first = ""
-    set first = try items.FirstText(splitText(given, "")) else "empty"
+    set first = try FirstLetter(given) else "empty"
     => toText(number + error) + first
+end
+
+unit FirstLetter
+    given: Text
+    out core.MaybeText
+    if given == ""
+        => core.NoneText()
+    end
+    => core.SomeText(splitText(given, "")[0])
 end
 
 unit Show
@@ -152,7 +161,7 @@ unit Lists
     let b = try json.TextsAt(document, "b") else [error]
     let e = json.IntsAt(document, "e")
     let problems = [json.IntsAt(document, "c").error, json.IntsAt(document, "d").error, json.TextsAt(document, "").error, json.TextsAt(document, "z").error]
-    => items.ConcatText([toText(a[0] + a[1]), b[0], toText(e.ok), toText(size(e.value))], problems)
+    => items.Concat([toText(a[0] + a[1]), b[0], toText(e.ok), toText(size(e.value))], problems)
 end
 
 unit Main
@@ -193,7 +202,7 @@ rejected() {
 }
 result='core.OkInt(1)'
 rejected Text 'let x = try text.ParseInt("1")' '""' 'try needs else here, because Text has no ok and error to pass the failure on'
-rejected core.ResultInt 'let x = try items.FirstInt([1])' "$result" 'try needs else here, because core.MaybeInt has no ok and error to pass on'
+rejected core.ResultInt 'let x = try items.MinimumInt([1])' "$result" 'try needs else here, because core.MaybeInt has no ok and error to pass on'
 rejected core.ResultInt 'let x = try 5' "$result" 'try needs a record with an ok or present field, got Int'
 rejected core.ResultInt 'let x = try' "$result" 'try needs a call that can fail'
 rejected core.ResultInt 'let x = try text.ParseInt("1") else' "$result" 'else after try needs the value to return'
@@ -201,6 +210,6 @@ rejected core.ResultInt 'let x = 1 + try text.ParseInt("1")' "$result" 'try must
 rejected core.ResultInt 'let try = 1' "$result" 'invalid or reserved name try'
 rejected Text 'let x = try text.ParseInt("1") else 5' '""' 'expected Text, got Int'
 rejected Text 'let x = try text.ParseInt("1") else "a" + error' '""' 'duplicate value error'
-rejected Text 'let x = try items.FirstInt([1]) else "a" + message' '""' 'unknown value message'
+rejected Text 'let x = try items.MinimumInt([1]) else "a" + message' '""' 'unknown value message'
 rejected core.ResultInt '=> try text.ParseInt("1")' "$result" '=> cannot use try, return the result itself or take its value with let first'
 echo "Failure handling checks passed"

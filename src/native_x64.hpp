@@ -256,7 +256,7 @@ struct X64 {
                 if (input.second == "Text" || !primitive(input.second)) complex = true;
             for (const auto *deps : {&u.deps,&u.implied})
                 for (const auto &dep : *deps)
-                    if (seen.insert(dep).second) reachable.push_back(dep);
+                    if (p.units.at(dep).variables.empty() && seen.insert(dep).second) reachable.push_back(dep);
         }
         for (const auto &input : root.inputs)
             if (!primitive(input.second)) throw Error("entry arguments must be Int, Decimal, Bool or Text");

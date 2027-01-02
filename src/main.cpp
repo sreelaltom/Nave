@@ -162,6 +162,28 @@ string inner_type(string s) {
     while (list_type(s) || map_type(s)) s = list_type(s) ? element_type(s) : value_type(s);
     return s;
 }
+// The names in a type, such as Map, Text and T in Map[Text, T].
+vector<string> type_names(const string &type) {
+    vector<string> names(1);
+    for (char c : type) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') names.back() += c;
+        else if (!names.back().empty()) names.emplace_back();
+    }
+    return names;
+}
+// A type with others in place of some of its names.
+string with_types(const string &type, const std::map<string,string> &types) {
+    if (types.empty()) return type;
+    string out, name;
+    for (char c : type + ' ') {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') { name += c; continue; }
+        auto other = types.find(name);
+        out += other == types.end() ? name : other->second;
+        name.clear();
+        out += c;
+    }
+    return trim(out);
+}
 string mangle(const string &s) {
     if (map_type(s)) return (key_type(s) == "Text" ? "t_" : "i_") + mangle(value_type(s));
     if (list_type(s)) return "l_" + mangle(element_type(s));
@@ -341,6 +363,10 @@ struct Unit {
     bool cut = false;    // The rest of the body could not be read after a mistake.
     bool failed = false; // The unit has a mistake.
     std::map<string,int> untyped; // Names with [] or {} as value, and its line, until a use shows the type.
+    std::set<string> variables;           // Types such as T in the inputs of a generic unit.
+    std::map<string,string> types;        // What they are in a copy of it.
+    string original;                      // The generic unit that this is a copy of.
+    int called_line = 0;                  // The call that first needed this copy.
     std::set<string> reported; // Unknown names and missing capabilities that need no second message.
 };
 // The part of the runtime that an external unit needs beyond the common one: 1 for network, 2 for database.
@@ -896,9 +922,19 @@ struct Program {
         for (auto &pair : records) check_finite(pair.second,visited);
         for (auto &pair : units) {
             Unit &u = pair.second;
+            // A single capital letter that is no record stands for any type.
             for (const auto &input : u.inputs)
-                if (!u.broken) require(input.second,declared_at(u.line,input.first),u.broken);
-            if (!u.broken) require(u.output,u.out_line,u.broken);
+                for (const auto &mention : type_names(input.second))
+                    if (mention.size() == 1 && mention[0] >= 'A' && mention[0] <= 'Z' && !records.count(mention)) u.variables.insert(mention);
+            std::map<string,string> sample;
+            for (const auto &name : u.variables) sample[name] = "Int";
+            if (u.external && !u.variables.empty() && !u.broken) {
+                report(u.line,"an external unit needs exact types, not " + *u.variables.begin());
+                u.broken = true;
+            }
+            for (const auto &input : u.inputs)
+                if (!u.broken) require(with_types(input.second,sample),declared_at(u.line,input.first),u.broken);
+            if (!u.broken) require(with_types(u.output,sample),u.out_line,u.broken);
         }
     }
     // The module that declares a record, to find the units that convert it.
@@ -916,6 +952,28 @@ struct Program {
     }
     // Rows are records whose module exports IntOf(row, column) and its like.
     bool reads_rows(const string &type) const { return exported(home(type),"IntOf",{type,"Text"}) != nullptr; }
+    // A copy of a generic unit for these types.
+    string with(const string &name, const std::map<string,string> &types, int line) {
+        string copy = "__nave_m_with_" + name;
+        for (const auto &type : types) copy += "__" + mangle(type.second);
+        if (units.count(copy)) return copy;
+        for (const auto &type : types)
+            if (std::count(type.second.begin(),type.second.end(),'[') > 12) fail(line,name + " calls itself with an ever larger type for " + type.first);
+        Unit u = units.at(name);
+        u.name = copy;
+        u.original = name;
+        u.types = types;
+        u.called_line = line;
+        u.variables.clear();
+        for (auto &input : u.inputs) input.second = with_types(input.second,types);
+        u.output = with_types(u.output,types);
+        u.generated = true;
+        for (const auto &input : u.inputs) used_types.insert(input.second);
+        used_types.insert(u.output);
+        units[copy] = std::move(u);
+        order.push_back(copy);
+        return copy;
+    }
     string generate(const string &name, vector<std::pair<string,string>> inputs, const string &output, vector<Stmt> body, int line) {
         Unit &u = units[name];
         u.name = name; u.output = output; u.inputs = std::move(inputs); u.body = std::move(body);
@@ -1329,7 +1387,7 @@ struct Expression {
             {"string","toText"},{"toString","toText"},{"push","append"},{"split","splitText"},{"join","joinText"},{"int","toInt"}};
         static const std::map<string,std::pair<string,string>> units = {{"abs",{"math","AbsInt"}},{"trim",{"text","Trim"}},{"strip",{"text","Trim"}},
             {"replace",{"text","Replace"}},{"startsWith",{"text","StartsWith"}},{"endsWith",{"text","EndsWith"}},{"contains",{"text","Contains"}},
-            {"indexOf",{"text","IndexOf"}},{"sorted",{"collections","SortInt"}},{"unique",{"collections","DistinctInt"}},{"reverse",{"collections","ReverseInt"}},{"reversed",{"collections","ReverseInt"}},{"sum",{"collections","SumInt"}},{"parseInt",{"text","ParseInt"}},
+            {"indexOf",{"text","IndexOf"}},{"sorted",{"collections","SortInt"}},{"unique",{"collections","Distinct"}},{"reverse",{"collections","Reverse"}},{"reversed",{"collections","Reverse"}},{"sum",{"collections","SumInt"}},{"parseInt",{"text","ParseInt"}},
             {"min",{"math","MinInt"}},{"max",{"math","MaxInt"}},{"sqrt",{"math","Sqrt"}},{"floor",{"math","Floor"}},{"ceil",{"math","Ceil"}},{"round",{"math","Round"}}};
         auto builtin = builtins.find(name);
         if (builtin != builtins.end()) return replaced({{{at,at+1},builtin->second}});
@@ -1442,6 +1500,8 @@ struct Expression {
             t += "[" + key + ", " + type_name(nested + 1) + "]";
             expect("]");
         }
+        const auto known = unit.types.find(t);
+        if (known != unit.types.end()) return known->second;
         if (!program.known_type(t)) fail(line,"unknown type " + t);
         return t;
     }
@@ -1562,6 +1622,33 @@ struct Expression {
         const string near = closest(argument.name,names);
         const size_t at = argument.span.first;
         fail(line,owner + " has no " + noun + " " + argument.name + ": " + contract,near.empty() || at < 2 ? Fix{} : replaced({{{at-2,at-1},near}},false));
+    }
+    // Learn what T is from a value, where the input has the type wanted.
+    static void learn(const string &wanted, const string &given, bool whole, const std::set<string> &variables, std::map<string,string> &types, std::set<string> &loose) {
+        if (variables.count(wanted)) {
+            if (given.empty() || given[0] == '?' || untyped(given)) return;
+            auto known = types.insert({wanted,given});
+            if (known.second) { if (whole) loose.insert(wanted); }
+            else if (known.first->second == "Int" && given == "Decimal" && loose.count(wanted)) known.first->second = given; // Int fits as well.
+            else if (!whole && loose.count(wanted)) known.first->second = given;
+            if (!whole) loose.erase(wanted);
+        } else if (list_type(wanted) && list_type(given)) learn(element_type(wanted),element_type(given),false,variables,types,loose);
+        else if (map_type(wanted) && map_type(given)) learn(value_type(wanted),value_type(given),false,variables,types,loose);
+    }
+    string copy_for(const Unit &named, const vector<Argument> &given, const string &contract) {
+        std::map<string,string> types;
+        std::set<string> loose;
+        for (size_t i=0; i<given.size(); ++i) {
+            const size_t at = given[i].name.empty() ? i : find_named(given[i],named.inputs,named.name,"input",contract);
+            if (at < named.inputs.size()) learn(named.inputs[at].second,given[i].value.type,true,named.variables,types,loose);
+        }
+        for (const auto &name : named.variables)
+            if (!types.count(name)) {
+                // A call with too few arguments has a better message.
+                if (given.size() == named.inputs.size()) fail(line,"the type " + name + " is not known here, give an empty list its type, such as List[Int](): " + contract);
+                types[name] = "Int";
+            }
+        return program.with(named.name,types,line);
     }
     size_t called = 0; // The name of the unit or record whose arguments are checked.
     // SumInt for a List[Decimal] is SumDecimal, when there is such a unit.
@@ -1898,7 +1985,7 @@ struct Expression {
                     v = {value_type(v.type),"n_at_" + mangle(v.type) + "(" + v.code + ", " + key_code(index) + ", " + c_text(source_location(line)) + ")",ir};
                     continue;
                 }
-                if (peek() == ":") fail(line,"there are no slices, use SliceInt or SliceText from std/collections.nave, or Slice from std/text.nave");
+                if (peek() == ":") fail(line,"there are no slices, use Slice from std/collections.nave, or from std/text.nave for a Text");
                 expect("]");
                 if (!list_type(v.type) || index.type != "Int") fail(line,"indexing requires a List and Int, or a Map and one of its keys",
                     v.type == "Text" && index.type == "Int" ? replaced({{{start,pos},library("text","Slice") + "(" + written({start,bracket}) + ", " + written({bracket+1,pos-1}) + ", 1)"}}) : Fix{});
@@ -2025,12 +2112,15 @@ struct Expression {
                     const Fix fix = call_fix(pos-2,hint);
                     fail(line,with_hint("unknown unit " + t,hint),fix);
                 }
-                Unit &target = it->second;
+                Unit &named = it->second;
                 const size_t name_at = pos - 2;
                 vector<Argument> given = arguments();
                 called = name_at;
-                if (target.broken) give_up(line);
-                auto args = match(given,target.inputs,t,"input",t + signature(target.inputs) + " " + uses_text(target) + "out " + target.output);
+                if (named.broken) give_up(line);
+                const string contract = t + signature(named.inputs) + " " + uses_text(named) + "out " + named.output;
+                const string exact = named.variables.empty() ? t : copy_for(named,given,contract);
+                Unit &target = program.units.at(exact);
+                auto args = match(given,target.inputs,t,"input",contract);
                 if (!target.uses.empty()) ++effects;
                 bool missing = false;
                 for (const auto &name : target.uses) {
@@ -2054,7 +2144,7 @@ struct Expression {
                     report(error);
                     give_up(line);
                 }
-                string code = "u_" + t + "(";
+                string code = "u_" + exact + "(";
                 vector<Op> ir;
                 vector<string> inputs;
                 bool native = true;
@@ -2066,10 +2156,15 @@ struct Expression {
                     auto arg_ir = convert_ir(args[i],target.inputs[i].second);
                     ir.insert(ir.end(),arg_ir.begin(),arg_ir.end());
                 }
-                if (native) ir.push_back({"call",t});
+                if (native) ir.push_back({"call",exact});
                 else ir.clear();
                 unit.deps.insert(t);
-                Value made{target.output,code + ")",ir,t == unit.name,inputs,target.code.symbol == "range_int" && target.code.kind.empty()};
+                if (exact != t) {
+                    unit.implied.insert(exact);
+                    program.used_types.insert(target.output);
+                    track_type(unit,target.output,program);
+                }
+                Value made{target.output,code + ")",ir,exact == unit.name,inputs,target.code.symbol == "range_int" && target.code.kind.empty()};
                 if (char kind = part_kind(target.code)) made.parts = {{kind,args[0].code}};
                 return made;
             }
@@ -2251,8 +2346,8 @@ struct Expression {
             pos += absent ? 2 : 1;
             const size_t from = pos;
             const string type = sum().type, element = list_type(type) ? element_type(type) : "";
-            const string call = map_type(type) ? "has" : type == "Text" ? library("text","Contains") : element == "Int" || element == "Text" ? library("collections","Contains" + element) : "";
-            fail(line,"unexpected token in, use has(map, key) for a map, or ContainsInt or ContainsText from std/collections.nave",
+            const string call = map_type(type) ? "has" : type == "Text" ? library("text","Contains") : primitive(element) ? library("collections","Contains") : "";
+            fail(line,"unexpected token in, use has(map, key) for a map, or Contains from std/collections.nave",
                  call.empty() ? Fix{} : replaced({{{start,pos},(absent ? "not " : "") + call + "(" + written({from,pos}) + ", " + written({start,middle}) + ")"}}));
         }
         static const std::set<string> ops = {"==","!=","<","<=",">",">="};
@@ -2287,7 +2382,7 @@ struct Expression {
         if (t == "=") return "compare with ==";
         if (t == "!") return "use not";
         if (t == ":" && last) return "a block starts without a colon";
-        if (t == "in") return "use has(map, key) for a map, or ContainsInt or ContainsText from std/collections.nave";
+        if (t == "in") return "use has(map, key) for a map, or Contains from std/collections.nave";
         if (t == "then") return "a block starts without then";
         if (t == ">" && pos && tokens[pos-1].text == "=") return "there are no lambdas, write a unit";
         if (t == "if") return other_name("if");
@@ -2693,14 +2788,58 @@ Fix unused_capability(const Unit &u) {
     for (const auto &name : u.uses) if (u.used.count(name)) wanted.uses.push_back(name);
     return wanted.uses.empty() ? Fix{u.uses_line,{}} : statement_fix(u.uses_line,trim(uses_text(wanted)));
 }
+bool library_line(const Program &p, int line) {
+    std::error_code error;
+    return !library_dir.empty() && p.modules.files[p.modules.owners.at(static_cast<size_t>(line)-1)].path.parent_path() == fs::weakly_canonical(library_dir,error);
+}
+// Say for which type a copy of a generic unit has mistakes. Those in the library are shown at the call.
+void explain_copy(const Program &p, const Unit &u, const std::map<int,string> &before) {
+    string types;
+    for (const auto &type : u.types) types += (types.empty() ? "" : " and ") + type.first + " as " + readable(u.called_line ? u.called_line : u.line,type.second);
+    vector<int> added;
+    for (auto it=problems.lower_bound(u.line); it != problems.end() && it->first <= u.end; ++it) if (!before.count(it->first)) added.push_back(it->first);
+    if (added.empty() || !u.called_line) return;
+    if (!library_line(p,u.line)) {
+        for (int line : added) problems[line] += " (with " + types + " in the call on line " + source_location(u.called_line) + ")";
+        return;
+    }
+    const string message = problems[added[0]];
+    for (int line : added) { problems.erase(line); fixes.erase(line); }
+    report(u.called_line,p.units.at(u.original).name + " cannot have " + types + ": " + message);
+    problems[u.called_line] = readable(u.called_line,problems[u.called_line]);
+    checked.erase(u.called_line);
+}
 string compile(Program &p) {
     string declarations, bodies;
     bool external = false;
     int parts = 0;
     // Checking a unit can add generated units to the end.
-    for (size_t at=0; at<p.order.size(); ++at) {
+    bool unused = true;
+    for (size_t at=0; at<p.order.size() || unused; ++at) {
+        if (at == p.order.size()) {
+            // Generic units without a call are checked with Int.
+            unused = false;
+            std::set<string> called;
+            for (const auto &item : p.units) called.insert(item.second.original);
+            for (const auto &item : vector<string>(p.order)) {
+                const Unit &u = p.units.at(item);
+                if (u.variables.empty() || called.count(item) || u.broken || library_line(p,u.line)) continue;
+                std::map<string,string> types;
+                for (const auto &variable : u.variables) types[variable] = "Int";
+                p.with(item,types,0);
+            }
+            if (at == p.order.size()) break;
+        }
         const string name = p.order[at];
         Unit &u = p.units.at(name);
+        if (!u.variables.empty()) { // Only its copies are compiled.
+            u.deps.clear();
+            u.type_deps.clear();
+            for (const auto &input : u.inputs) track_type(u,input.second,p);
+            track_type(u,u.output,p);
+            scan_dependencies(p,u);
+            continue;
+        }
         u.deps.clear();
         u.implied.clear();
         u.type_deps.clear();
@@ -2741,12 +2880,14 @@ string compile(Program &p) {
         bool returned;
         string body;
         size_t known = problems.size() + skipped.size();
+        const std::map<int,string> before = u.original.empty() ? std::map<int,string>{} : problems;
         try {
             mark_sharing(u.body,p);
             body = compile_block(u.body,env,u,p,returned,1);
             if (u.cut || problems.size() + skipped.size() != known || has_problem(u.line,u.end)) {
                 u.failed = true;
                 scan_dependencies(p,u);
+                if (!u.original.empty()) explain_copy(p,u,before);
                 continue;
             }
             if (!returned) fail(u.line,name + " does not return on every path");

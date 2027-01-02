@@ -11,7 +11,7 @@ unit Words
             set words = append(words, word)
         end
     end
-    => col.DistinctText(words)
+    => col.Distinct(words)
 end
 
 unit Main
@@ -21,7 +21,7 @@ unit Main
     let others = Words(b)
     var shared = 0
     for word in Words(a)
-        if col.ContainsText(others, word)
+        if col.Contains(others, word)
             set shared = shared + 1
         end
     end

@@ -177,7 +177,7 @@ class Generator:
                 else:
                     l = pick.choice(names["L"])
                     # Lists can grow in the loop, but it goes over the list as it was.
-                    self.line(depth, f"for {name} in items.SliceInt({l}, 0, 5)", f"for {name} in list({l}[:5]):")
+                    self.line(depth, f"for {name} in items.Slice({l}, 0, 5)", f"for {name} in list({l}[:5]):")
                 self.block(inner, changing, depth + 1, pick.randint(1, 5), loops + 1)
                 self.line(depth, "end", "")
             elif kind == 15 and loops < 3:
