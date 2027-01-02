@@ -102,7 +102,7 @@ The direct backend generates the code of each unit from expression trees, in `sr
 - Inputs, locals and parts of expressions are kept in registers, those used most in loops first. Arguments and results are passed in registers.
 - Small units without loops are inlined, and a unit that directly returns a call to itself becomes a loop.
 - `for` over `RangeInt` counts without making a list. The address and size of a list, and fields that stay the same, are read once before the loop.
-- Division by a constant uses multiplication or shifts. Simple choices between two values are made without a jump.
+- Division by a constant uses multiplication or shifts. Choices between two whole numbers that take a few instructions are made without a jump. A `while` checks its condition at the end of each round.
 - Memory is allocated, and elements are appended, without a call in the usual case.
 - Each unit starts on a 64-byte boundary, which makes timings less sensitive to the size of the code before it.
 

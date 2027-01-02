@@ -1368,17 +1368,32 @@
         for (const auto &in : n.in) if (!stays(in)) return false;
         return true;
     }
+    size_t effort(const Node &n) const { // About how many instructions a whole number takes.
+        if (n.is("const") || (n.is("load") && locals[static_cast<size_t>(n.var)].place >= 0)) return 0;
+        if (n.is("+") || n.is("-")) return 1 + effort(n.in[0]) + effort(n.in[1]);
+        if (n.is("*") && (n.in[0].is("const") || n.in[1].is("const"))) return 1 + effort(n.in[0]) + effort(n.in[1]);
+        if (n.is("/") && n.in[1].is("const") && n.in[1].arg == "2") return 3 + effort(n.in[0]);
+        return 100;
+    }
     // Set a whole number under a condition without a jump, which would often be
     // guessed wrong, when the new value costs next to nothing.
     bool choose_by_move(const Step &s) {
-        if (!s.no.empty() || s.yes.size() != 1 || s.yes[0].kind != "set" || !comparison(s.value.kind) || !stays(s.value)) return false;
+        if (s.yes.size() != 1 || s.yes[0].kind != "set" || !comparison(s.value.kind) || !stays(s.value)) return false;
+        if (!s.no.empty() && (s.no.size() != 1 || s.no[0].kind != "set" || s.no[0].var != s.yes[0].var)) return false;
         const Node &n = s.yes[0].value;
         const Local l = locals[static_cast<size_t>(s.yes[0].var)];
-        auto whole = [&](const Node &part) { return part.is("const") || (part.is("load") && locals[static_cast<size_t>(part.var)].place >= 0); };
-        if (l.decimal || l.place < 0 || !(whole(n) || ((n.is("+") || n.is("-")) && whole(n.in[0]) && whole(n.in[1])))) return false;
+        // Both values are calculated, so together they may take a few instructions at most.
+        if (l.decimal || l.place < 0 || effort(n) > 1 + 4*s.no.size() || (!s.no.empty() && effort(n) + effort(s.no[0].value) > 5)) return false;
         Held v(*this,value(n));
         own(v);
-        uint8_t cc = compare_numbers(s.value);
+        uint8_t cc;
+        if (s.no.empty()) cc = compare_numbers(s.value);
+        else {
+            Held other(*this,value(s.no[0].value));
+            own(other);
+            cc = compare_numbers(s.value);
+            copy_to(l.place,other.p); // A move keeps the result of the comparison.
+        }
         if (v.p.kind == Place::gpr) rr(0x0f40 | cc,l.place,v.p.at);
         else rm(0x0f40 | cc,l.place,framed(v.p.at));
         return true;

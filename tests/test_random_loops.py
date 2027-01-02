@@ -131,7 +131,7 @@ class Generator:
         pick, start = self.random, len(self.python)
         own = lambda kind: [name for name in names[kind] if name in changing]
         for _ in range(size):
-            kind = pick.randrange(16)
+            kind = pick.randrange(18)
             if kind < 4:
                 name, (a, pa) = pick.choice(own("I")), self.number(names)
                 self.line(depth, f"set {name} = {a}", f"{name} = {pa}")
@@ -179,6 +179,29 @@ class Generator:
                     # Lists can grow in the loop, but it goes over the list as it was.
                     self.line(depth, f"for {name} in items.SliceInt({l}, 0, 5)", f"for {name} in list({l}[:5]):")
                 self.block(inner, changing, depth + 1, pick.randint(1, 5), loops + 1)
+                self.line(depth, "end", "")
+            elif kind == 15 and loops < 3:
+                self.count += 1
+                name, (a, pa) = f"w{self.count}", self.number(names, 1)
+                more, python = self.condition(names) if pick.random() < 0.5 else ("", "")
+                # Only the line below changes the count, so the loop ends.
+                self.line(depth, f"var {name} = {a} % 6", f"{name} = mod({pa}, 6)")
+                self.line(depth, f"while {name} > 0" + (f" and ({more})" if more else ""), f"while {name} > 0" + (f" and ({python})" if more else "") + ":")
+                inner, last = {**names, "I": names["I"] + [name]}, pick.random() < 0.5
+                if not last: self.line(depth + 1, f"set {name} = {name} - 1", f"{name} = {name} - 1")
+                self.block(inner, changing, depth + 1, pick.randint(1, 5), loops + 1)
+                if last: self.line(depth + 1, f"set {name} = {name} - 1", f"{name} = {name} - 1")
+                self.line(depth, "end", "")
+            elif kind == 16:
+                # Short choices between two numbers are compiled without a jump.
+                name, (text, python) = pick.choice(own("I")), self.condition(names)
+                self.line(depth, f"if {text}", f"if {python}:")
+                for last in (False, True):
+                    other, by = pick.choice(names["I"]), pick.randrange(-3, 9)
+                    value, same = pick.choice([(f"{other} / 2", f"div({other}, 2)"), (f"{other} * ({by}) + 1", f"wrap({other} * {by} + 1)"),
+                                               (f"{other} - {name}", f"wrap({other} - {name})"), (str(by), str(by)), (other, other)])
+                    self.line(depth + 1, f"set {name} = {value}", f"{name} = {same}")
+                    if not last: self.line(depth, "else", "else:")
                 self.line(depth, "end", "")
             else:
                 text, python = self.condition(names)

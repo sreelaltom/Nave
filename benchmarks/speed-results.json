@@ -77,6 +77,12 @@
       "c": 26.9,
       "hand": 42.1,
       "python": 148.6
+    },
+    "while: halve or triple, up to 300,000": {
+      "native": 68.8,
+      "c": 32.7,
+      "hand": 33.6,
+      "python": 1865.0
     }
   }
 }

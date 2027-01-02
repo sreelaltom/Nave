@@ -395,7 +395,7 @@ The last task is the weak case. Each change of an older map copies it. When maps
 
 ### Speed of common tasks
 
-`python3 benchmarks/speed.py` compares twelve small programs in Nave, C and Python 3.14, and checks that all give the same answer. Words choose tasks by title, as in `python3 benchmarks/speed.py maps JSON`. The figures are medians of 11 interleaved runs on one AMD Ryzen 7 5800H, in milliseconds, without the time that an empty program takes. That is 0.6 ms for Nave, 1.0 ms for C and 13 ms for Python. They are in [speed-results.json](speed-results.json).
+`python3 benchmarks/speed.py` compares thirteen small programs in Nave, C and Python 3.14, and checks that all give the same answer. Words choose tasks by title, as in `python3 benchmarks/speed.py maps JSON`. The figures are medians of 11 interleaved runs on one AMD Ryzen 7 5800H, in milliseconds, without the time that an empty program takes. That is 0.6 ms for Nave, 1.0 ms for C and 13 ms for Python. They are in [speed-results.json](speed-results.json).
 
 | Task | Nave before | Nave | Nave by C | C | Python | Python / Nave |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -411,12 +411,13 @@ The last task is the weak case. Each change of an older map copies it. When maps
 | Maps: fill and read 1 million numbers | 357 | 43 | 35 | 145 | 203 | 4.7× |
 | JSON: write 200,000 records | 127 | 45 | 39 | 73 | 218 | 4.8× |
 | JSON: read 50,000 records | 187 | 27 | 27 | 42 | 149 | 5.5× |
+| While: halve or triple, up to 300,000 | – | 69 | 33 | 34 | 1865 | 27.1× |
 
-"Nave" is the direct backend, "Nave by C" the C backend with `cc -O2`, and "C" a separate program from [speed_c](speed_c). "Nave before" is the direct backend before the [new code generator](../docs/compiler.md#optimizations), a median of three runs.
+"Nave" is the direct backend, "Nave by C" the C backend with `cc -O2`, and "C" a separate program from [speed_c](speed_c). "Nave before" is the direct backend before the [new code generator](../docs/compiler.md#optimizations), a median of three runs. The last row was measured later, when `while` was added. A run of all tasks at that time gave figures within 25 percent of the others.
 
 - Calls, loops, numbers, lists, records and sorting take between a fourteenth and a fiftieth of the time in Python.
 - Texts, maps and JSON take between a quarter and a sixth. Python does these in its own C code, so most of its time there is not spent in the interpreter. A further large gain is unlikely.
-- Against C, the direct backend is about equal on loops, decimals and primes, and 1.3 times as slow on records. It is 2 to 3 times as slow on recursive calls and matrices, where the C compiler inlines and uses vector instructions.
+- Against C, the direct backend is about equal on loops, decimals and primes, and 1.3 times as slow on records. It is 2 to 3 times as slow on recursive calls, matrices and the `while` task, where the C compiler inlines, uses vector instructions or saves a few instructions in a very short loop.
 - Nave is faster than these C programs on sorting, texts, maps and JSON. They are written in the usual way, with `qsort`, `snprintf`, `malloc` and a simple hash table. A C program that is tuned as the Nave runtime is would be at least as fast.
 
 Programs are not larger in proportion: Fibonacci went from 4.8 to 4.9 KB, a small program with texts from 38 to 59 KB. In four of the five tasks measured for memory, Nave used 36 to 87 percent of what Python did, and about as much for counting words. The cost is in the compiler. Building the example backend takes 27 ms instead of 21 ms, while checking it stays at 26 ms. The compiler file grew from 1.15 to 1.47 MB.

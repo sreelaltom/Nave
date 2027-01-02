@@ -45,7 +45,7 @@ end
 - Records and list elements cannot be modified. Copy a record with changes: `Item(item, price: 5)`.
 - Reserved names: the keywords and types shown here, plus `try`, `fail`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.
 - Every path must return. An `if` chain with `else` counts when every branch returns. Code after a return in the same block is an error. An `if` without `else` needs a return after it.
-- There is no `while`, `break` or `continue`. Use `for x in list` (any list expression), count with `for i in items.RangeInt(0, n)` from `std/collections.nave`, return early, or recurse. A unit that directly returns a call to itself uses no extra stack.
+- Loops: `for x in list` (any list expression), `for i in items.RangeInt(0, n)` from `std/collections.nave` and `while condition`, each closed with `end`. There is no `break` or `continue`: put the reason to stop in the condition, or return from a unit of its own. A unit that directly returns a call to itself uses no extra stack.
 - Operators, tightest first: unary `-` `not`, then `*` `/` `%`, `+` `-`, comparisons (`==` `!=` `<` `<=` `>` `>=`), `and`, `or`. `and` and `or` skip the right side when the left decides. Write `not (a == b)`. Comparisons do not chain.
 - Int `/` truncates and `%` takes the left sign. Int division by zero and an invalid list index stop the program. Int converts to Decimal automatically, never back: use `toInt`.
 - `+` joins two Texts only, so convert numbers with `toText`. `==` works on Int, Decimal, Bool and Text, not on records or lists. `<` works on numbers and on two Texts.
