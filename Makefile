@@ -39,6 +39,7 @@ test: build/nave
 	sh tests/edit.sh
 	sh tests/test_command.sh
 	sh tests/while_loops.sh
+	sh tests/generics.sh
 	sh tests/std_core.sh
 	sh tests/std_text.sh
 	sh tests/std_math_collections.sh

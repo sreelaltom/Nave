@@ -45,7 +45,7 @@ end
 
 The examples in the tables use each module's name for its import, except `items` for collections. They run in a directory that holds `notes.txt`, with the two lines `one` and `two`, and an empty directory `logs`. Results in words, not code, depend on the moment or need input. The test suite runs every example and checks that every library unit has one.
 
-There are no generic types yet, so units that work on lists or optional values exist separately for types such as `Int` and `Text`.
+Most units for lists are [generic](language.md#generic-units) and work for every type. Records cannot be generic, so optional values and results exist separately for types such as `Int` and `Text`.
 
 ## Text
 
@@ -127,26 +127,18 @@ To build long text, append pieces to a list and join them once, since each `+` c
 | `SortText(values)` | Ascending order of code points, so capital letters come first | `items.SortText(["b", "a", "C"])` | `[C, a, b]` |
 | `MinimumInt(values)` | Smallest value as a `MaybeInt` | `items.MinimumInt([3, 1])` | `{present: true, value: 1}` |
 | `MaximumInt(values)` | Largest value as a `MaybeInt` | `items.MaximumInt([3, 1])` | `{present: true, value: 3}` |
-| `ContainsInt(values, item)` | Whether the item occurs | `items.ContainsInt([1, 2], 2)` | `true` |
-| `ContainsText(values, item)` | The same for Text | `items.ContainsText(["a"], "b")` | `false` |
-| `IndexOfInt(values, item)` | Position of the first match, or -1 | `items.IndexOfInt([5, 6], 6)` | `1` |
-| `IndexOfText(values, item)` | The same for Text | `items.IndexOfText(["a"], "b")` | `-1` |
-| `CountInt(values, item)` | Number of matches | `items.CountInt([1, 2, 1], 1)` | `2` |
-| `CountText(values, item)` | The same for Text | `items.CountText(["a", "a"], "a")` | `2` |
-| `FirstInt(values)` | First element as a `MaybeInt` | `items.FirstInt([4, 5])` | `{present: true, value: 4}` |
-| `FirstText(values)` | First element as a `MaybeText` | `items.FirstText(["a", "b"])` | `{present: true, value: a}` |
-| `LastInt(values)` | Last element as a `MaybeInt` | `items.LastInt(List[Int]())` | `{present: false, value: 0}` |
-| `LastText(values)` | Last element as a `MaybeText` | `items.LastText(["a", "b"])` | `{present: true, value: b}` |
-| `ConcatInt(first, second)` | Joins two lists | `items.ConcatInt([1], [2, 3])` | `[1, 2, 3]` |
-| `ConcatText(first, second)` | The same for Text | `items.ConcatText(["a"], ["b"])` | `[a, b]` |
-| `ReverseInt(values)` | Reverse order | `items.ReverseInt([1, 2, 3])` | `[3, 2, 1]` |
-| `ReverseText(values)` | The same for Text | `items.ReverseText(["a", "b"])` | `[b, a]` |
-| `SliceInt(values, start, length)` | Part of a list. Positions outside it are ignored | `items.SliceInt([1, 2, 3, 4], 1, 2)` | `[2, 3]` |
-| `SliceText(values, start, length)` | The same for Text | `items.SliceText(["a", "b"], 1, 9)` | `[b]` |
-| `DistinctInt(values)` | Keeps the first of each value | `items.DistinctInt([2, 1, 2])` | `[2, 1]` |
-| `DistinctText(values)` | The same for Text | `items.DistinctText(["a", "a"])` | `[a]` |
+| `Contains(values, item)` | Whether the item occurs | `items.Contains([1, 2], 2)` | `true` |
+| `IndexOf(values, item)` | Position of the first match, or -1 | `items.IndexOf(["a", "b"], "b")` | `1` |
+| `Count(values, item)` | Number of matches | `items.Count([1, 2, 1], 1)` | `2` |
+| `First(values, otherwise)` | First element, or the other value when there is none | `items.First([4, 5], 0)` | `4` |
+| `Last(values, otherwise)` | Last element, or the other value when there is none | `items.Last(List[Text](), "none")` | `none` |
+| `Concat(first, second)` | Joins two lists | `items.Concat([1], [2, 3])` | `[1, 2, 3]` |
+| `Reverse(values)` | Reverse order | `items.Reverse(["a", "b"])` | `[b, a]` |
+| `Slice(values, start, length)` | Part of a list. Positions outside it are ignored | `items.Slice([1, 2, 3, 4], 1, 2)` | `[2, 3]` |
+| `Distinct(values)` | Keeps the first of each value | `items.Distinct([2, 1, 2])` | `[2, 1]` |
+| `SortBy(values, keys)` | The values in ascending order of their keys, numbers or texts in a list of the same length. Equal keys keep the order of their values | `items.SortBy(["a", "b", "c"], [3, 1, 2])` | `[b, c, a]` |
 
-`Distinct` compares every pair, so it suits short lists. Sorting Text needs Text ordering, which the language does not define yet.
+The units from `Contains` on are [generic](language.md#generic-units) and work for lists of any type. `Contains`, `IndexOf`, `Count` and `Distinct` compare with `==`, so they need Int, Decimal, Bool or Text. `Distinct` compares every pair, so it suits short lists. To sort records, collect the field to sort by in a list and give it to `SortBy`.
 
 To read a `MaybeInt`, check `present` or give a fallback with `core.OrInt`.
 

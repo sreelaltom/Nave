@@ -162,4 +162,24 @@ message 'items.Contains([1])' 'main.nave:18: items.Contains expects 2 inputs, go
 message 'items.ContainsInt([1], 2)' 'main.nave:18: module items does not export ContainsInt'
 grep -q '^+ *let x = items.Contains(\[1\], 2)$' actual
 message 'items.Sort([1])' 'main.nave:18: module items does not export Sort, use items.SortBy or items.SortInt or items.SortText'
+# A change to a generic unit runs the tests that use it again.
+cat > main.nave <<'P'
+unit Twice
+    value: T
+    out List[T]
+    => [value, value]
+end
+test "twice"
+    Twice("a") == ["a", "a"]
+end
+test "other"
+    1 == 1
+end
+P
+NAVE_CACHE=$tmp/cache
+export NAVE_CACHE
+[ "$("$nave" test main.nave)" = "OK, 2 tests" ]
+sed -i 's/value, value/value/' main.nave
+"$nave" test main.nave > actual 2>&1 && exit 1
+grep -qF 'main.nave:7: Twice("a") is ["a"], not ["a","a"]' actual
 echo "Generic unit tests passed"

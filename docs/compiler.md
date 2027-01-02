@@ -62,6 +62,10 @@ Most places that find a mistake also propose new text for the line, such as `swa
 
 `tests/test_corrections.py` damages programs at random, puts the printed corrections into them and checks them again.
 
+## Generic units
+
+A unit whose inputs mention a type such as `T` is a pattern and is not compiled itself. Checking a call finds the types from its arguments and adds a copy of the unit for them, which is then checked and compiled like any other unit. Calls with the same types share a copy. A call that would need ever larger types is an error. Mistakes in a copy are reported once in the unit's own line, or at the call when the unit belongs to the standard library.
+
 ## Memory
 
 Both backends use the same collector. When a program has allocated enough since the last time, at least 4 MB or as much as it still used then, the collector searches the stack for anything that could be the address of a value, follows the values it finds and makes the rest available again. The program waits meanwhile. In one test this took at most 0.3 ms with little in use, and 4 to 10 ms with a million records in use.

@@ -301,7 +301,7 @@ Nave then got the [messages that show corrections](#error-messages), `while`, [`
 - One of the four agents used `nave edit`, for one later change, and the same one wrote a test. The others replaced whole files, which is natural when nearly everything in a program of 7 KB changes.
 - Sonnet needed 10 percent more tokens than in the fifth round, and Haiku 17 percent fewer. Two runs and another prompt cannot tell this from chance. Nave still needs 1.6 times as many tokens as Python on this task.
 - The one first version that failed lacked an import. The message named the missing line.
-- `nave edit` and `nave test` saved no tokens that this trial can show. The [AI guide](../docs/ai-guide.md) therefore only mentions them, and the full description is in the other documents. The agents read a guide of 13,138 bytes. It now has 12,254 bytes, which has not been tried.
+- `nave edit` and `nave test` saved no tokens that this trial can show. The [AI guide](../docs/ai-guide.md) therefore only mentions them, and the full description is in the other documents. The agents read a guide of 13,138 bytes. The shortened guide has 12,254 bytes and has not been tried.
 
 #### Limits
 
@@ -487,6 +487,12 @@ Eight new agents then repaired the third set with the AI guide at hand, four wit
 | Sonnet | New | 54,787 and 52,428 | 2,595 and 2,187 | 18 and 16 s |
 
 The new messages saved no tokens that this trial can show. Most tokens went into the guide and the programs, the agents rewrote whole files, and only one used `--fix`. Haiku was a little faster, but two runs each are too few to tell. So the messages are shorter and hold the correction, but a benefit for models has not been shown. Larger programs with few mistakes, where the messages are a larger share, have not been tried.
+
+### Generic units
+
+With [generic units](../docs/language.md#generic-units), seven pairs of units in `std/collections.nave` became one unit each, and the library shrank from 5,461 to 4,695 bytes although it got `SortBy`. Checking the example backend takes 19.1 ms, compared with 19.5 ms before, as medians of 60 interleaved runs, which is no difference that can be told from chance. The compiler makes a copy for each type, so the code that runs is that of a unit written for the type. The AI guide grew by 367 bytes. Whether agents need fewer tokens with generic units has not been measured.
+
+The units with names such as `ContainsText` are gone, and the compiler suggests the new name. Most stored programs in `backend_trial/runs` use the old names, so grade them with the compiler and library of the commit that added them.
 
 ### Code placement
 

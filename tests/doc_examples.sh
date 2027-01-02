@@ -103,9 +103,13 @@ for module in text math items core encoding io fs net url http time json sqlite 
         # The outermost call of the example decides its type.
         outer=${example#"$module".}; outer=${outer%%(*}
         type=$(awk -v name="$outer" '/^export unit / { on=$3==name } on && / out / { print $2; exit }' "std/$file.nave")
+        case ${row##*' | '} in '`'*'` |') expected=$(cell "$row" 4);; *) expected=words;; esac
+        # The result shows the type of a generic unit.
+        case $type in
+            T|'List[T]') case ${expected#[} in [0-9-]*) type=${type%T*}Int${type#*T};; *) type=${type%T*}Text${type#*T};; esac;;
+        esac
         case $type in Int|Decimal|Bool|Text|'List[Int]'|'List[Text]'|*.*) ;; List*) type="List[$module.${type#List?}";; *) type=$module.$type;; esac
         uses=$(awk -v name="$name" '/^export unit / { on=$3==name } on && /^ +uses / && $2 != "nothing" { print; exit } on && / out / { exit }' "std/$file.nave")
-        case ${row##*' | '} in '`'*'` |') expected=$(cell "$row" 4);; *) expected=words;; esac
         evaluate "$type" "$example" "$expected" "${uses:+$uses
 }"
         echo "$file $name" >> "$tmp/documented"

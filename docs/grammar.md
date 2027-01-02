@@ -15,7 +15,7 @@ test       := "test" text NL (statement | expression NL)+ "end" NL
 external   := "from" '"nave"' "call" name NL
             | "from" '"' library '"' "call" kind name NL
 kind       := "int" | "unsigned" | "long" | "double" | "text" | "void"
-type       := "Int" | "Decimal" | "Bool" | "Text" | record-name
+type       := "Int" | "Decimal" | "Bool" | "Text" | record-name | letter
             | "List[" type "]" | "Map[" ("Int" | "Text") "," type "]"
 block      := statement*
 statement  := ("let" | "var" | "set") name "=" (expression | attempt) NL
@@ -46,6 +46,8 @@ comparator := "==" | "!=" | "<" | "<=" | ">" | ">="
 ```
 
 Names begin with a letter or underscore and continue with letters, digits or underscores. Keywords, type names and the built-in operations `size`, `joinText`, `splitText`, `append`, `toText`, `toInt` and `toJson` are reserved. `put`, `get`, `has`, `remove` and `keys` call the operations on maps unless the file declares a unit with that name. Numeric literals use base ten, with an optional decimal point or exponent for floating-point values. Text literals use double quotes and the escapes described in the language reference.
+
+A `letter` is one capital letter. It is a type only in a unit whose inputs mention it, and stands for the type that each call gives. See [Generic units](language.md#generic-units).
 
 Unary operators bind most tightly, followed by multiplication, division and remainder, then addition and subtraction, comparisons, `and`, and finally `or`. Comparisons do not chain. The type checker also validates names, field access, assignments, call arguments, indexing and return paths.
 
