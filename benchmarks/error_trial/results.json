@@ -1,0 +1,69 @@
+{
+  "programs": 10,
+  "runs": [
+    {
+      "model": "Haiku",
+      "messages": "old",
+      "total_tokens": 61516,
+      "output_tokens": 9257,
+      "seconds": 48.1,
+      "right": 10
+    },
+    {
+      "model": "Haiku",
+      "messages": "old",
+      "total_tokens": 62152,
+      "output_tokens": 9377,
+      "seconds": 48.2,
+      "right": 10
+    },
+    {
+      "model": "Haiku",
+      "messages": "new",
+      "total_tokens": 62255,
+      "output_tokens": 9074,
+      "seconds": 39.7,
+      "right": 10
+    },
+    {
+      "model": "Haiku",
+      "messages": "new",
+      "total_tokens": 61709,
+      "output_tokens": 8240,
+      "seconds": 45.8,
+      "right": 10
+    },
+    {
+      "model": "Sonnet",
+      "messages": "old",
+      "total_tokens": 53768,
+      "output_tokens": 2413,
+      "seconds": 22.7,
+      "right": 10
+    },
+    {
+      "model": "Sonnet",
+      "messages": "old",
+      "total_tokens": 52881,
+      "output_tokens": 1981,
+      "seconds": 13.8,
+      "right": 10
+    },
+    {
+      "model": "Sonnet",
+      "messages": "new",
+      "total_tokens": 54787,
+      "output_tokens": 2595,
+      "seconds": 17.8,
+      "right": 10
+    },
+    {
+      "model": "Sonnet",
+      "messages": "new",
+      "total_tokens": 52428,
+      "output_tokens": 2187,
+      "seconds": 15.7,
+      "right": 10
+    }
+  ]
+}

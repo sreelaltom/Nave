@@ -1,0 +1,27 @@
+unit Power
+    base: Int
+    exponent: Int
+    out Int
+    if exponent == 0
+        => 1
+    end
+    => base * Power(base, exponent - 1)
+end
+
+unit DigitSum
+    number: Int
+    out Int
+    var total = 0
+    var rest = number
+    while rest > 0
+        set total = total + rest % 10
+        set rest = rest / 10
+    end
+    => total
+end
+
+unit Main
+    out Text
+    let big = Power(2, 15)
+    => toText(big) + " " + toText(DigitSum(big))
+end
