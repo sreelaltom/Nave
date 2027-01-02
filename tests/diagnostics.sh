@@ -16,7 +16,7 @@ reports() {
 body() {
     { printf 'unit Main\n    out Int\n'; printf "$1"; printf '    => 1\nend\n'; } | reports "main.nave:3: $2"
 }
-body '    while true\n' 'there is no while, use for with RangeInt or a unit that calls itself'
+body '    repeat\n' 'use while and a condition, or for over a list'
 body '    break\n' 'there is no break, use if, or return from a separate unit'
 printf 'unit Main\n    out Int\n    return 1\n    => 1\nend\n' | reports 'main.nave:3: use => to return a value' 'main.nave:4: unreachable statement'
 body '    x = 1\n' 'use let for a new value or set to change a var'
@@ -167,7 +167,6 @@ reports 'main.nave:2: unknown type int' \
     'main.nave:19: unknown unit len' \
     'main.nave:21: unexpected token =' \
     'main.nave:22: unknown value nope' \
-    'main.nave:25: there is no while, use for with RangeInt or a unit that calls itself' \
     'main.nave:26: expected numeric operands or Text + Text, got Int and Text, use toText for a number' \
     'main.nave:30: use => to return a value' \
     'main.nave:36: unreachable statement' <<'P'
@@ -233,6 +232,9 @@ let x = 1 +|expected expression after +, a statement must fit on one line
 set l[0] = 2|an element cannot be changed, use set l = put(l, key, value) for a map, or build a new list with append
 set p.a = 2|a field cannot be changed|set p = P(p, a: 2)
 // note|a comment starts with #|# note
+let x = {"a": 1, "b": 2}|unexpected character {|let x = Map[Text, Int]("a": 1, "b": 2)
+let x = 1 in Map[Int, Int]()|unexpected token in|let x = has(Map[Int, Int](), 1)
+append l 5|append gives a new list|set l = append(l, 5)
 let x = 5.5 // 2|unexpected token /, use Floor from std/math.nave around a / b
 let x = toFloat(l[0]) / 2|unknown unit toFloat|let x = (l[0] * 1.0) / 2
 let x = float(1 + 2)|unknown unit float, use ParseDecimal from std/text.nave

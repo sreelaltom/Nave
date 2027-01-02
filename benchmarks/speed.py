@@ -346,9 +346,51 @@ def main():
     return sum(item["id"] for item in json.loads("[" + ",".join(parts) + "]"))
 print(main())
 """),
+    "while: halve or triple, up to 300,000": ("""
+unit Longest
+    limit: Int
+    out Int
+    var best = 0
+    var start = 1
+    while start < limit
+        var n = start
+        var steps = 0
+        while n != 1
+            if n % 2 == 0
+                set n = n / 2
+            else
+                set n = n * 3 + 1
+            end
+            set steps = steps + 1
+        end
+        if steps > best
+            set best = steps
+        end
+        set start = start + 1
+    end
+    => best
+end
+unit Main
+    out Int
+    => Longest(300000)
+end
+""", """
+def main(limit):
+    best=0; start=1
+    while start<limit:
+        n=start; k=0
+        while n!=1:
+            if n%2==0: n//=2
+            else: n=n*3+1
+            k+=1
+        if k>best: best=k
+        start+=1
+    return best
+print(main(300000))
+"""),
 }
 # The C program of each task in order.
-HAND_WRITTEN = ["calls", "numbers", "decimals", "primes", "lists", "records", "sorting", "text", "words", "squares", "write", "read"]
+HAND_WRITTEN = ["calls", "numbers", "decimals", "primes", "lists", "records", "sorting", "text", "words", "squares", "write", "read", "steps"]
 EMPTY = ("\nunit Main\n    out Int\n    => 1\nend\n", "print(1)\n")
 
 

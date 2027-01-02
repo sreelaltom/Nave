@@ -36,6 +36,7 @@ test: build/nave
 	sh tests/library_path.sh
 	sh tests/trees.sh
 	sh tests/maps.sh
+	sh tests/while_loops.sh
 	sh tests/std_core.sh
 	sh tests/std_text.sh
 	sh tests/std_math_collections.sh

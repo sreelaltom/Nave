@@ -548,7 +548,30 @@ end
 -2
 ```
 
-There is no `while`, `break` or `continue`. Count with `RangeInt` from [std.collections](standard-library.md#collections), or use recursion to repeat until a condition holds.
+Count with `RangeInt` from [std.collections](standard-library.md#collections), as in `for i in items.RangeInt(0, 10)`.
+
+`while` repeats its statements as long as a condition holds. The condition is checked before each round.
+
+```nave
+unit Main
+    out Int
+    var n = 1000
+    var steps = 0
+    while n > 1
+        set n = n / 2
+        set steps = steps + 1
+    end
+    => steps
+end
+```
+
+```output
+9
+```
+
+`while true` only ends with a return, so no return is needed after it. There is no `break` or `continue`. Put the reason to stop in the condition, or move the loop to a unit of its own that returns.
+
+Recursion can repeat as well.
 
 ```nave
 unit Halvings
@@ -765,7 +788,8 @@ The output leaves out mistakes that only follow from another one, such as the us
 | `let size = 1` | `invalid or reserved name size` |  |
 | `set x = 1` | `x has no value yet` | `let x = 1` |
 | `x = 1` | `use let for a new value or set to change a var` | `let x = 1` |
-| `while true` | `there is no while, use for with RangeInt or a unit that calls itself` |  |
+| `let x = 1 in Map[Int, Int]()` | `unexpected token in` | `let x = has(Map[Int, Int](), 1)` |
+| `let x = {"a": 1}` | `unexpected character {` | `let x = Map[Text, Int]("a": 1)` |
 | `return 1` | `use => to return a value` | `=> 1` |
 | `let x = [1, 2` | `missing ], a statement must fit on one line` |  |
 | `=> "text"` | `expected Int, got Text` |  |
@@ -803,4 +827,4 @@ Running out of stack prints `nave: stack overflow` on the direct Linux backend. 
 
 ## Reserved names
 
-`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `try`, `fail`, `for`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `Map`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.
+`unit`, `record`, `out`, `end`, `let`, `var`, `set`, `if`, `else`, `try`, `fail`, `for`, `while`, `in`, `and`, `or`, `not`, `true`, `false`, `import`, `export`, `as`, `uses`, `Int`, `Decimal`, `Bool`, `Text`, `List`, `Map`, `size`, `append`, `splitText`, `joinText`, `toText`, `toInt` and `toJson`.

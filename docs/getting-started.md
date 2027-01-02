@@ -156,6 +156,23 @@ end
 5050
 ```
 
+`while` repeats as long as a condition holds.
+
+```nave
+unit Main
+    out Int
+    var power = 1
+    while power < 1000
+        set power = power * 2
+    end
+    => power
+end
+```
+
+```output
+1024
+```
+
 ## Maps
 
 A map finds a value by its key. Write the types of the keys and the values. Keys are `Text` or `Int`.

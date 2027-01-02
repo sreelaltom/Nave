@@ -23,6 +23,7 @@ statement  := ("let" | "var" | "set") name "=" (expression | attempt) NL
             | "if" expression NL block
               ("else if" expression NL block)* ("else" NL block)? "end" NL
             | "for" name "in" expression NL block "end" NL
+            | "while" expression NL block "end" NL
 attempt    := "try" expression ("else" answer)?
 answer     := "fail"? expression
 expression := conjunction ("or" conjunction)*

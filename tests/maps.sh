@@ -108,9 +108,9 @@ let x = Map[Text, Int]("a", 1)|write each entry as key: value, as in Map[Text, I
 let x = Map()|expected [
 let x = m.keys()|a map has no fields or methods|let x = keys(m)
 let x = m.size|use size(value) for the length of a Text, List or Map|let x = size(m)
-let x = "a" in m|unexpected token in, use has(map, key) for a map, or ContainsInt or ContainsText from std/collections.nave
+let x = "a" in m|unexpected token in|let x = has(m, "a")
 let x = m == m|cannot compare Map[Text, Int] and Map[Text, Int], compare their fields or elements
-let x = {"a": 1}|unexpected character {, create a record with Name(field: value) or a map with Map[Text, Int]("a": 1)
+let x = {"a": 1}|unexpected character {|let x = Map[Text, Int]("a": 1)
 set m["a"] = 1|an element cannot be changed|set m = put(m, "a", 1)
 P
 printf 'record P\n    a: Map[Bool, Int]\n    b: Map[Text]\nend\nunit Main\n    out Int\n    for k in Map[Int, Int]()\n        let a = k\n    end\n    => 1\nend\n' > wrong.nave

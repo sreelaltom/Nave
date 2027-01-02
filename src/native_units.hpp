@@ -452,6 +452,9 @@
                 }
                 step.yes = steps(s.yes,names,env,u,p);
                 step.no = steps(s.no,names,env,u,p);
+            } else if (s.kind == "while") {
+                if (step.value.is("const") && step.value.arg == "0") continue;
+                step.yes = steps(s.yes,names,env,u,p);
             } else if (s.kind == "for") {
                 string type = element_type(v.type);
                 auto inner = names;
@@ -511,6 +514,16 @@
     }
     void visit(vector<Step> &body) {
         for (auto &s : body) {
+            if (s.kind == "while") {
+                // The condition stands after the statements, where each round ends.
+                start_loop(10);
+                visit(s.yes);
+                visit(s.value);
+                s.pos = ++clock;
+                if (s.value.is("load")) touch(s.value.var,s.pos,true);
+                end_loop(10);
+                continue;
+            }
             visit(s.value);
             if (s.kind == "count") visit(s.stop);
             s.pos = ++clock;
@@ -1355,17 +1368,32 @@
         for (const auto &in : n.in) if (!stays(in)) return false;
         return true;
     }
+    size_t effort(const Node &n) const { // About how many instructions a whole number takes.
+        if (n.is("const") || (n.is("load") && locals[static_cast<size_t>(n.var)].place >= 0)) return 0;
+        if (n.is("+") || n.is("-")) return 1 + effort(n.in[0]) + effort(n.in[1]);
+        if (n.is("*") && (n.in[0].is("const") || n.in[1].is("const"))) return 1 + effort(n.in[0]) + effort(n.in[1]);
+        if (n.is("/") && n.in[1].is("const") && n.in[1].arg == "2") return 3 + effort(n.in[0]);
+        return 100;
+    }
     // Set a whole number under a condition without a jump, which would often be
     // guessed wrong, when the new value costs next to nothing.
     bool choose_by_move(const Step &s) {
-        if (!s.no.empty() || s.yes.size() != 1 || s.yes[0].kind != "set" || !comparison(s.value.kind) || !stays(s.value)) return false;
+        if (s.yes.size() != 1 || s.yes[0].kind != "set" || !comparison(s.value.kind) || !stays(s.value)) return false;
+        if (!s.no.empty() && (s.no.size() != 1 || s.no[0].kind != "set" || s.no[0].var != s.yes[0].var)) return false;
         const Node &n = s.yes[0].value;
         const Local l = locals[static_cast<size_t>(s.yes[0].var)];
-        auto whole = [&](const Node &part) { return part.is("const") || (part.is("load") && locals[static_cast<size_t>(part.var)].place >= 0); };
-        if (l.decimal || l.place < 0 || !(whole(n) || ((n.is("+") || n.is("-")) && whole(n.in[0]) && whole(n.in[1])))) return false;
+        // Both values are calculated, so together they may take a few instructions at most.
+        if (l.decimal || l.place < 0 || effort(n) > 1 + 4*s.no.size() || (!s.no.empty() && effort(n) + effort(s.no[0].value) > 5)) return false;
         Held v(*this,value(n));
         own(v);
-        uint8_t cc = compare_numbers(s.value);
+        uint8_t cc;
+        if (s.no.empty()) cc = compare_numbers(s.value);
+        else {
+            Held other(*this,value(s.no[0].value));
+            own(other);
+            cc = compare_numbers(s.value);
+            copy_to(l.place,other.p); // A move keeps the result of the comparison.
+        }
         if (v.p.kind == Place::gpr) rr(0x0f40 | cc,l.place,v.p.at);
         else rm(0x0f40 | cc,l.place,framed(v.p.at));
         return true;
@@ -1393,6 +1421,19 @@
                 label(no);
                 if (!emit(s.no) && !open) return false;
                 label(end);
+            } else if (s.kind == "while") {
+                const string top = fresh(), test = fresh();
+                const bool always = s.value.is("const");
+                if (!always) jump(test);
+                while (bytes.size() % 16) b({0x90});
+                label(top);
+                const bool open = emit(s.yes);
+                if (always) {
+                    if (open) jump(top);
+                    return false;
+                }
+                label(test);
+                branch(s.value,top,true);
             } else loop(s);
         }
         return true;
