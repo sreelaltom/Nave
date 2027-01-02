@@ -435,7 +435,7 @@ The last task is the weak case. Each change of an older map copies it. When maps
 
 ### Speed of common tasks
 
-`python3 benchmarks/speed.py` compares thirteen small programs in Nave and other languages, and checks that all give the same answer. This section has Nave, C and Python 3.14, and the next one [six languages](#other-languages). Words choose tasks by title, as in `python3 benchmarks/speed.py maps JSON`. The figures are medians of 11 interleaved runs on one AMD Ryzen 7 5800H, in milliseconds, without the time that an empty program takes. That is 0.6 ms for Nave, 1.0 ms for C and 13 ms for Python. They are in [speed-results.json](speed-results.json).
+`python3 benchmarks/speed.py` compares sixteen small programs in Nave and other languages, and checks that all give the same answer. This section has Nave, C and Python 3.14, and the next one [six languages](#other-languages). Words choose tasks by title, as in `python3 benchmarks/speed.py maps JSON`. The figures are medians of 11 interleaved runs on one AMD Ryzen 7 5800H, in milliseconds, without the time that an empty program takes. That is 0.6 ms for Nave, 1.0 ms for C and 13 ms for Python. They are in [speed-results.json](speed-results.json).
 
 | Task | Nave before | Nave | Nave by C | C | Python | Python / Nave |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -466,43 +466,81 @@ These are small programs on one machine, chosen to cover common work. They do no
 
 ### Other languages
 
-The same script runs the thirteen tasks in every language that is installed, and checks that the answers agree. These are medians of 5 interleaved runs on the same machine, in milliseconds, without the start of an empty program. The versions are GCC 15.2 with `-O2`, Go 1.26, Rust 1.93 with `opt-level=3`, Java 25 and Python 3.14. The results are in [language-results.json](language-results.json), and the programs in the `speed_` folders.
+`python3 benchmarks/speed.py` runs sixteen tasks in every language that is installed, and checks that the answers agree. These are medians of 5 interleaved runs on a machine with 16 processors, in milliseconds, without the start of an empty program. The versions are GCC 15.2 with `-O2`, Go 1.26, Rust 1.93 with `opt-level=3`, Java 25 and Python 3.14. The results are in [language-results.json](language-results.json), and the programs in the `speed_` folders.
 
-| Task | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
+| Time in milliseconds | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Calls: recursive Fibonacci of 32 | 10 | 3.8 | 3.6 | 3.2 | 9.8 | 5.6 | 8.9 | 253 |
-| Numbers: 10 million steps of a loop | 27 | 27 | 28 | 28 | 29 | 32 | 42 | 1,488 |
-| Decimals: a point moving 5 million steps | 21 | 20 | 20 | 21 | 21 | 20 | 44 | 582 |
-| Primes: test the numbers to 300,000 | 22 | 24 | 23 | 23 | 24 | 21 | 30 | 598 |
-| Lists: multiply two 160 by 160 matrices | 8.9 | 7.5 | 2.6 | 2.9 | 7.1 | 4.4 | 43 | 198 |
-| Records: make and add up 1 million | 22 | 14 | 16 | 31 | 60 | 17 | 74 | 589 |
-| Sorting: 300,000 numbers | 7.1 | 6.4 | 37 | 21 | 27 | 9.6 | 122 | 130 |
-| Text: make, join and split 1 million words | 48 | 45 | 127 | 146 | 129 | 117 | 222 | 249 |
-| Maps: count 1 million words | 87 | 74 | 101 | 92 | 110 | 117 | 153 | 406 |
-| Maps: fill and read 1 million numbers | 48 | 37 | 168 | 80 | 227 | 172 | 161 | 221 |
-| JSON: write 200,000 records | 46 | 41 | 76 | – | 105 | – | – | 248 |
-| JSON: read 50,000 records | 26 | 24 | 43 | – | 73 | – | – | 167 |
-| While: halve or triple, up to 300,000 | 78 | 38 | 37 | 36 | 58 | 31 | 68 | 2,222 |
+| Calls: recursive Fibonacci of 32 | 9.2 | 3.8 | 3.1 | 2.8 | 9.1 | 4.7 | 7.0 | 232 |
+| Numbers: 10 million steps of a loop | 25 | 26 | 26 | 26 | 26 | 29 | 38 | 1,351 |
+| Decimals: a point moving 5 million steps | 20 | 19 | 19 | 19 | 19 | 19 | 40 | 516 |
+| Primes: test the numbers to 300,000 | 20 | 22 | 22 | 22 | 22 | 19 | 27 | 535 |
+| Lists: multiply two 160 by 160 matrices | 7.8 | 6.7 | 2.2 | 2.6 | 6.9 | 3.9 | 38 | 178 |
+| Records: make and add up 1 million | 18 | 11 | 15 | 27 | 52 | 16 | 62 | 498 |
+| Sorting: 300,000 numbers | 5.7 | 4.8 | 35 | 19 | 25 | 8.5 | 106 | 110 |
+| Text: make, join and split 1 million words | 43 | 40 | 114 | 128 | 110 | 106 | 184 | 217 |
+| Maps: count 1 million words | 77 | 65 | 88 | 80 | 92 | 100 | 117 | 333 |
+| Maps: fill and read 1 million numbers | 40 | 31 | 139 | 69 | 180 | 143 | 132 | 195 |
+| JSON: write 200,000 records | 41 | 36 | 69 | – | 94 | – | – | 206 |
+| JSON: read 50,000 records | 22 | 22 | 39 | – | 69 | – | – | 148 |
+| While: halve or triple, up to 300,000 | 72 | 34 | 34 | 33 | 54 | 28 | 60 | 2,031 |
+| Trees: build and count 40 trees of 131,071 | 166 | 99 | 214 | 101 | 231 | 172 | 144 | 2,823 |
+| Short: make and drop 3 million texts | 136 | 132 | 214 | 171 | 182 | 284 | 109 | 511 |
+| Hold: keep 5 million numbers | 26 | 25 | 28 | 67 | 80 | 28 | 213 | 446 |
+| The fourteen tasks without JSON | 666 | 521 | 955 | 767 | 1,089 | 962 | 1,277 | 9,975 |
 
 C++, Rust and Java have no JSON in their standard libraries, so those fields are empty.
 
-| Milliseconds | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Start of an empty program | 0.6 | 0.9 | 0.8 | 1.5 | 1.9 | 1.0 | 20 | 12 |
-| Build of an empty program | 2.2 | 346 | 37 | 269 | 132 | 185 | 412 | – |
-| Build of a task, median | 3.8 | 941 | 55 | 364 | 140 | 222 | 446 | – |
+The next table shows the most memory that each program had in use at once, in megabytes, including the language's own start.
 
-| Eleven tasks without JSON | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
+| Memory in megabytes | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Run time in all, ms | 381 | 296 | 566 | 483 | 700 | 545 | 967 | 6,936 |
-| Source in all, bytes | 4,365 | same | 6,508 | 4,550 | 3,088 | 3,315 | 4,578 | 2,632 |
+| An empty program | 0.4 | 1.7 | 1.4 | 3.8 | 2.1 | 2.1 | 41 | 9.6 |
+| Calls: recursive Fibonacci of 32 | 0.4 | 1.7 | 1.7 | 3.7 | 2.0 | 2.0 | 41 | 9.3 |
+| Numbers: 10 million steps of a loop | 1.7 | 1.7 | 1.7 | 3.7 | 2.2 | 1.9 | 42 | 9.4 |
+| Decimals: a point moving 5 million steps | 1.8 | 1.7 | 1.8 | 3.9 | 2.3 | 2.1 | 44 | 9.8 |
+| Primes: test the numbers to 300,000 | 1.6 | 1.7 | 1.6 | 3.8 | 2.1 | 2.1 | 42 | 9.4 |
+| Lists: multiply two 160 by 160 matrices | 5.4 | 3.4 | 2.0 | 4.3 | 3.4 | 2.6 | 44 | 9.9 |
+| Records: make and add up 1 million | 46 | 50 | 25 | 27 | 51 | 25 | 97 | 143 |
+| Sorting: 300,000 numbers | 14 | 14 | 5.8 | 7.5 | 8.9 | 6.8 | 61 | 25 |
+| Text: make, join and split 1 million words | 44 | 46 | 83 | 104 | 53 | 60 | 180 | 122 |
+| Maps: count 1 million words | 14 | 14 | 5.5 | 7.1 | 8.2 | 6.3 | 99 | 14 |
+| Maps: fill and read 1 million numbers | 98 | 98 | 73 | 45 | 45 | 53 | 158 | 112 |
+| JSON: write 200,000 records | 62 | 60 | 30 | – | 60 | – | – | 93 |
+| JSON: read 50,000 records | 26 | 26 | 26 | – | 14 | – | – | 35 |
+| While: halve or triple, up to 300,000 | 0.4 | 1.6 | 1.6 | 3.7 | 2.0 | 1.9 | 42 | 9.7 |
+| Trees: build and count 40 trees of 131,071 | 47 | 34 | 7.6 | 7.7 | 13 | 5.9 | 186 | 29 |
+| Short: make and drop 3 million texts | 7.7 | 7.8 | 1.5 | 3.6 | 7.7 | 2.0 | 120 | 9.6 |
+| Hold: keep 5 million numbers | 106 | 106 | 40 | 68 | 97 | 40 | 262 | 201 |
+| The fourteen tasks without JSON | 388 | 381 | 251 | 293 | 297 | 212 | 1,417 | 713 |
 
-- On numbers, decimals and primes, all compiled languages but Java take about the same time. Nave is ahead of all six others on sorting, texts, maps and JSON, for which its runtime is tuned. The others use their usual library types, and a faster map or sort exists for most of them.
-- Nave is slower on calls, matrices and the `while` task: 2.5 to 3.4 times as slow as the fastest. Go and Java are also faster on the last of them, Java is not on matrices, and both are about equal on calls.
-- Nave builds a task in 4 ms, compared with 55 ms for C and 140 to 450 ms for the others. Each program was changed before its build, so that no language could reuse one.
-- Java's times include the time that it needs to compile the busy parts while they run. A program that runs for longer would show Java in a better light.
-- Nave does not have the shortest source. Python needs 40 percent fewer bytes, Go 29 percent and Rust 24 percent. C++ and Java need about as many, and C half as many again, because it has no lists, maps or joined texts.
-- Nave's maps and lists take more memory than those of Go and Rust, such as 98 MB compared with 44 and 53 for a map of 1 million numbers. Java and Python take the most in most tasks.
+| Programs | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Start of an empty program, ms | 0.5 | 0.8 | 0.7 | 1.4 | 1.7 | 0.9 | 19 | 11 |
+| Build of an empty program, ms | 1.9 | 292 | 33 | 244 | 136 | 172 | 346 | – |
+| Build of a task, median, ms | 3.6 | 838 | 49 | 314 | 125 | 212 | 402 | – |
+
+| Source of the fourteen tasks | Nave | C | C++ | Go | Rust | Java | Python |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bytes | 5,482 | 8,285 | 5,721 | 3,970 | 4,119 | 5,801 | 3,312 |
+
+Speed:
+
+- Nave has the shortest time in all, ahead of C++, C and Rust. This comes from sorting, texts, maps and JSON, for which its runtime is tuned. The others use their usual library types, and a faster map or sort exists for most of them.
+- On numbers, decimals and primes, all compiled languages but Java take about the same time.
+- Nave is slower on calls, matrices and the `while` task, where it takes 2.6 to 3.5 times as long as the fastest. C++ and Java also build trees faster.
+- Python takes 15 times as long in all, and Java twice as long. Java's times include the time that it needs to compile the busy parts while they run, so a program that runs for longer would show Java in a better light.
+- Nave builds a task in 4 ms, compared with 49 ms for C and 125 to 400 ms for the others. Each program was changed before its build, so that no language could reuse one.
+
+Memory:
+
+- An empty Nave program needs the least, 0.4 MB.
+- With much data, Nave needs more than C, C++, Go and Rust. Over the fourteen tasks it takes 1.5 times as much as C and 1.8 times as much as Rust, but about half as much as Python and a quarter of Java.
+- The largest differences are in the trees, with 47 MB compared with 6 to 13, in keeping 5 million numbers, with 106 MB compared with 40 for C and Rust, and in the map of a million numbers. Nave frees values from time to time and not at once, and a list that grows is copied into a place of twice the size.
+- Values that are dropped do not add up: 3 million short texts needed 8 MB.
+
+Source:
+
+- Nave does not have the shortest source. Python needs 40 percent fewer bytes, Go 28 percent and Rust 25 percent. C++ and Java need about as many, and C half as many again, because it has no lists, maps or joined texts.
 
 These are small programs that one AI model wrote, so a specialist in each language could improve them. They say nothing about large programs, threads or how well an AI edits each language. Bytes are not tokens. `--tokens` counts those of a model with tiktoken, which downloads a table on first use, and has not been run yet.
 

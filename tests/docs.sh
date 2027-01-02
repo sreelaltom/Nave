@@ -14,4 +14,5 @@ awk -v base="$tmp/guide/docs/libraries" '/^```nave$/ { n++; active=1; next } /^`
 [ "$(./build/nave run "$tmp/guide/docs/libraries1.nave")" = "$(printf 'Loading\nmissing.json: No such file or directory')" ]
 ./build/nave check "$tmp/guide/docs/libraries2.nave" > /dev/null
 python3 tests/contracts.py
+python3 tests/doc_checks.py
 echo "AI guide checks passed"
