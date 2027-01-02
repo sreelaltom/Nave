@@ -1,7 +1,8 @@
 """Compare the parser written in Nave with the one in the C++ compiler.
 
-Both print how they read a program, with compiler/main.nave and nave syntax. The programs are those in the
-repository, and copies of them with random damage. NAVE_PARSER_DAMAGED sets how many of those, and
+Both print how they read a program and its mistakes, with compiler/syntax.nave and nave syntax. The programs are
+those in the repository, and copies of them with random damage. tests/nave_checker.py does the same for mistakes in
+names and types, and uses compare() from here. NAVE_PARSER_DAMAGED sets how many of those, and
 NAVE_PARSER_FIRST the first random seed.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -16,14 +17,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NAVE = ROOT / "build/nave"
-# Messages about the form of an expression. Other mistakes in an expression need its types.
-FORM = ("unexpected ", "expected expression", "expected field name", "expected type", "expected )", "expected ]", "expected ,", "expected [", "expected (",
-        "unterminated text", "invalid exponent", "unknown text escape", "integer outside", "decimal outside", "write each entry", "there are no slices",
-        "fail must follow", "try must start", "this expression is nested", "else after try", "try needs a call", "=> cannot use try", "the keys of a map are Int or Text")
-# The table of operations of the runtime belongs to the type checker.
-LATER = re.compile(r"unknown runtime operation|\w+ has inputs \(|\w+ needs uses ")
-# The C++ compiler looks for names in the text of a type, so it can take more than one word as a name.
-ODD = re.compile(r"unknown import \S+ |module \S+ does not export (\d|\w+[^\w,])")
 SNIPPETS = ["(", ")", "[", "]", ":", ",", ".", "=", "==", "=>", "+", "-", "not ", " and ", " or ", '"', "#", " in ", "end", "else", "if x", "let ", "set ", "try ", " else ", "fail ",
             "unit A", "record B", "export ", "import ", "for i in xs", "while ", "uses ", "out ", "from ", "test \"a\"", "List[", "Map[Text, Int]", "1.5e", "7", "\\", "'", "return ", "x += 1", "{", "}"]
 
@@ -58,13 +51,14 @@ def compare(parser, path):
     old, new = run([NAVE, "syntax", path]), run([parser, path, ROOT / "std"])
     if old == new:
         return [], new.count(" = "), 0
-    (tree, problems, mistakes), (tree2, problems2, mistakes2) = read(old), read(new)
-    for line, message in list(problems.items()):
-        if LATER.match(message):
-            return [], 0, 0
-    wrong = [f"problem {line}: C++ {problems.get(line)!r}, Nave {problems2.get(line)!r}"
-             for line in sorted({*problems, *problems2}) if problems.get(line) != problems2.get(line)
-             and not ODD.match(problems.get(line, ""))]
+    (tree, *found), (tree2, *found2) = read(old), read(new)
+    if not any(line.startswith(("unit ", "test ")) for line in tree) and not any(found):
+        # nave syntax leaves this message out, and it has no first line for an empty file.
+        done = subprocess.run([NAVE, "check", path], capture_output=True, text=True)
+        found[1][1] = re.sub(r"^.*?1: ", "", done.stderr.strip())
+        tree = [line.replace("file 0 ", "file 1 ") for line in tree]
+    wrong = [f"{word} {line}: C++ {one.get(line)!r}, Nave {two.get(line)!r}" for word, one, two in zip(("problem", "mistake"), found, found2)
+             for line in sorted({*one, *two}) if one.get(line) != two.get(line)]
     both = alone = 0
     if len(tree) != len(tree2):
         first = next((i for i, pair in enumerate(zip(tree, tree2)) if pair[0].split(" = ")[0] != pair[1].split(" = ")[0]), min(len(tree), len(tree2)))
@@ -79,14 +73,6 @@ def compare(parser, path):
                 pass  # The name of a value that cannot have one.
             else:
                 wrong.append(f"tree: C++ {a!r}, Nave {b!r}")
-    for line, message in mistakes2.items():
-        other = mistakes.get(line)
-        if other and other.startswith(FORM) and not other.startswith(message):
-            wrong.append(f"mistake {line}: C++ {other!r}, Nave {message!r}")
-    if not problems:
-        for line, message in mistakes.items():
-            if message.startswith(FORM) and line not in mistakes2:
-                wrong.append(f"mistake {line}: C++ {message!r}, Nave none")
     return wrong, both, alone
 
 
@@ -119,12 +105,26 @@ def damaged(source, seed):
     return "\n".join(lines)
 
 
+def operations():
+    """The names that differ between the table of runtime operations in C++ and the one in Nave."""
+    table = (ROOT / "src/operations.hpp").read_text().split("> operations = {\n")[1].split("\n};")[0]
+    first = {}
+    for row in table.splitlines():
+        name, inputs, output, capability = re.fullmatch(r'\s*\{"(\w+)",\{(.*?)\},"([^"]+)","(\w+)"\},?', row).groups()
+        first[name] = f'{name}({", ".join(re.findall(chr(34) + "(.*?)" + chr(34), inputs))}) {output} {capability}'
+    second = {}
+    for text in re.findall(r'set table = table \+ "(.*)"', (ROOT / "compiler/operations.nave").read_text()):
+        for row in text.split("\\n")[:-1]:
+            second[row.split("(")[0]] = row
+    return len(first), sorted(name for name in first.keys() | second.keys() if first.get(name) != second.get(name))
+
+
 def main():
     programs = sorted({path for folder in ("examples", "std", "benchmarks", "compiler", "docs") for path in (ROOT / folder).rglob("*.nave")})
     count, first = int(os.environ.get("NAVE_PARSER_DAMAGED", "600")), int(os.environ.get("NAVE_PARSER_FIRST", "1"))
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
         parser = Path(folder) / "parser"
-        run([NAVE, "build", ROOT / "compiler/main.nave", "-o", parser, "--allow", "files"])
+        run([NAVE, "build", ROOT / "compiler/syntax.nave", "-o", parser, "--allow", "files"])
         small = [path for path in programs if path.stat().st_size < 20000]
 
         def broken(seed):
@@ -143,12 +143,14 @@ def main():
 
         whole = list(pool.map(lambda path: compare(parser, path), programs))
         hurt = list(pool.map(broken, range(first, first + count)))
-    failed = [(path, result[0]) for path, result in zip(programs, whole) if result[0]]
+    known, strange = operations()
+    failed = [("runtime operation " + name, ["differs between src/operations.hpp and compiler/operations.nave"]) for name in strange]
+    failed += [(path, result[0]) for path, result in zip(programs, whole) if result[0]]
     failed += [(f"{small[seed % len(small)]} damaged by {seed}", result[0]) for seed, result in zip(range(first, first + count), hurt) if result[0]]
     for path, wrong in failed[:int(os.environ.get("SHOW", "12"))]:
         print(path, *wrong[:3], sep="\n    ")
     both, alone = (sum(result[i] for result in whole) for i in (1, 2))
-    print(f"{len(programs)} programs, {both} statements alike, {alone} that only the Nave parser read, {count} damaged programs, {len(failed)} different")
+    print(f"{len(programs)} programs, {both} statements alike, {alone} that only the Nave parser read, {count} damaged programs, {known} runtime operations, {len(failed)} different")
     sys.exit(bool(failed))
 
 

@@ -1,117 +1,26 @@
-# Prints how a program is read: its units, records and mistakes. This is the first part of the compiler in Nave.
+# Checks a program and prints OK, or each line with a mistake. It makes no executable yet.
 #
 # nave run compiler/main.nave --allow files FILE LIBRARY
 # LIBRARY is the folder of the standard library.
 import "std/collections.nave" as items
-import "declarations.nave" as declarations
-import "expressions.nave" as expressions
-import "files.nave" as files
-import "names.nave" as names
-import "statements.nave" as statements
+import "checker.nave" as checker
+import "program.nave" as program
+import "reading.nave" as reading
 
-record Shown
-    lines: List[Text]
-    mistakes: List[files.Problem]
-end
-
-unit Listed
-    values: List[declarations.Field]
-    before: Text
-    out List[Text]
-    var lines = List[Text]()
-    for field in values
-        set lines = append(lines, before + field.name + ": " + field.type)
-    end
-    => lines
-end
-
-# The statements with one more space for each block around them.
-unit Statements
-    body: List[statements.Statement]
-    before: Text
-    given: Shown
-    out Shown
-    var result = given
-    for statement in body
-        var value = "?"
-        if statement.mistake != ""
-            set result = Shown(result.lines, append(result.mistakes, files.Problem(statement.line, statement.mistake)))
-        else if statement.problem == ""
-            set value = expressions.Steps(statement.expression)
-        end
-        let line = before + toText(statement.line) + " " + statement.kind + " " + statement.name + " = " + value
-        set result = Shown(append(result.lines, line), result.mistakes)
-        set result = Statements(statement.yes, before + " ", result)
-        if size(statement.no) > 0
-            set result = Shown(append(result.lines, before + "else"), result.mistakes)
-            set result = Statements(statement.no, before + " ", result)
-        end
-    end
-    => result
-end
-
-unit Head
-    item: declarations.Unit
-    out Text
-    var line = "unit " + item.name
-    if item.test != ""
-        set line = "test " + item.test
-    end
-    set line = line + " " + toText(item.line) + "-" + toText(item.stop)
-    if item.cut
-        => line + " cut"
-    end
-    => line
-end
-
-# The first message about each line, in the order of the lines.
-unit Ordered
-    problems: List[files.Problem]
-    word: Text
-    out List[Text]
-    var first = Map[Int, Text]()
-    for problem in problems
-        if not has(first, problem.line)
-            set first = put(first, problem.line, problem.message)
-        end
-    end
-    var lines = List[Text]()
-    for line in items.SortInt(keys(first))
-        set lines = append(lines, word + " " + toText(line) + ": " + first[line])
-    end
-    => lines
-end
-
-unit Show
-    loaded: files.Loaded
-    tree: declarations.Tree
-    problems: List[files.Problem]
+unit Shown
+    known: program.Program
+    problems: Map[Int, Text]
     out Text
     var lines = List[Text]()
-    var mistakes = List[files.Problem]()
-    for id in items.RangeInt(0, size(loaded.files))
-        set lines = append(lines, "file " + toText(loaded.files[id].first) + " " + loaded.files[id].name)
-    end
-    for item in tree.records
-        set lines = append(lines, "record " + item.name + " " + toText(item.line) + "-" + toText(item.stop))
-        set lines = items.Concat(lines, Listed(item.fields, " "))
-    end
-    for item in tree.units
-        set lines = append(lines, Head(item))
-        if not item.cut
-            set lines = items.Concat(lines, Listed(item.inputs, " in "))
-            set lines = append(lines, " uses " + joinText(item.effects, ", "))
-            set lines = append(lines, " out " + item.output)
-            for external in item.external
-                set lines = append(lines, " from " + external.library + " " + external.kind + " " + external.symbol)
-            end
-            let shown = Statements(item.body, " ", Shown([], mistakes))
-            set lines = items.Concat(lines, shown.lines)
-            set mistakes = shown.mistakes
+    for line in items.SortInt(keys(problems))
+        let file = known.files[program.FileOf(known, line)]
+        let at = line - file.first
+        set lines = append(lines, file.path + ":" + toText(at + 1) + ": " + problems[line])
+        if at < size(file.source)
+            set lines = append(lines, " " + file.source[at])
         end
     end
-    set lines = items.Concat(lines, Ordered(problems, "problem"))
-    => joinText(items.Concat(lines, Ordered(mistakes, "mistake")), "\n")
+    => joinText(lines, "\n")
 end
 
 unit Main
@@ -119,21 +28,13 @@ unit Main
     library: Text
     uses files
     out Text
-    let result = files.Load(path, library)
-    if not result.ok
-        => "error: " + result.error
+    let read = reading.Read(path, library)
+    if not read.ok
+        => "error: " + read.error
     end
-    let loaded = result.value
-    var problems = loaded.problems
-    var resolved = List[files.File]()
-    for id in items.RangeInt(0, size(loaded.files))
-        let lines = names.ResolveLines(loaded, id, library)
-        set problems = items.Concat(problems, lines.problems)
-        set resolved = append(resolved, files.File(loaded.files[id], lines: lines.lines))
+    let checked = checker.Check(read.value.known, read.value.tree, read.value.before)
+    if size(checked.problems) == 0
+        => "OK"
     end
-    var parsed = declarations.Parsed(declarations.Tree([], [], problems), false)
-    for file in resolved
-        set parsed = declarations.ParseFile(file, parsed)
-    end
-    => Show(loaded, parsed.tree, parsed.tree.problems)
+    => Shown(read.value.known, checked.problems)
 end

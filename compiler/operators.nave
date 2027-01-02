@@ -1,0 +1,275 @@
+# The types of operators, indexes and fields, and of the operations that are built into the language.
+import "std/text.nave" as text
+import "conversions.nave" as conversions
+import "expressions.nave" as expressions
+import "program.nave" as program
+import "scope.nave" as scope
+import "types.nave" as types
+
+unit Good
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    type: Text
+    out scope.ResultValue
+    => scope.ResultValue(true, scope.Typed(given, parts, type), "")
+end
+
+export unit Unary
+    given: expressions.Expression
+    value: expressions.Expression
+    out scope.ResultValue
+    if given.name == "not"
+        if value.type != "Bool"
+            => fail "not requires Bool"
+        end
+    else if not types.IsNumber(value.type)
+        => fail "numeric unary operator requires a number"
+    end
+    => Good(given, [value], value.type)
+end
+
+export unit Binary
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let sign = given.name
+    let a = parts[0].type
+    let b = parts[1].type
+    let numbers = types.IsNumber(a) and types.IsNumber(b)
+    var type = "Int"
+    if a == "Decimal" or b == "Decimal"
+        set type = "Decimal"
+    end
+    if sign == "and" or sign == "or"
+        if a != "Bool" or b != "Bool"
+            => fail sign + " requires Bool operands"
+        end
+        => Good(given, parts, "Bool")
+    else if sign == "+" or sign == "-"
+        if numbers
+            => Good(given, parts, type)
+        else if sign == "+" and a == "Text" and b == "Text"
+            => Good(given, parts, "Text")
+        end
+        var hint = ""
+        if a == "Text" or b == "Text"
+            set hint = ", use toText for a number"
+        else if types.IsList(a)
+            set hint = ", use append to add one value to a list"
+        end
+        => fail "expected numeric operands or Text + Text, got " + a + " and " + b + hint
+    else if sign == "//"
+        if a == "Int" and b == "Int"
+            => fail "unexpected token /, / between Ints already gives an Int"
+        end
+        => fail "unexpected token /, use Floor from std/math.nave around a / b"
+    else if sign == "*" or sign == "/" or sign == "%"
+        if not numbers
+            => fail "expected numeric operands"
+        else if sign == "%" and type == "Decimal"
+            => fail "% requires Int operands"
+        end
+        => Good(given, parts, type)
+    end
+    let problem = ComparisonProblem(sign, a, b)
+    if problem != ""
+        => fail problem
+    end
+    => Good(given, parts, "Bool")
+end
+
+unit ComparisonProblem
+    sign: Text
+    a: Text
+    b: Text
+    out Text
+    if a == "Text" and b == "Text" or types.IsNumber(a) and types.IsNumber(b)
+        => ""
+    end
+    let message = "cannot compare " + a + " and " + b
+    if not types.IsPrimitive(a) or not types.IsPrimitive(b)
+        => message + ", compare their fields or elements"
+    else if a == "Text" or b == "Text"
+        => message
+    else if a != b or sign != "==" and sign != "!="
+        => message + " with " + sign
+    end
+    => ""
+end
+
+export unit Index
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let type = parts[0].type
+    if types.IsMap(type)
+        if parts[1].type != types.Key(type)
+            => fail KeyProblem(type, parts[1].type)
+        end
+        => Good(given, parts, types.Value(type))
+    else if not types.IsList(type) or parts[1].type != "Int"
+        => fail "indexing requires a List and Int, or a Map and one of its keys"
+    end
+    => Good(given, parts, types.Element(type))
+end
+
+export unit Field
+    known: program.Program
+    given: expressions.Expression
+    value: expressions.Expression
+    out scope.ResultValue
+    let type = value.type
+    if not has(known.records, type)
+        let measured = scope.IsAmong(given.name, "size length len count") and (type == "Text" or types.IsList(type) or types.IsMap(type))
+        if measured
+            => fail "use size(value) for the length of a Text, List or Map"
+        else if types.IsMap(type)
+            => fail "a map has no fields or methods, use put, get, has, remove, keys or size"
+        end
+        => fail type + " has no fields or methods, call a unit such as Name(value)"
+    else if known.records[type].broken
+        => fail ""
+    end
+    let field = program.FieldOf(known.records[type].fields, given.name)
+    if field.present
+        => Good(given, [value], field.value.type)
+    end
+    var names = List[Text]()
+    for other in known.records[type].fields
+        set names = append(names, other.name)
+    end
+    => fail "unknown field " + given.name + ", " + type + " has " + joinText(names, ", ")
+end
+
+unit KeyProblem
+    type: Text
+    given: Text
+    out Text
+    => "the keys of this map are " + types.Key(type) + ", got " + given
+end
+
+# A map with one more entry.
+export unit Put
+    known: program.Program
+    type: Text
+    key: expressions.Expression
+    value: expressions.Expression
+    out scope.ResultValue
+    if key.type != types.Key(type)
+        => fail KeyProblem(type, key.type)
+    end
+    let converted = conversions.Convert(known, value, types.Value(type))
+    if converted.type != types.Value(type)
+        => fail "the values of this map are " + types.Value(type) + ", got " + converted.type
+    end
+    => scope.ResultValue(true, converted, "")
+end
+
+unit MapForm
+    name: Text
+    out Text
+    if name == "put"
+        => "put(map, key, value)"
+    else if name == "get"
+        => "get(map, key, fallback)"
+    else if name == "keys"
+        => "keys(map)"
+    end
+    => name + "(map, key)"
+end
+
+# An operation that is built into the language.
+unit Built
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    type: Text
+    out scope.ResultValue
+    => scope.ResultValue(true, expressions.Expression("built", given.name, parts, [], type, given.at, given.stop), "")
+end
+
+# put, get, has, remove and keys.
+export unit MapCall
+    known: program.Program
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let name = given.name
+    let form = MapForm(name)
+    if size(parts) == 0
+        => fail name + " is used as " + form
+    end
+    let type = parts[0].type
+    if not types.IsMap(type)
+        => fail name + " is used as " + form + ", got " + type + " as map"
+    else if size(parts) != size(splitText(form, ","))
+        => fail name + " is used as " + form
+    else if name == "keys"
+        => Built(given, parts, "List[" + types.Key(type) + "]")
+    else if name == "put" or name == "get"
+        let value = try Put(known, type, parts[1], parts[2])
+        if name == "put"
+            => Built(given, [parts[0], parts[1], value], type)
+        end
+        => Built(given, [parts[0], parts[1], value], types.Value(type))
+    else if parts[1].type != types.Key(type)
+        => fail KeyProblem(type, parts[1].type)
+    else if name == "has"
+        => Built(given, parts, "Bool")
+    end
+    => Built(given, parts, type)
+end
+
+# size, joinText, splitText, append, toText and toInt.
+export unit Builtin
+    known: program.Program
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let name = given.name
+    let count = size(parts)
+    var first = ""
+    var second = ""
+    if count > 0
+        set first = parts[0].type
+    end
+    if count > 1
+        set second = parts[1].type
+    end
+    if name == "size"
+        if first == "Text" or types.IsList(first) or types.IsMap(first)
+            => Built(given, parts, "Int")
+        end
+        => fail "size requires Text, List or Map"
+    else if name == "joinText"
+        if first == "List[Text]" and second == "Text"
+            => Built(given, parts, "Text")
+        end
+        => fail "joinText requires List[Text] and Text"
+    else if name == "splitText"
+        if count == 2 and first == "Text" and second == "Text"
+            => Built(given, parts, "List[Text]")
+        end
+        => fail "splitText requires Text and Text"
+    else if name == "toInt"
+        if count == 1 and first == "Decimal"
+            => Built(given, parts, "Int")
+        else if count == 1 and first == "Text"
+            => fail "toInt requires a Decimal, use ParseInt from std/text.nave for a Text"
+        end
+        => fail "toInt requires a Decimal"
+    else if name == "toText"
+        if count == 2 and types.IsNumber(first) and second == "Int"
+            => Built(given, [conversions.Convert(known, parts[0], "Decimal"), parts[1]], "Text")
+        else if count == 1 and types.IsPrimitive(first)
+            => Built(given, parts, "Text")
+        end
+        => fail "toText requires Int, Decimal, Bool or Text, or a number and Int decimal places"
+    else if count != 2 or not types.IsList(first)
+        => fail "append requires a List and a value"
+    end
+    let value = conversions.Convert(known, parts[1], types.Element(first))
+    if value.type != types.Element(first)
+        => fail "append expects " + types.Element(first) + ", got " + value.type
+    end
+    => Built(given, [parts[0], value], first)
+end

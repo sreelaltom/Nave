@@ -1,0 +1,253 @@
+# What a name that is not known probably means.
+import "std/collections.nave" as items
+import "std/text.nave" as text
+import "files.nave" as files
+import "names.nave" as names
+import "program.nave" as program
+import "tokens.nave" as tokens
+import "types.nave" as types
+
+export unit WithHint
+    message: Text
+    hint: Text
+    out Text
+    if hint == ""
+        => message
+    end
+    => message + ", " + hint
+end
+
+# What a name or type of another language is called here, or "".
+export unit OtherName
+    name: Text
+    out Text
+    let same = Map[Text, Text]("nil": "null", "None": "null", "undefined": "null", "NULL": "null", "println": "print", "Dict": "Map", "dict": "Map", "HashMap": "Map", "map": "Map", "Integer": "Int", "integer": "Int", "Long": "Int", "long": "Int", "i64": "Int", "i32": "Int", "int64": "Int", "Real": "Decimal", "real": "Decimal", "Number": "Decimal", "number": "Decimal", "f64": "Decimal", "float64": "Decimal", "double": "Decimal", "Double": "Decimal", "Float": "Decimal", "bool": "Bool", "boolean": "Bool", "Boolean": "Bool", "text": "Text", "list": "List")
+    let other = get(same, name, "")
+    let hint = Meaning(name)
+    if hint != "" or other == ""
+        => hint
+    else if Meaning(other) != ""
+        => Meaning(other)
+    end
+    => "use " + other
+end
+
+unit Meaning
+    name: Text
+    out Text
+    let meanings = Map[Text, Text]("null": "there is no null, use a record with present and value, such as core.MaybeInt", "len": "use size", "length": "use size", "count": "use size", "str": "use toText", "string": "use Text", "String": "use Text", "print": "import std/io.nave for io.WriteLine, or return the text from Main", "range": "import std/collections.nave for RangeInt(start, stop)", "int": "use toInt for a Decimal, or ParseInt from std/text.nave for a Text", "isInt": "ParseInt from std/text.nave gives a record with ok and value", "parseInt": "use ParseInt from std/text.nave", "float": "use ParseDecimal from std/text.nave", "Map": "use Map[Text, Int]() with the types of the keys and values", "True": "use true", "False": "use false", "abs": "import std/math.nave for AbsInt or AbsDecimal", "split": "use splitText", "join": "use joinText", "push": "use append", "match": "there is no match, use if and else if", "switch": "there is no switch, use if and else if", "if": "there is no if inside an expression, use an if block", "lambda": "there are no lambdas, write a unit")
+    => get(meanings, name, "")
+end
+
+# The name in a hint such as use Int, or "".
+unit Advised
+    hint: Text
+    out Text
+    let name = text.Slice(hint, 4, size(hint))
+    if text.StartsWith(hint, "use ") and tokens.IsName(name)
+        => name
+    end
+    => ""
+end
+
+# A type of another language as it is written here, such as List<string>, int[] or dict[str, int]. Names that are
+# not known stay as they are.
+unit Translated
+    given: Text
+    out Text
+    let type = text.Trim(given)
+    let count = size(type)
+    let open = Opening(type)
+    if count > 2 and text.EndsWith(type, "[]")
+        => "List[" + Translated(text.Slice(type, 0, count - 2)) + "]"
+    else if count > 2 and text.StartsWith(type, "[") and text.EndsWith(type, "]")
+        => "List[" + Translated(text.Slice(type, 1, count - 2)) + "]"
+    else if open < 0
+        => get(Map[Text, Text]("int": "Int", "float": "Decimal", "str": "Text"), type, Either(Advised(OtherName(type)), type))
+    end
+    let name = " " + text.Trim(text.Slice(type, 0, open)) + " "
+    let list = text.Contains(" List list Array array Vec vector Seq ", name)
+    if not list and not text.Contains(" Map map Dict dict HashMap ", name) or name == "  "
+        => type
+    end
+    var parts = List[Text]()
+    for part in Parts(text.Slice(type, open + 1, count - open - 2))
+        set parts = append(parts, Translated(part))
+    end
+    if list
+        => "List[" + joinText(parts, ", ") + "]"
+    end
+    => "Map[" + joinText(parts, ", ") + "]"
+end
+
+unit Either
+    first: Text
+    second: Text
+    out Text
+    if first == ""
+        => second
+    end
+    => first
+end
+
+unit Opening
+    type: Text
+    out Int
+    var at = 0
+    for character in splitText(type, "")
+        if text.Contains("[<(", character)
+            => at
+        end
+        set at = at + 1
+    end
+    => 0 - 1
+end
+
+# The parts between commas that are not inside other brackets.
+unit Parts
+    given: Text
+    out List[Text]
+    var parts = List[Text]()
+    var part = ""
+    var depth = 0
+    for character in splitText(given + ",", "")
+        if text.Contains("[<(", character)
+            set depth = depth + 1
+        else if text.Contains("]>)", character)
+            set depth = depth - 1
+        end
+        if character == "," and depth == 0
+            set parts = append(parts, part)
+            set part = ""
+        else
+            set part = part + character
+        end
+    end
+    => parts
+end
+
+# The message about a type that is not known. inner is the unknown name in it.
+export unit UnknownType
+    known: program.Program
+    line: Int
+    type: Text
+    inner: Text
+    out Text
+    let message = "unknown type " + type
+    let other = get(Map[Text, Text]("int": "use Int", "float": "use Decimal", "str": "use Text"), inner, OtherName(inner))
+    let translated = Translated(type)
+    if text.EndsWith(inner, ",")
+        => message + ", leave out the comma"
+    else if text.EndsWith(inner, ";")
+        => message + ", leave out the semicolon"
+    else if text.EndsWith(inner, "?")
+        => message + ", use a record with present and value, such as core.MaybeInt"
+    else if Advised(other) == "" and translated != type
+        => message + ", use " + translated
+    else if Advised(other) == "" and tokens.IsName(inner)
+        var choices = ["Int", "Decimal", "Bool", "Text"]
+        let symbols = known.files[program.FileOf(known, line)].symbols
+        for name in keys(symbols)
+            if has(known.records, symbols[name])
+                set choices = append(choices, name)
+            end
+        end
+        let near = names.Closest(inner, choices)
+        if near != ""
+            => message + ", use " + near
+        end
+    end
+    => WithHint(message, other)
+end
+
+# A name for an import of a library file that no value in the file has.
+unit FreeAlias
+    file: files.File
+    name: Text
+    out Text
+    for raw in file.source
+        let code = text.Trim(raw)
+        for word in ["let ", "var ", "for ", ""]
+            if text.StartsWith(code, word + name)
+                let rest = text.Slice(code, size(word + name), size(code))
+                let next = text.Slice(rest, 0, 1)
+                if word == "" and text.StartsWith(text.Trim(rest), ":") or word != "" and next != "" and not (tokens.IsLetter(next) or tokens.IsDigit(next))
+                    => "std_" + name
+                end
+            end
+        end
+    end
+    => name
+end
+
+# A unit of the library by the name that a file gives its module.
+unit InLibrary
+    known: program.Program
+    id: Int
+    module: Text
+    name: Text
+    out Text
+    let file = known.files[id]
+    for alias in items.SortText(keys(file.imports))
+        let target = known.files[file.imports[alias]]
+        if text.EndsWith("/" + target.path, "/" + module + ".nave") and has(target.exports, name)
+            => alias + "." + name
+        end
+    end
+    => FreeAlias(file, module) + "." + name
+end
+
+# The unit that was probably meant by an unknown one, or "". Starts with ? for a question about the library.
+unit Meant
+    known: program.Program
+    id: Int
+    name: Text
+    out Text
+    let famous = Map[Text, Text]("abs": "math.AbsInt", "trim": "text.Trim", "strip": "text.Trim", "replace": "text.Replace", "startsWith": "text.StartsWith", "endsWith": "text.EndsWith", "contains": "text.Contains", "indexOf": "text.IndexOf", "sorted": "collections.SortInt", "unique": "collections.Distinct", "reverse": "collections.Reverse", "reversed": "collections.Reverse", "sum": "collections.SumInt", "parseInt": "text.ParseInt", "min": "math.MinInt", "max": "math.MaxInt", "sqrt": "math.Sqrt", "floor": "math.Floor", "ceil": "math.Ceil", "round": "math.Round")
+    if has(famous, name)
+        let parts = splitText(famous[name], ".")
+        => InLibrary(known, id, parts[0], parts[1])
+    end
+    let file = known.files[id]
+    var choices = items.Concat(["size", "append", "toText", "toInt", "toJson", "splitText", "joinText"], keys(file.symbols))
+    var same = List[Text]()
+    for alias in keys(file.imports)
+        for item in keys(known.files[file.imports[alias]].exports)
+            set choices = append(choices, alias + "." + item)
+            if item == name
+                set same = append(same, alias + "." + item)
+            end
+        end
+    end
+    if size(same) == 1
+        => same[0]
+    else if size(same) == 0
+        let question = "unit " + name
+        if not has(known.answers, question)
+            => "?" + question
+        else if known.answers[question] != ""
+            => InLibrary(known, id, known.answers[question], name)
+        end
+    end
+    => names.Closest(name, choices)
+end
+
+# The hint about an unknown unit, or "". Starts with ? for a question about the library.
+export unit UnknownUnit
+    known: program.Program
+    id: Int
+    name: Text
+    out Text
+    let hint = OtherName(name)
+    let word = " " + name + " "
+    if text.Contains(" toReal toDecimal toFloat Decimal double float64 ", word)
+        => "multiply an Int by 1.0 for a Decimal"
+    else if hint != "" or text.Contains(" toString range ", word)
+        => hint
+    end
+    let meant = Meant(known, id, name)
+    if meant == "" or text.StartsWith(meant, "?")
+        => meant
+    end
+    => "use " + meant
+end

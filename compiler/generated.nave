@@ -1,0 +1,200 @@
+# Units that the source does not have. They turn values into JSON, rows of a table and values of a database.
+import "std/collections.nave" as items
+import "declarations.nave" as declarations
+import "expressions.nave" as expressions
+import "program.nave" as program
+import "statements.nave" as statements
+import "tokens.nave" as tokens
+import "types.nave" as types
+
+unit Input
+    name: Text
+    type: Text
+    out declarations.Field
+    => declarations.Field(name, type, 0)
+end
+
+# A unit with this source, on the line that needs it.
+unit Written
+    name: Text
+    inputs: List[declarations.Field]
+    output: Text
+    code: List[Text]
+    line: Int
+    out declarations.Unit
+    var lines = List[statements.Source]()
+    for row in code
+        set lines = append(lines, statements.Source(line, tokens.ReadLine(row), ""))
+    end
+    let body = statements.Block(statements.Scope(lines, Map[Text, Int](), false), 0, 0)
+    => declarations.Unit(program.NoUnit(), name: name, line: line, stop: line, inputs: inputs, output: output, body: body.statements)
+end
+
+# A unit that is an operation of the runtime.
+unit Operation
+    name: Text
+    operation: Text
+    input: declarations.Field
+    output: Text
+    line: Int
+    out declarations.Unit
+    => declarations.Unit(program.NoUnit(), name: name, line: line, stop: line, inputs: [input], output: output, external: [declarations.External("nave", "", operation)])
+end
+
+unit JsonUnit
+    known: program.Program
+    name: Text
+    type: Text
+    line: Int
+    out declarations.Unit
+    if type == "Text"
+        => Operation(name, "quote_json", Input("text", type), "Text", line)
+    else if type == "Decimal"
+        # JSON has no infinity and no NaN, which become null.
+        => Operation(name, "json_decimal", Input("value", type), "Text", line)
+    end
+    var code = List[Text]()
+    if types.IsList(type)
+        set code = ["var parts = List[Text]()", "for item in value", "set parts = append(parts, toJson(item))", "end", "=> \"[\" + joinText(parts, \",\") + \"]\""]
+    else if types.IsMap(type)
+        # JSON has Text keys only.
+        var key = "key"
+        if types.Key(type) == "Int"
+            set key = "toText(key)"
+        end
+        set code = ["var parts = List[Text]()", "for key in keys(value)", "set parts = append(parts, toJson(" + key + ") + \":\" + toJson(value[key]))", "end", "=> \"{\" + joinText(parts, \",\") + \"}\""]
+    else if program.IsMaybe(known, type)
+        set code = ["if value.present", "=> toJson(value.value)", "end", "=> \"null\""]
+    else
+        let fields = known.records[type].fields
+        if size(fields) == 1 and fields[0].name == "json" and fields[0].type == "Text"
+            set code = ["=> value.json"]
+        else
+            var row = "=> \"{"
+            for field in fields
+                if row != "=> \"{"
+                    set row = row + " + \","
+                end
+                set row = row + "\\\"" + field.name + "\\\":\" + toJson(value." + field.name + ")"
+            end
+            set code = [row + " + \"}\""]
+        end
+    end
+    => Written(name, [Input("value", type)], "Text", code, line)
+end
+
+# Turns a record such as core.MaybeInt into the value of a database.
+unit MaybeUnit
+    known: program.Program
+    name: Text
+    type: Text
+    given: Text
+    line: Int
+    out declarations.Unit
+    let inner = program.Maker(known, type, known.records[given].fields[1].type)
+    let none = program.Beside(known, type, "Null", [])
+    => Written(name, [Input("given", given)], type, ["if given.present", "=> " + inner + "(given.value)", "end", "=> " + none + "()"], line)
+end
+
+unit ColumnName
+    type: Text
+    row: Text
+    out Text
+    => "__nave_m_column_" + type + "_" + row
+end
+
+unit Stopper
+    line: Int
+    out declarations.Unit
+    => Operation("__nave_m_stop", "stop", Input("text", "Text"), "Bool", line)
+end
+
+# The units that read one column or stop the program.
+unit ColumnUnits
+    known: program.Program
+    type: Text
+    row: Text
+    line: Int
+    out List[declarations.Unit]
+    let inputs = [Input("row", row), Input("column", "Text"), Input("place", "Text")]
+    let name = ColumnName(type, row)
+    if program.IsMaybe(known, type)
+        let inner = known.records[type].fields[1].type
+        let null = program.Beside(known, row, "IsNull", [row, "Text"])
+        let code = ["if " + null + "(row, column)", "=> " + program.EmptyValue(known, type), "end", "=> " + type + "(true, " + ColumnName(inner, row) + "(row, column, place))"]
+        => append(ColumnUnits(known, inner, row, line), Written(name, inputs, type, code, line))
+    end
+    let reader = program.Beside(known, row, type + "Of", [row, "Text"])
+    let code = ["let found = " + reader + "(row, column)", "if not found.ok", "let stopped = __nave_m_stop(place + \": column \" + found.error)", "end", "=> found.value"]
+    => [Stopper(line), Written(name, inputs, type, code, line)]
+end
+
+# The units that make a record from a row, except for the named fields.
+unit RowUnits
+    known: program.Program
+    name: Text
+    type: Text
+    row: Text
+    named: List[Text]
+    line: Int
+    out List[declarations.Unit]
+    var units = List[declarations.Unit]()
+    var inputs = [Input("__nave_row", row), Input("__nave_place", "Text")]
+    var values = List[Text]()
+    let fields = known.records[type].fields
+    for label in named
+        set inputs = append(inputs, program.FieldOf(fields, label).value)
+    end
+    for field in fields
+        if items.Contains(named, field.name)
+            set values = append(values, field.name + ": " + field.name)
+        else
+            set units = items.Concat(units, ColumnUnits(known, field.type, row, line))
+            set values = append(values, field.name + ": " + ColumnName(field.type, row) + "(__nave_row, \"" + field.name + "\", __nave_place)")
+        end
+    end
+    => append(units, Written(name, inputs, type, ["=> " + type + "(" + joinText(values, ", ") + ")"], line))
+end
+
+# The units that make a list from rows.
+unit RowsUnits
+    known: program.Program
+    name: Text
+    element: Text
+    row: Text
+    line: Int
+    out List[declarations.Unit]
+    var units = List[declarations.Unit]()
+    var code = ["var made = List[" + element + "]()", "for row in rows"]
+    if has(known.records, element) and not program.IsMaybe(known, element)
+        let reader = "__nave_m_row_" + element + "_" + row
+        set units = RowUnits(known, reader, element, row, [], line)
+        set code = append(code, "set made = append(made, " + reader + "(row, place))")
+    else
+        set units = append(ColumnUnits(known, element, row, line), Stopper(line))
+        set code = append(append(code, "if size(row.columns) != 1"), "let stopped = __nave_m_stop(place + \": the rows need one column, not \" + toText(size(row.columns)))")
+        set code = append(append(code, "end"), "set made = append(made, " + ColumnName(element, row) + "(row, row.columns[0], place))")
+    end
+    set code = append(append(code, "end"), "=> made")
+    => append(units, Written(name, [Input("rows", "List[" + row + "]"), Input("place", "Text")], "List[" + element + "]", code, line))
+end
+
+# The units that a checked expression of the kind json, convert, row or rows calls. Some may exist already.
+export unit UnitsFor
+    known: program.Program
+    value: expressions.Expression
+    line: Int
+    out List[declarations.Unit]
+    let labels = value.labels
+    if value.kind == "json"
+        => [JsonUnit(known, value.name, labels[0], line)]
+    else if value.kind == "row"
+        => RowUnits(known, value.name, value.type, labels[0], items.Slice(labels, 1, size(labels)), line)
+    else if value.kind == "rows"
+        => RowsUnits(known, value.name, labels[1], labels[0], line)
+    else if types.IsPrimitive(labels[1])
+        # A unit of the source, such as OfInt.
+        => []
+    end
+    => [MaybeUnit(known, value.name, labels[0], labels[1], line)]
+end

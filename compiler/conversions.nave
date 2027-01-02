@@ -1,0 +1,55 @@
+# Gives values the type that is expected, where the language converts them.
+import "expressions.nave" as expressions
+import "program.nave" as program
+import "scope.nave" as scope
+import "types.nave" as types
+
+# A value where a type is expected. Other values stay as they are, and the caller reports them.
+# The new kinds are decimal for an Int as a Decimal, and convert, which calls the unit name.
+export unit Convert
+    known: program.Program
+    value: expressions.Expression
+    wanted: Text
+    out expressions.Expression
+    if value.type == wanted
+        => value
+    else if value.type == "Int" and wanted == "Decimal"
+        => scope.Made("decimal", "", [value], "Decimal")
+    else if value.kind == "list" and types.IsList(wanted)
+        var parts = List[expressions.Expression]()
+        for part in value.parts
+            let item = Convert(known, part, types.Element(wanted))
+            if item.type != types.Element(wanted)
+                => value
+            end
+            set parts = append(parts, item)
+        end
+        => scope.Typed(value, parts, wanted)
+    end
+    let maker = program.Maker(known, wanted, value.type)
+    if maker == ""
+        => value
+    end
+    => expressions.Expression("convert", maker, [value], [wanted, value.type], wanted, value.at, value.stop)
+end
+
+# The elements of a list with this type.
+export unit Elements
+    known: program.Program
+    items: List[expressions.Expression]
+    type: Text
+    out scope.ResultValue
+    var parts = List[expressions.Expression]()
+    var wrong = ""
+    for item in items
+        let value = Convert(known, item, types.Element(type))
+        if value.type != types.Element(type) and wrong == ""
+            set wrong = "list expects " + types.Element(type) + ", got " + value.type
+        end
+        set parts = append(parts, value)
+    end
+    if wrong != ""
+        => fail wrong
+    end
+    => scope.ResultValue(true, scope.Made("make", "List", parts, type), "")
+end

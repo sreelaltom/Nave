@@ -1,0 +1,263 @@
+# Replaces try, and the lines of a test that must be true, by the let, if and return that they stand for.
+import "std/collections.nave" as items
+import "declarations.nave" as declarations
+import "expressions.nave" as expressions
+import "program.nave" as program
+import "scope.nave" as scope
+import "statements.nave" as statements
+import "tokens.nave" as tokens
+import "types.nave" as types
+import "values.nave" as values
+
+# Without ok, about has what was checked before the mistake.
+export record ResultSteps
+    ok: Bool
+    value: List[statements.Statement]
+    error: Text
+    about: expressions.Expression
+end
+
+unit Failed
+    wrong: scope.ResultValue
+    out ResultSteps
+    => ResultSteps(false, [], wrong.error, wrong.value)
+end
+
+unit Step
+    kind: Text
+    name: Text
+    value: expressions.Expression
+    line: Int
+    yes: List[statements.Statement]
+    out statements.Statement
+    => statements.Statement(kind, name, value, [], line, 0, yes, [], "", "")
+end
+
+# A value that was checked before.
+unit Done
+    value: expressions.Expression
+    out expressions.Expression
+    => expressions.New("done", "", [value])
+end
+
+unit NameOf
+    name: Text
+    out expressions.Expression
+    => expressions.New("name", name, [])
+end
+
+unit FieldOf
+    name: Text
+    field: Text
+    out expressions.Expression
+    => expressions.New("field", field, [NameOf(name)])
+end
+
+unit Not
+    value: expressions.Expression
+    out expressions.Expression
+    => expressions.New("unary", "not", [value])
+end
+
+export unit IsTry
+    statement: statements.Statement
+    out Bool
+    => size(statement.given) > 0 and scope.IsAmong(statement.kind, "let var set do return") and statement.given[0].text == "try"
+end
+
+# Whether the value after else names the error.
+unit NamesError
+    given: List[tokens.Token]
+    out Bool
+    var after = false
+    for at in items.RangeInt(0, size(given) - 1)
+        let word = given[at].text
+        if word == "error" and after and given[at + 1].text != ":" and given[at - 1].text != "."
+            => true
+        end
+        set after = after or word == "else"
+    end
+    => false
+end
+
+# What a unit returns when the call in a try without else failed, and result is its value.
+unit PassedOn
+    known: program.Program
+    output: Text
+    type: Text
+    result: Text
+    out expressions.Expression
+    if type == output
+        => NameOf(result)
+    end
+    var parts = List[Text]()
+    for field in known.records[output].fields
+        if field.name == "ok"
+            set parts = append(parts, "false")
+        else if field.name == "error"
+            set parts = append(parts, result + ".error")
+        else
+            set parts = append(parts, program.EmptyValue(known, field.type))
+        end
+    end
+    => values.Parsed(output + "(" + joinText(parts, ", ") + ")")
+end
+
+export unit Try
+    context: scope.Context
+    statement: statements.Statement
+    out ResultSteps
+    let known = context.known
+    let line = statement.line
+    if statement.expression.kind != "try"
+        => Failed(scope.Plain(statement.mistake))
+    end
+    let parts = statement.expression.parts
+    let call = values.Evaluate(context, parts[0])
+    if not call.ok
+        => Failed(call)
+    end
+    let type = call.value.type
+    var test = ""
+    if program.HasField(known, type, "ok", "Bool")
+        set test = "ok"
+    else if program.HasField(known, type, "present", "Bool")
+        set test = "present"
+    else
+        => Failed(scope.Mistake("try needs a record with an ok or present field, got " + type, call.value))
+    end
+    # No program can declare a name like this.
+    let result = "__nave_m_try" + toText(line)
+    let explains = program.HasField(known, type, "error", "Text")
+    var yes = List[statements.Statement]()
+    if size(parts) > 1
+        if explains and NamesError(statement.given)
+            set yes = [Step("let", "error", FieldOf(result, "error"), line, [])]
+        end
+        set yes = append(yes, Step("return", "else", parts[1], line, []))
+    else if context.head.test != ""
+        var said = List[expressions.Expression]()
+        if explains
+            set said = [FieldOf(result, "error")]
+        end
+        set yes = [Step("return", "", expressions.New("said", "", said), line, [])]
+    else
+        let problem = CannotPass(known, context.head, type, test == "ok" and explains)
+        if problem != ""
+            => Failed(scope.Mistake(problem, call.value))
+        else if known.records[context.head.output].broken
+            => Failed(scope.Mistake("", call.value))
+        end
+        set yes = [Step("return", "", PassedOn(known, context.head.output, type, result), line, [])]
+    end
+    var steps = [Step("let", result, Done(call.value), line, []), Step("if", "", Not(FieldOf(result, test)), line, yes)]
+    if statement.kind != "do"
+        var value = NameOf(result)
+        if program.HasField(known, type, "value", "")
+            set value = FieldOf(result, "value")
+        end
+        set steps = append(steps, Step(statement.kind, statement.name, value, line, []))
+    end
+    => ResultSteps(true, steps, "", call.value)
+end
+
+# Why try needs else, or "".
+unit CannotPass
+    known: program.Program
+    head: declarations.Unit
+    type: Text
+    whole: Bool
+    out Text
+    if not whole
+        => "try needs else here, because " + type + " has no ok and error to pass on"
+    else if not program.HasField(known, head.output, "ok", "Bool") or not program.HasField(known, head.output, "error", "Text")
+        => "try needs else here, because " + head.output + " has no ok and error to pass the failure on"
+    end
+    => ""
+end
+
+# Where the first comparison outside brackets is, unless and, or or not stands in the line. Otherwise -1.
+# A word before a bracket does not count, as in the C++ compiler, which takes it for a call.
+unit ComparisonAt
+    given: List[tokens.Token]
+    out Int
+    let none = 0 - 1
+    var depth = 0
+    var found = none
+    for at in items.RangeInt(0, size(given))
+        let word = given[at].text
+        if word == "(" or word == "["
+            set depth = depth + 1
+        else if word == ")" or word == "]"
+            set depth = depth - 1
+        else if word == "and" or word == "or" or word == "not"
+            let after = given[at + 1].text
+            if (after != "(" or at == 0 and given[at].after == "(") and after != ":" and (at == 0 or given[at - 1].text != ".")
+                => none
+            end
+        else if found < 0 and depth == 0 and given[at].kind == "sign" and scope.IsAmong(word, "== != < <= > >=")
+            set found = at
+        end
+    end
+    => found
+end
+
+unit Json
+    name: Text
+    out expressions.Expression
+    => expressions.Expression("call", "toJson", [NameOf(name)], [""], "", 0, 0)
+end
+
+# A line of a test becomes an if that returns what was found instead.
+export unit CheckLine
+    context: scope.Context
+    statement: statements.Statement
+    out ResultSteps
+    let given = statement.given
+    let line = statement.line
+    let at = ComparisonAt(given)
+    if at < 0
+        let value = values.Evaluate(context, statement.expression)
+        if not value.ok
+            => Failed(value)
+        else if value.value.type != "Bool"
+            => Failed(scope.Mistake("a line of a test must be true or false, this is " + value.value.type, value.value))
+        end
+        let said = Step("return", "", expressions.New("said", "", []), line, [])
+        => ResultSteps(true, [Step("if", "", Not(Done(value.value)), line, [said])], "", value.value)
+    end
+    let sign = given[at].text
+    if at == 0 or given[at + 1].kind == "end"
+        => Failed(scope.Plain("expected expression beside " + sign))
+    end
+    let left = values.Evaluate(context, expressions.Parse(append(items.Slice(given, 0, at), given[size(given) - 1]), false).value.value)
+    if not left.ok
+        => Failed(left)
+    end
+    let type = left.value.type
+    var other = expressions.Parse(items.Slice(given, at + 1, size(given)), false).value.value
+    if other.kind == "list" and size(other.parts) == 0 and types.IsList(type) and given[at + 1].after == "]"
+        set other = values.Parsed(type + "()")
+    end
+    let right = values.Evaluate(context, other)
+    if not right.ok
+        => Failed(scope.After([left.value], right))
+    end
+    let first = "__nave_m_left" + toText(line)
+    let second = "__nave_m_right" + toText(line)
+    let both = scope.Made("wrong", "", [left.value, right.value], "")
+    var test = expressions.New("binary", sign, [NameOf(first), NameOf(second)])
+    if not types.IsPrimitive(type) and not types.IsPrimitive(right.value.type)
+        # Others are compared by all that is in them.
+        if type != right.value.type or sign != "==" and sign != "!="
+            => Failed(scope.Mistake("cannot compare " + type + " and " + right.value.type, both))
+        end
+        set test = expressions.New("binary", sign, [Json(first), Json(second)])
+    end
+    var shown = [Json(first)]
+    if sign == "=="
+        set shown = append(shown, Json(second))
+    end
+    let said = Step("return", "", expressions.New("said", "", shown), line, [])
+    => ResultSteps(true, [Step("let", first, Done(left.value), line, []), Step("let", second, Done(right.value), line, []), Step("if", "", Not(test), line, [said])], "", both)
+end

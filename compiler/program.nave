@@ -1,0 +1,290 @@
+# What the whole program declares, for checking its units.
+import "std/collections.nave" as items
+import "std/text.nave" as text
+import "declarations.nave" as declarations
+import "files.nave" as files
+import "types.nave" as types
+
+# A unit whose inputs mention a type such as T has it in variables. Calls of a broken one are not checked,
+# because its contract has a mistake.
+export record Contract
+    head: declarations.Unit
+    variables: List[Text]
+    broken: Bool
+end
+
+export record Known
+    fields: List[declarations.Field]
+    line: Int
+    broken: Bool
+end
+
+# hurt is true when a record is broken. answers holds what is outside the program, see questions in checker.nave.
+export record Program
+    files: Map[Int, files.File]
+    units: Map[Text, Contract]
+    records: Map[Text, Known]
+    hurt: Bool
+    library: Text
+    answers: Map[Text, Text]
+end
+
+export record MaybeField
+    present: Bool
+    value: declarations.Field
+end
+
+export unit NoUnit
+    out declarations.Unit
+    => declarations.Unit("", "", 0, 0, [], [], "", [], [], false, 0, 0)
+end
+
+# The number of the file that has a line.
+export unit FileOf
+    program: Program
+    line: Int
+    out Int
+    var id = 0
+    while has(program.files, id + 1) and program.files[id + 1].first <= line
+        set id = id + 1
+    end
+    => id
+end
+
+# The name of a declaration as a file would write it.
+unit LocalName
+    program: Program
+    id: Int
+    word: Text
+    out Text
+    let rest = text.Slice(word, 8, size(word))
+    let cut = text.IndexOf(rest, "_")
+    let number = text.ParseInt(text.Slice(rest, 0, cut))
+    let name = text.Slice(rest, cut + 1, size(rest))
+    if cut < 1 or not number.ok or not has(program.files, number.value)
+        => word
+    end
+    let home = program.files[number.value]
+    if get(home.symbols, name, "") != word
+        => word
+    else if number.value == id
+        => name
+    end
+    let imports = program.files[id].imports
+    for alias in items.SortText(keys(imports))
+        if imports[alias] == number.value and has(home.exports, name)
+            => alias + "." + name
+        end
+    end
+    => home.name + "::" + name
+end
+
+# A message with the names that the file with a line would write.
+export unit Readable
+    program: Program
+    line: Int
+    message: Text
+    out Text
+    if not text.Contains(message, "__nave_m")
+        => message
+    end
+    let id = FileOf(program, line)
+    var words = Map[Text, Text]()
+    for word in types.Words(message)
+        if text.StartsWith(word, "__nave_m")
+            set words = put(words, word, LocalName(program, id, word))
+        end
+    end
+    => types.Replaced(message, words)
+end
+
+export unit IsKnown
+    program: Program
+    type: Text
+    out Bool
+    if types.IsPrimitive(type) or has(program.records, type)
+        => true
+    else if types.IsMap(type)
+        let key = types.Key(type)
+        => (key == "Int" or key == "Text") and IsKnown(program, types.Value(type))
+    end
+    => types.IsList(type) and IsKnown(program, types.Element(type))
+end
+
+export unit FieldOf
+    fields: List[declarations.Field]
+    name: Text
+    out MaybeField
+    for field in fields
+        if field.name == name
+            => MaybeField(true, field)
+        end
+    end
+    => MaybeField(false, declarations.Field("", "", 0))
+end
+
+# Whether a type is a record with this field. An empty type stands for any.
+export unit HasField
+    program: Program
+    type: Text
+    name: Text
+    wanted: Text
+    out Bool
+    if not has(program.records, type)
+        => false
+    end
+    let field = FieldOf(program.records[type].fields, name)
+    => field.present and (wanted == "" or field.value.type == wanted)
+end
+
+# Records such as core.MaybeInt.
+export unit IsMaybe
+    program: Program
+    type: Text
+    out Bool
+    if not has(program.records, type)
+        => false
+    end
+    let fields = program.records[type].fields
+    => size(fields) == 2 and fields[0].name == "present" and fields[0].type == "Bool" and fields[1].name == "value"
+end
+
+# Whether a value of this type shows a record with a mistake.
+export unit ShowsBroken
+    program: Program
+    type: Text
+    out Bool
+    if not program.hurt
+        => false
+    end
+    var shown = [types.Inner(type)]
+    var at = 0
+    while at < size(shown)
+        if has(program.records, shown[at])
+            let record_type = program.records[shown[at]]
+            if record_type.broken
+                => true
+            end
+            for field in record_type.fields
+                let inner = types.Inner(field.type)
+                if not items.Contains(shown, inner)
+                    set shown = append(shown, inner)
+                end
+            end
+        end
+        set at = at + 1
+    end
+    => false
+end
+
+# The value of a type that holds nothing, as it is written.
+export unit EmptyValue
+    program: Program
+    type: Text
+    out Text
+    if type == "Text"
+        => "\"\""
+    else if type == "Bool"
+        => "false"
+    else if types.IsPrimitive(type)
+        => "0"
+    else if types.IsList(type) or types.IsMap(type)
+        => type + "()"
+    end
+    var values = List[Text]()
+    for field in program.records[type].fields
+        set values = append(values, EmptyValue(program, field.type))
+    end
+    => type + "(" + joinText(values, ", ") + ")"
+end
+
+# The exported unit with this name in the file of a record, when it has no effects and these inputs. Otherwise "".
+export unit Beside
+    program: Program
+    type: Text
+    name: Text
+    inputs: List[Text]
+    out Text
+    if not has(program.records, type)
+        => ""
+    end
+    let full = get(program.files[FileOf(program, program.records[type].line)].exports, name, "")
+    if full == "" or not has(program.units, full)
+        => ""
+    end
+    let found = program.units[full]
+    if found.broken or size(found.head.effects) > 0 or size(found.head.inputs) != size(inputs)
+        => ""
+    end
+    for index in items.RangeInt(0, size(inputs))
+        if found.head.inputs[index].type != inputs[index]
+            => ""
+        end
+    end
+    => full
+end
+
+# Rows are records whose file exports IntOf(row, column) and its like.
+export unit ReadsRows
+    program: Program
+    type: Text
+    out Bool
+    => Beside(program, type, "IntOf", [type, "Text"]) != ""
+end
+
+# The unit that turns a value into a record, such as OfInt for a database value, or "".
+export unit Maker
+    program: Program
+    type: Text
+    given: Text
+    out Text
+    if types.IsPrimitive(given)
+        let name = Beside(program, type, "Of" + given, [given])
+        if name != "" and program.units[name].head.output == type
+            => name
+        end
+        => ""
+    else if not IsMaybe(program, given) or not types.IsPrimitive(program.records[given].fields[1].type)
+        => ""
+    end
+    let none = Beside(program, type, "Null", [])
+    if none == "" or program.units[none].head.output != type or Maker(program, type, program.records[given].fields[1].type) == ""
+        => ""
+    end
+    => "__nave_m_of_" + type + "_" + given
+end
+
+# Whether a column of a row can hold a type.
+export unit IsColumn
+    program: Program
+    type: Text
+    row: Text
+    out Bool
+    if IsMaybe(program, type)
+        if program.records[type].broken
+            => false
+        end
+        => Beside(program, row, "IsNull", [row, "Text"]) != "" and IsColumn(program, program.records[type].fields[1].type, row)
+    end
+    => types.IsPrimitive(type) and Beside(program, row, type + "Of", [row, "Text"]) != ""
+end
+
+export unit Listed
+    fields: List[declarations.Field]
+    out Text
+    var values = List[Text]()
+    for field in fields
+        set values = append(values, field.name + ": " + field.type)
+    end
+    => "(" + joinText(values, ", ") + ")"
+end
+
+# The line uses, or "".
+export unit UsesLine
+    names: List[Text]
+    out Text
+    if size(names) == 0
+        => ""
+    end
+    => "uses " + joinText(names, ", ")
+end

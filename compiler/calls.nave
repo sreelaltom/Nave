@@ -1,0 +1,453 @@
+# The arguments of units and records.
+import "std/collections.nave" as items
+import "std/text.nave" as text
+import "conversions.nave" as conversions
+import "declarations.nave" as declarations
+import "expressions.nave" as expressions
+import "program.nave" as program
+import "scope.nave" as scope
+import "types.nave" as types
+
+# What gets arguments. noun is input or field. In fields, a type such as T has become that of this call, and shown
+# has the fields as they were declared. tail is what follows them in a message.
+record Owner
+    name: Text
+    noun: Text
+    fields: List[declarations.Field]
+    shown: List[declarations.Field]
+    tail: Text
+end
+
+record ResultValues
+    ok: Bool
+    value: List[expressions.Expression]
+    error: Text
+end
+
+record ResultPlace
+    ok: Bool
+    value: Int
+    error: Text
+end
+
+record ResultTypes
+    ok: Bool
+    value: Map[Text, Text]
+    error: Text
+end
+
+unit ContractOf
+    owner: Owner
+    out Text
+    => owner.name + program.Listed(owner.shown) + owner.tail
+end
+
+unit PlaceOf
+    fields: List[declarations.Field]
+    name: Text
+    out Int
+    var place = 0
+    for field in fields
+        if field.name == name
+            => place
+        end
+        set place = place + 1
+    end
+    => place
+end
+
+unit Named
+    owner: Owner
+    name: Text
+    out ResultPlace
+    let place = PlaceOf(owner.fields, name)
+    if place == size(owner.fields)
+        => fail owner.name + " has no " + owner.noun + " " + name + ": " + ContractOf(owner)
+    end
+    => place
+end
+
+unit Argument
+    known: program.Program
+    owner: Owner
+    field: declarations.Field
+    given: expressions.Expression
+    out scope.ResultValue
+    let value = conversions.Convert(known, given, field.type)
+    if value.type != field.type
+        => fail owner.name + " " + owner.noun + " " + field.name + " expects " + field.type + ", got " + value.type
+    end
+    => scope.ResultValue(true, value, "")
+end
+
+# How many arguments come before the first one with a name.
+unit PlainCount
+    labels: List[Text]
+    out Int
+    var count = 0
+    while count < size(labels) and labels[count] == ""
+        set count = count + 1
+    end
+    => count
+end
+
+# Puts arguments in the order of the declaration. Those without a name come first and fill the first places.
+# written has them as in the source.
+unit Match
+    known: program.Program
+    owner: Owner
+    given: List[expressions.Expression]
+    labels: List[Text]
+    written: List[expressions.Expression]
+    out ResultValues
+    let fields = owner.fields
+    let plain = PlainCount(labels)
+    if plain == size(given) and plain != size(fields) or plain > size(fields)
+        var noun = owner.noun + "s"
+        if size(fields) == 1
+            set noun = owner.noun
+        end
+        => fail owner.name + " expects " + toText(size(fields)) + " " + noun + ", got " + toText(size(given)) + ": " + ContractOf(owner)
+    end
+    var values = List[expressions.Expression]()
+    var places = Map[Int, Int]()
+    for at in items.RangeInt(0, size(given))
+        var place = at
+        if at >= plain
+            if labels[at] == ""
+                => fail "name every argument after " + labels[plain] + ": " + ContractOf(owner)
+            end
+            set place = try Named(owner, labels[at])
+            if has(places, place)
+                => fail owner.noun + " " + labels[at] + " is given twice"
+            end
+        end
+        let value = try Argument(known, owner, fields[place], given[at])
+        set places = put(places, place, at)
+        set values = append(values, value)
+    end
+    var ordered = List[expressions.Expression]()
+    var missing = List[Text]()
+    for place in items.RangeInt(0, size(fields))
+        if has(places, place)
+            set ordered = append(ordered, values[places[place]])
+        else
+            set missing = append(missing, fields[place].name)
+        end
+    end
+    if size(missing) > 0
+        => fail owner.name + " is missing " + owner.noun + " " + joinText(missing, ", ") + ": " + ContractOf(owner)
+    end
+    let swapped = Swapped(items.Slice(written, 0, plain), fields)
+    if swapped != ""
+        => fail swapped + " look swapped, reorder them or name the arguments: " + ContractOf(owner)
+    end
+    => ordered
+end
+
+# The name that an argument ends with, as in hours or user.hours, or "" for other expressions.
+unit ShownName
+    given: expressions.Expression
+    out Text
+    if given.kind == "name" or given.kind == "bool" or given.kind == "field" and ShownName(given.parts[0]) != ""
+        => given.name
+    end
+    => ""
+end
+
+# Arguments that are named like each other's places, as in Size(height, width) for Size(width, height). They have
+# the right types but are probably in the wrong order.
+unit Swapped
+    given: List[expressions.Expression]
+    fields: List[declarations.Field]
+    out Text
+    if size(given) < 2
+        => ""
+    end
+    var shown = List[Text]()
+    var targets = List[Int]()
+    var moved = false
+    for item in given
+        let name = ShownName(item)
+        let place = PlaceOf(fields, name)
+        set moved = moved or place != size(targets) and place < size(given)
+        set shown = append(shown, name)
+        set targets = append(targets, place)
+    end
+    if not moved
+        => ""
+    end
+    for start in items.RangeInt(0, size(given))
+        var next = targets[start]
+        var names = [shown[start]]
+        while next < size(given) and next != start and size(names) <= size(given)
+            set names = append(names, shown[next])
+            set next = targets[next]
+        end
+        if next == start and size(names) > 1
+            => joinText(names, " and ")
+        end
+    end
+    => ""
+end
+
+# What T is, as far as it is known. A loose one comes from a value of the type T itself, such as 1, and can change
+# from Int to Decimal.
+record Learned
+    types: Map[Text, Text]
+    loose: Map[Text, Int]
+end
+
+# Learns what T is from a value, where the input has the type wanted.
+unit Learn
+    wanted: Text
+    given: Text
+    whole: Bool
+    variables: List[Text]
+    before: Learned
+    out Learned
+    if items.Contains(variables, wanted)
+        if given == "" or types.IsUntyped(given)
+            => before
+        end
+        var known = before.types
+        var loose = before.loose
+        if not has(known, wanted)
+            set known = put(known, wanted, given)
+            if whole
+                set loose = put(loose, wanted, 1)
+            end
+        else if has(loose, wanted) and (not whole or known[wanted] == "Int" and given == "Decimal")
+            set known = put(known, wanted, given)
+        end
+        if not whole
+            set loose = remove(loose, wanted)
+        end
+        => Learned(known, loose)
+    else if types.IsList(wanted) and types.IsList(given)
+        => Learn(types.Element(wanted), types.Element(given), false, variables, before)
+    else if types.IsMap(wanted) and types.IsMap(given)
+        => Learn(types.Value(wanted), types.Value(given), false, variables, before)
+    end
+    => before
+end
+
+# The types of a call of a generic unit.
+unit TypesOf
+    contract: program.Contract
+    owner: Owner
+    given: List[expressions.Expression]
+    labels: List[Text]
+    out ResultTypes
+    var learned = Learned(Map[Text, Text](), Map[Text, Int]())
+    for at in items.RangeInt(0, size(given))
+        var place = at
+        if labels[at] != ""
+            set place = try Named(owner, labels[at])
+        end
+        if place < size(owner.fields)
+            set learned = Learn(owner.fields[place].type, given[at].type, true, contract.variables, learned)
+        end
+    end
+    var found = learned.types
+    for name in contract.variables
+        if not has(found, name)
+            # A call with too few arguments has a better message.
+            if size(given) == size(owner.fields)
+                => fail "the type " + name + " is not known here, give an empty list its type, such as List[Int](): " + ContractOf(owner)
+            end
+            set found = put(found, name, "Int")
+        end
+    end
+    for name in contract.variables
+        if size(splitText(found[name], "[")) > 13
+            => fail owner.name + " calls itself with an ever larger type for " + name
+        end
+    end
+    => found
+end
+
+export unit CopyName
+    name: Text
+    variables: List[Text]
+    found: Map[Text, Text]
+    out Text
+    var copy = "__nave_m_with_" + name
+    for variable in variables
+        set copy = copy + "__" + types.Mangled(found[variable])
+    end
+    => copy
+end
+
+# The fields of a copy of a generic unit.
+export unit FieldsWith
+    fields: List[declarations.Field]
+    found: Map[Text, Text]
+    out List[declarations.Field]
+    var result = List[declarations.Field]()
+    for field in fields
+        set result = append(result, declarations.Field(field, type: types.Replaced(field.type, found)))
+    end
+    => result
+end
+
+# The capabilities of a call that the unit does not declare and that have no message yet.
+unit Undeclared
+    context: scope.Context
+    given: List[Text]
+    out List[Text]
+    var names = List[Text]()
+    for name in given
+        if not items.Contains(context.head.effects, name) and not has(context.reported, "uses " + name)
+            set names = append(names, name)
+        end
+    end
+    => names
+end
+
+# Asks for a uses line, which is a mistake in the contract of the unit and not in the call.
+unit NeedsUses
+    context: scope.Context
+    called: declarations.Unit
+    missing: List[Text]
+    out scope.ResultValue
+    let head = context.head
+    var wanted = List[Text]()
+    for name in ["console", "files", "network", "clock", "native"]
+        if items.Contains(head.effects, name) or has(context.reported, "uses " + name) or items.Contains(called.effects, name)
+            set wanted = append(wanted, name)
+        end
+    end
+    var line = head.uses_line
+    if line == 0
+        set line = head.out_line
+    end
+    let message = called.name + " " + program.UsesLine(called.effects) + ", so " + head.name + " needs the line " + program.UsesLine(wanted) + " before out"
+    => scope.Mistake("", expressions.Expression("uses", message, [], missing, "", line, 0))
+end
+
+# A call of a unit. The name of the result is that of the copy of a generic unit, whose own name and types are
+# then the labels.
+export unit CallUnit
+    context: scope.Context
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let contract = context.known.units[given.name]
+    let head = contract.head
+    if contract.broken
+        => fail ""
+    end
+    var tail = " out " + head.output
+    if size(head.effects) > 0
+        set tail = " " + program.UsesLine(head.effects) + tail
+    end
+    var owner = Owner(head.name, "input", head.inputs, head.inputs, tail)
+    var name = head.name
+    var output = head.output
+    var origin = List[Text]()
+    if size(contract.variables) > 0
+        let found = try TypesOf(contract, owner, parts, given.labels)
+        set owner = Owner(owner, fields: FieldsWith(head.inputs, found))
+        set name = CopyName(head.name, contract.variables, found)
+        set output = types.Replaced(head.output, found)
+        set origin = [head.name]
+        for variable in contract.variables
+            set origin = append(origin, found[variable])
+        end
+    end
+    let values = Match(context.known, owner, parts, given.labels, given.parts)
+    let copy = expressions.Expression("call", name, [], origin, output, given.at, given.stop)
+    if not values.ok
+        # The copy is checked in any case.
+        => scope.Mistake(values.error, copy)
+    end
+    if size(head.effects) > 0
+        let missing = Undeclared(context, head.effects)
+        if size(missing) > 0
+            => scope.After([copy], NeedsUses(context, head, missing))
+        end
+    end
+    => scope.ResultValue(true, expressions.Expression(copy, parts: values.value), "")
+end
+
+# A new record, a copy of one with changes, or one that is read from a row. Their kinds are record, copy and row.
+# A copy has the names of the changed fields as labels.
+export unit CallRecord
+    known: program.Program
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let name = given.name
+    let found = known.records[name]
+    if found.broken
+        => fail ""
+    end
+    let owner = Owner(name, "field", found.fields, found.fields, "")
+    let plain = PlainCount(given.labels)
+    if plain == 1
+        var others = true
+        for label in items.Slice(given.labels, 1, size(parts))
+            set others = others and label != ""
+        end
+        let first = parts[0].type
+        if others and first != found.fields[0].type and first != name and program.ReadsRows(known, first)
+            => FromRow(known, owner, given, parts)
+        else if others and size(parts) > 1 and first == name
+            => Changed(known, owner, given, parts)
+        end
+    end
+    let values = try Match(known, owner, parts, given.labels, given.parts)
+    => scope.ResultValue(true, expressions.Expression("record", name, values, [], name, given.at, given.stop), "")
+end
+
+# The named arguments after the first one.
+unit Changes
+    known: program.Program
+    owner: Owner
+    labels: List[Text]
+    parts: List[expressions.Expression]
+    out ResultValues
+    var seen = Map[Text, Int]()
+    var values = [parts[0]]
+    for at in items.RangeInt(1, size(parts))
+        let place = try Named(owner, labels[at])
+        if has(seen, labels[at])
+            => fail "field " + labels[at] + " is given twice"
+        end
+        let value = try Argument(known, owner, owner.fields[place], parts[at])
+        set seen = put(seen, labels[at], at)
+        set values = append(values, value)
+    end
+    => values
+end
+
+unit Changed
+    known: program.Program
+    owner: Owner
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let values = try Changes(known, owner, given.labels, parts)
+    => scope.ResultValue(true, expressions.Expression("copy", owner.name, values, given.labels, owner.name, given.at, given.stop), "")
+end
+
+# Reads the fields without a name from the columns of a row. The unit that does it is made from its labels: the
+# type of the row and the named fields.
+unit FromRow
+    known: program.Program
+    owner: Owner
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    out scope.ResultValue
+    let values = try Changes(known, owner, given.labels, parts)
+    let row = parts[0].type
+    let labels = items.Slice(given.labels, 1, size(parts))
+    for field in owner.fields
+        if not items.Contains(labels, field.name) and not program.IsColumn(known, field.type, row)
+            => fail "no column can hold " + field.type + ", so name the field: " + owner.name + "(row, " + field.name + ": ...)"
+        end
+    end
+    let reader = "__nave_m_row_" + joinText(items.Concat([owner.name + "_" + row], labels), "__")
+    => scope.ResultValue(true, expressions.Expression("row", reader, values, items.Concat([row], labels), owner.name, given.at, given.stop), "")
+end

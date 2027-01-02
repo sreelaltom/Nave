@@ -4,19 +4,28 @@ import "tokens.nave" as tokens
 
 # kind and what the other fields hold:
 # name, number, text, bool  name is the word as written, or the full name
+# group                     parts[0] is in brackets
+# type                      name is the type, and parts are the types in a List or Map
 # call                      name is called with parts, and labels has the name of each argument or ""
 # field                     name of parts[0]
 # index                     parts[0] at parts[1]
-# list                      parts are its elements, and name is its type or ""
-# map                       parts are keys and values in turn, and name is its type
+# list                      parts are its elements
+# make                      parts are a type and the elements of a list, or the keys and values of a map in turn
 # unary, binary             name is the operator
 # fail                      parts[0] is the message of a failure
 # try                       parts[0] can fail, and parts[1], if there is one, is returned instead
+# wrong                     name is the message of a mistake in the form, which comes after all other parts
+#
+# at and stop are the places in the line where it starts and ends. type is empty until the type is known,
+# see values.nave, which also adds other kinds.
 export record Expression
     kind: Text
     name: Text
     parts: List[Expression]
     labels: List[Text]
+    type: Text
+    at: Int
+    stop: Int
 end
 
 # at is the place of the token after the expression.
@@ -25,27 +34,56 @@ export record Node
     at: Int
 end
 
+# After a mistake, value holds what was read before it, and ends with a part of the kind wrong.
 export record ResultNode
     ok: Bool
     value: Node
     error: Text
 end
 
-unit Leaf
+export unit New
     kind: Text
     name: Text
-    at: Int
-    out Node
-    => Node(Expression(kind, name, [], []), at)
+    parts: List[Expression]
+    out Expression
+    => Expression(kind, name, parts, [], "", 0, 0)
 end
 
+unit Leaf
+    kind: Text
+    token: tokens.Token
+    at: Int
+    out Node
+    => Node(Expression(kind, token.full, [], [], "", token.at, token.at + size(token.text)), at)
+end
+
+# An expression from the token at start up to the one before at.
 unit Joined
     kind: Text
     name: Text
     parts: List[Expression]
+    given: List[tokens.Token]
+    start: Int
     at: Int
     out Node
-    => Node(Expression(kind, name, parts, []), at)
+    let last = given[at - 1]
+    => Node(Expression(kind, name, parts, [], "", given[start].at, last.at + size(last.text)), at)
+end
+
+export unit Wrong
+    message: Text
+    out ResultNode
+    => ResultNode(false, Node(New("wrong", message, []), 0), message)
+end
+
+# A mistake in the last part of an expression.
+unit Inside
+    wrong: ResultNode
+    kind: Text
+    name: Text
+    parts: List[Expression]
+    out ResultNode
+    => ResultNode(false, Node(New(kind, name, append(parts, wrong.value.value)), 0), wrong.error)
 end
 
 unit Expected
@@ -54,9 +92,9 @@ unit Expected
     word: Text
     out ResultNode
     if given[at].text == word
-        => Leaf("", "", at + 1)
+        => Node(New("", "", []), at + 1)
     end
-    => fail "expected " + word
+    => Wrong("expected " + word)
 end
 
 # Binary operators by how tightly they bind, from or to *.
@@ -116,10 +154,10 @@ unit Unexpected
     given: List[tokens.Token]
     at: Int
     out ResultNode
-    => fail "unexpected token " + given[at].text + TokenHint(given, at)
+    => Wrong("unexpected token " + given[at].text + TokenHint(given, at))
 end
 
-# A type such as Map[Text, List[Int]]. Its name has no spaces.
+# A type such as Map[Text, List[Int]].
 unit TypeAt
     given: List[tokens.Token]
     at: Int
@@ -127,26 +165,40 @@ unit TypeAt
     out ResultNode
     let token = given[at]
     if depth > 50
-        => fail "this type is nested too deeply"
+        => Wrong("this type is nested too deeply")
     else if token.kind != "name"
-        => fail "expected type"
-    else if token.text == "List"
-        do try Expected(given, at + 1, "[")
-        let element = try TypeAt(given, at + 2, depth + 1)
-        do try Expected(given, element.at, "]")
-        => Leaf("type", "List[" + element.value.name + "]", element.at + 1)
-    else if token.text == "Map"
-        do try Expected(given, at + 1, "[")
-        let key = try TypeAt(given, at + 2, depth + 1)
-        do try Expected(given, key.at, ",")
-        if key.value.name != "Int" and key.value.name != "Text"
-            => fail "the keys of a map are Int or Text, not " + given[at + 2].text
-        end
-        let value = try TypeAt(given, key.at + 1, depth + 1)
-        do try Expected(given, value.at, "]")
-        => Leaf("type", "Map[" + key.value.name + "," + value.value.name + "]", value.at + 1)
+        => Wrong("expected type")
+    else if token.text != "List" and token.text != "Map"
+        => Leaf("type", token, at + 1)
     end
-    => Leaf("type", token.full, at + 1)
+    let open = Expected(given, at + 1, "[")
+    if not open.ok
+        => open
+    end
+    let first = TypeAt(given, at + 2, depth + 1)
+    if not first.ok
+        => Inside(first, "type", "", [])
+    else if token.text == "List"
+        let close = Expected(given, first.value.at, "]")
+        if not close.ok
+            => Inside(close, "type", "", [first.value.value])
+        end
+        => Joined("type", "List[" + first.value.value.name + "]", [first.value.value], given, at, close.value.at)
+    end
+    let comma = Expected(given, first.value.at, ",")
+    if not comma.ok
+        => Inside(comma, "type", "", [first.value.value])
+    end
+    let second = TypeAt(given, comma.value.at, depth + 1)
+    if not second.ok
+        => Inside(second, "type", "Map", [first.value.value])
+    end
+    let parts = [first.value.value, second.value.value]
+    let close = Expected(given, second.value.at, "]")
+    if not close.ok
+        => Inside(close, "type", "Map", parts)
+    end
+    => Joined("type", "Map[" + parts[0].name + ", " + parts[1].name + "]", parts, given, at, close.value.at)
 end
 
 # A value after List[T]( or Map[Key, T]( up to the closing bracket.
@@ -155,38 +207,46 @@ unit TypedAt
     at: Int
     depth: Int
     out ResultNode
-    let type = try TypeAt(given, at, 0)
-    do try Expected(given, type.at, "(")
-    let map = given[at].text == "Map"
-    var kind = "list"
-    if map
-        set kind = "map"
+    let type = TypeAt(given, at, 0)
+    if not type.ok
+        => Inside(type, "group", "", [])
     end
-    var parts = List[Expression]()
-    var next = type.at + 1
-    if given[next].text == ")"
-        => Joined(kind, type.value.name, parts, next + 1)
+    var parts = [type.value.value]
+    let open = Expected(given, type.value.at, "(")
+    if not open.ok
+        => Inside(open, "group", "", parts)
     end
-    var more = true
+    let name = given[at].text
+    var next = open.value.at
+    var more = given[next].text != ")"
     while more
-        let part = try Whole(given, next, 0, depth)
-        set parts = append(parts, part.value)
-        set next = part.at
-        if map
+        let part = Whole(given, next, 0, depth)
+        if not part.ok
+            => Inside(part, "make", name, parts)
+        end
+        set parts = append(parts, part.value.value)
+        set next = part.value.at
+        if name == "Map"
             if given[next].text != ":"
-                => fail "write each entry as key: value, as in Map[Text, Int](\"a\": 1)"
+                => Inside(Wrong("write each entry as key: value, as in Map[Text, Int](\"a\": 1)"), "make", name, parts)
             end
-            let value = try Whole(given, next + 1, 0, depth)
-            set parts = append(parts, value.value)
-            set next = value.at
+            let value = Whole(given, next + 1, 0, depth)
+            if not value.ok
+                => Inside(value, "make", name, parts)
+            end
+            set parts = append(parts, value.value.value)
+            set next = value.value.at
         end
         set more = given[next].text == ","
         if more
             set next = next + 1
         end
     end
-    do try Expected(given, next, ")")
-    => Joined(kind, type.value.name, parts, next + 1)
+    let close = Expected(given, next, ")")
+    if not close.ok
+        => Inside(close, "make", name, parts)
+    end
+    => Joined("make", name, parts, given, at, next + 1)
 end
 
 # Built-in operations whose arguments have no names.
@@ -207,33 +267,41 @@ unit CallAt
     out ResultNode
     let named = not IsUnnamed(given[at - 2])
     let fixed = given[at - 2].text
+    let name = given[at - 2].full
     var parts = List[Expression]()
     var labels = List[Text]()
     var next = at
-    if given[next].text == ")" and fixed != "size" and fixed != "joinText"
-        => Node(Expression("call", given[at - 2].full, parts, labels), next + 1)
-    end
-    var more = true
+    var more = given[next].text != ")" or fixed == "size" or fixed == "joinText"
     while more
         var label = ""
         if named and given[next].kind == "name" and given[next + 1].text == ":"
             set label = given[next].text
             set next = next + 2
         end
-        let part = try Whole(given, next, 0, depth)
-        set parts = append(parts, part.value)
+        let part = Whole(given, next, 0, depth)
+        if not part.ok
+            => Inside(part, "call", name, parts)
+        end
+        set parts = append(parts, part.value.value)
         set labels = append(labels, label)
-        set next = part.at
+        set next = part.value.at
         if fixed == "joinText" and size(parts) == 1
-            do try Expected(given, next, ",")
+            let comma = Expected(given, next, ",")
+            if not comma.ok
+                => Inside(comma, "call", name, parts)
+            end
         end
         set more = given[next].text == "," and fixed != "size" and not (fixed == "joinText" and size(parts) == 2)
         if more
             set next = next + 1
         end
     end
-    do try Expected(given, next, ")")
-    => Node(Expression("call", given[at - 2].full, parts, labels), next + 1)
+    let close = Expected(given, next, ")")
+    if not close.ok
+        => Inside(close, "call", name, parts)
+    end
+    let call = Joined("call", name, parts, given, at - 2, next + 1)
+    => Node(Expression(call.value, labels: labels), next + 1)
 end
 
 unit ListAt
@@ -243,21 +311,24 @@ unit ListAt
     out ResultNode
     var parts = List[Expression]()
     var next = at
-    if given[next].text == "]"
-        => Joined("list", "", parts, next + 1)
-    end
-    var more = true
+    var more = given[next].text != "]"
     while more
-        let part = try Whole(given, next, 0, depth)
-        set parts = append(parts, part.value)
-        set next = part.at
+        let part = Whole(given, next, 0, depth)
+        if not part.ok
+            => Inside(part, "list", "", parts)
+        end
+        set parts = append(parts, part.value.value)
+        set next = part.value.at
         set more = given[next].text == ","
         if more
             set next = next + 1
         end
     end
-    do try Expected(given, next, "]")
-    => Joined("list", "", parts, next + 1)
+    let close = Expected(given, next, "]")
+    if not close.ok
+        => Inside(close, "list", "", parts)
+    end
+    => Joined("list", "", parts, given, at - 1, next + 1)
 end
 
 # The message about a text with a wrong escape, or "".
@@ -306,52 +377,71 @@ unit AtomAt
     let word = token.text
     if token.kind == "sign"
         if word == "("
-            let inner = try Whole(given, at + 1, 0, depth)
-            do try Expected(given, inner.at, ")")
-            => Node(inner.value, inner.at + 1)
+            let inner = Whole(given, at + 1, 0, depth)
+            if not inner.ok
+                => inner
+            end
+            let close = Expected(given, inner.value.at, ")")
+            if not close.ok
+                => Inside(close, "group", "", [inner.value.value])
+            end
+            => Joined("group", "", [inner.value.value], given, at, close.value.at)
         else if word == "-" or word == "+"
             # The smallest Int has no positive counterpart.
             if word == "-" and given[at + 1].text == "9223372036854775808"
-                => Joined("unary", "-", [Expression("number", "9223372036854775808", [], [])], at + 2)
+                => Joined("unary", "-", [New("number", "9223372036854775808", [])], given, at, at + 2)
             end
-            let operand = try PrimaryAt(given, at + 1, depth)
-            => Joined("unary", word, [operand.value], operand.at)
+            => UnaryAt(given, at, depth)
         else if word == "["
             => ListAt(given, at + 1, depth)
+        else if word == "."
+            # The C++ compiler takes a point without digits for a number too.
+            => Leaf("number", token, at + 1)
         end
         => Unexpected(given, at)
     else if token.kind == "text"
         let problem = EscapeProblem(word)
         if problem != ""
-            => fail problem
+            => Wrong(problem)
         end
-        => Leaf("text", word, at + 1)
+        => Leaf("text", token, at + 1)
     else if token.kind == "number"
         let problem = NumberProblem(word)
         if problem != ""
-            => fail problem
+            => Wrong(problem)
         end
-        => Leaf("number", word, at + 1)
+        => Leaf("number", token, at + 1)
     else if token.kind == "end"
         if at == 0
-            => fail "expected expression"
+            => Wrong("expected expression")
         end
-        => fail "expected expression after " + given[at - 1].text + ", a statement must fit on one line"
+        => Wrong("expected expression after " + given[at - 1].text + ", a statement must fit on one line")
     else if word == "not"
-        let operand = try PrimaryAt(given, at + 1, depth)
-        => Joined("unary", "not", [operand.value], operand.at)
+        => UnaryAt(given, at, depth)
     else if word == "List" or word == "Map"
         => TypedAt(given, at, depth)
     else if word == "true" or word == "false"
-        => Leaf("bool", word, at + 1)
+        => Leaf("bool", token, at + 1)
     else if given[at + 1].text == "("
         => CallAt(given, at + 2, depth)
     else if word == "fail"
-        => fail "fail must follow => or else"
+        => Wrong("fail must follow => or else")
     else if word == "try"
-        => fail "try must start the right side of let, var, set or do"
+        => Wrong("try must start the right side of let, var, set or do")
     end
-    => Leaf("name", token.full, at + 1)
+    => Leaf("name", token, at + 1)
+end
+
+unit UnaryAt
+    given: List[tokens.Token]
+    at: Int
+    depth: Int
+    out ResultNode
+    let operand = PrimaryAt(given, at + 1, depth)
+    if not operand.ok
+        => operand
+    end
+    => Joined("unary", given[at].text, [operand.value.value], given, at, operand.value.at)
 end
 
 unit PrimaryAt
@@ -360,23 +450,30 @@ unit PrimaryAt
     depth: Int
     out ResultNode
     if depth >= 200
-        => fail "this expression is nested too deeply, name parts of it with let"
+        => Wrong("this expression is nested too deeply, name parts of it with let")
     end
     var node = try AtomAt(given, at, depth + 1)
     while given[node.at].text == "." or given[node.at].text == "["
         let next = node.at + 1
         if given[node.at].text == "."
             if given[next].kind != "name"
-                => fail "expected field name"
+                => Inside(Wrong("expected field name"), "field", "", [node.value])
             end
-            set node = Joined("field", given[next].text, [node.value], next + 1)
+            set node = Joined("field", given[next].text, [node.value], given, at, next + 1)
         else
-            let index = try Whole(given, next, 0, depth)
-            if given[index.at].text == ":"
-                => fail "there are no slices, use Slice from std/collections.nave, or from std/text.nave for a Text"
+            let index = Whole(given, next, 0, depth)
+            if not index.ok
+                => Inside(index, "index", "", [node.value])
             end
-            do try Expected(given, index.at, "]")
-            set node = Joined("index", "", [node.value, index.value], index.at + 1)
+            let parts = [node.value, index.value.value]
+            if given[index.value.at].text == ":"
+                => Inside(Wrong("there are no slices, use Slice from std/collections.nave, or from std/text.nave for a Text"), "index", "", parts)
+            end
+            let close = Expected(given, index.value.at, "]")
+            if not close.ok
+                => Inside(close, "index", "", parts)
+            end
+            set node = Joined("index", "", parts, given, at, close.value.at)
         end
     end
     => node
@@ -396,12 +493,15 @@ unit Whole
         let word = given[left.at].text
         let next = given[left.at + 1].text
         if level == 2 and next == "="
-            => fail "unexpected token =, use " + text.Slice(word, 0, 2)
+            => Inside(Wrong("unexpected token =, use " + text.Slice(word, 0, 2)), "binary", word, [left.value])
         else if word == "/" and next == "/"
-            => fail "unexpected token /"
+            => Divided(given, left, depth)
         end
-        let right = try Whole(given, left.at + 1, level + 1, depth)
-        set left = Joined("binary", word, [left.value, right.value], right.at)
+        let right = Whole(given, left.at + 1, level + 1, depth)
+        if not right.ok
+            => Inside(right, "binary", word, [left.value])
+        end
+        set left = Joined("binary", word, [left.value, right.value.value], given, at, right.value.at)
         if level <= 2
             # Comparisons do not chain.
             set highest = 1
@@ -414,10 +514,26 @@ unit Whole
         if word == "not"
             set right = right + 1
         end
-        do try Whole(given, right, 3, depth)
-        => fail "unexpected token in, use has(map, key) for a map, or Contains from std/collections.nave"
+        let map = Whole(given, right, 3, depth)
+        if not map.ok
+            => Inside(map, "group", "", [left.value])
+        end
+        => Inside(Wrong("unexpected token in, use has(map, key) for a map, or Contains from std/collections.nave"), "group", "", [left.value, map.value.value])
     end
     => left
+end
+
+# The mistake a // b, whose message depends on the types.
+unit Divided
+    given: List[tokens.Token]
+    left: Node
+    depth: Int
+    out ResultNode
+    let right = PrimaryAt(given, left.at + 2, depth)
+    if not right.ok
+        => Inside(right, "group", "", [left.value])
+    end
+    => ResultNode(false, Node(New("binary", "//", [left.value, right.value.value]), 0), "unexpected token /")
 end
 
 # The message about the first token that is none, or "".
@@ -439,18 +555,24 @@ export unit Parse
     out ResultNode
     let bad = BadToken(given)
     if bad != ""
-        => fail bad
+        => Wrong(bad)
+    else if answers and given[0].text == "fail"
+        let message = Complete(given, 1)
+        if not message.ok
+            => Inside(message, "fail", "", [])
+        end
+        => Joined("fail", "", [message.value.value], given, 0, message.value.at)
     end
-    var start = 0
-    if answers and given[0].text == "fail"
-        set start = 1
-    end
-    var node = try Whole(given, start, 0, 0)
+    => Complete(given, 0)
+end
+
+unit Complete
+    given: List[tokens.Token]
+    start: Int
+    out ResultNode
+    let node = try Whole(given, start, 0, 0)
     if given[node.at].kind != "end"
-        => Unexpected(given, node.at)
-    end
-    if start == 1
-        set node = Joined("fail", "", [node.value], node.at)
+        => Inside(Unexpected(given, node.at), "group", "", [node.value])
     end
     => node
 end
@@ -460,22 +582,30 @@ export unit Steps
     expression: Expression
     out Text
     let kind = expression.kind
-    if kind == "name" or kind == "number" or kind == "text" or kind == "bool"
+    if kind == "number" and expression.name == "."
+        => ""
+    else if kind == "name" or kind == "number" or kind == "text" or kind == "bool"
         => expression.name
+    else if kind == "group"
+        => Steps(expression.parts[0])
     end
     var steps = List[Text]()
     for part in expression.parts
-        set steps = append(steps, Steps(part))
+        if part.kind != "type"
+            set steps = append(steps, Steps(part))
+        end
     end
-    let count = toText(size(expression.parts))
+    let count = toText(size(steps))
     if kind == "call"
         set steps = append(steps, expression.name + "(" + joinText(expression.labels, ",") + ")" + count)
     else if kind == "field"
         set steps = append(steps, "." + expression.name)
     else if kind == "index"
         set steps = append(steps, "[]")
-    else if kind == "list" or kind == "map"
-        set steps = append(steps, expression.name + "[" + count + "]")
+    else if kind == "list"
+        set steps = append(steps, "[" + count + "]")
+    else if kind == "make"
+        set steps = append(steps, text.Replace(expression.parts[0].name, " ", "") + "[" + count + "]")
     else if kind == "unary"
         set steps = append(steps, "1" + expression.name)
     else if kind == "binary"

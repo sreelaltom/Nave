@@ -14,11 +14,12 @@ end
 
 # kind is let, var, set, do, return, if, for, while or check, a line of a test that must be true.
 # stop is the line of its end, or 0. problem is a mistake in the form of the statement, which keeps its
-# expression from being read, and mistake is one in the expression.
+# expression from being read, and mistake is one in the expression. given has the tokens of the expression.
 export record Statement
     kind: Text
     name: Text
     expression: expressions.Expression
+    given: List[tokens.Token]
     line: Int
     stop: Int
     yes: List[Statement]
@@ -235,7 +236,7 @@ unit Unknown
         => "there is no " + word + ", use if, or return from a separate unit"
     else if IsOneOf(word, "elif elseif elsif")
         => "use else if instead of " + word
-    else if Plain(code) == "else"
+    else if Plain(code) == "else" and not text.EndsWith(code, ":")
         => "write only else"
     else if code == "}" or code == "};"
         => "blocks close with end"
@@ -322,7 +323,7 @@ end
 
 unit NoExpression
     out expressions.Expression
-    => expressions.Expression("", "", [], [])
+    => expressions.New("", "", [])
 end
 
 # The place of a word after try that is not a field or the name of an argument, or -1.
@@ -347,25 +348,30 @@ unit ReadExpression
     if given[0].text != "try" or IsOneOf(kind, "if for while check")
         => expressions.Parse(given, kind == "return")
     else if kind == "return"
-        => fail "=> cannot use try, return the result itself or take its value with let first"
+        => expressions.Wrong("=> cannot use try, return the result itself or take its value with let first")
     end
     let split = ElseAt(given)
     var call = items.Slice(given, 1, size(given))
     if split >= 0
         set call = append(items.Slice(given, 1, split - 1), given[size(given) - 1])
         if given[split + 1].kind == "end"
-            => fail "else after try needs the value to return"
+            => expressions.Wrong("else after try needs the value to return")
         end
     end
     if size(call) == 1
-        => fail "try needs a call that can fail"
+        => expressions.Wrong("try needs a call that can fail")
     end
-    let read = try expressions.Parse(call, false)
-    if split < 0
-        => expressions.Node(expressions.Expression("try", "", [read.value], []), 0)
+    let read = expressions.Parse(call, false)
+    var parts = [read.value.value]
+    var mistake = read.error
+    if split >= 0
+        let other = expressions.Parse(items.Slice(given, split + 1, size(given)), true)
+        set parts = append(parts, other.value.value)
+        if mistake == ""
+            set mistake = other.error
+        end
     end
-    let other = try expressions.Parse(items.Slice(given, split + 1, size(given)), true)
-    => expressions.Node(expressions.Expression("try", "", [read.value, other.value], []), 0)
+    => expressions.ResultNode(mistake == "", expressions.Node(expressions.New("try", "", parts), 0), mistake)
 end
 
 # A statement without the ones inside it.
@@ -381,10 +387,10 @@ unit Single
         set wrong = BracketProblem(given)
     end
     if wrong != ""
-        => Statement(kind, name, NoExpression(), line, 0, [], [], wrong, "")
+        => Statement(kind, name, NoExpression(), given, line, 0, [], [], wrong, "")
     end
     let read = ReadExpression(given, kind)
-    => Statement(kind, name, read.value.value, line, 0, [], [], "", read.error)
+    => Statement(kind, name, read.value.value, given, line, 0, [], [], "", read.error)
 end
 
 # let, var and set.
@@ -412,7 +418,29 @@ unit Binding
     if problem == "" and word != "set"
         set problem = AliasProblem(header, aliases)
     end
-    => Single(word, LeadingName(header), TokensFrom(line, found + 5), source.number, problem)
+    let statement = Single(word, LeadingName(header), TokensFrom(line, found + 5), source.number, problem)
+    if word == "set" and problem != "" and text.EndsWith(header, "]")
+        => Statement(statement, expression: EntryOf(line, found + 4, statement.given))
+    end
+    => statement
+end
+
+# The key and value of set map[key] = value, which is a mistake. They show the type of the map.
+# stop is the place of the = in the line.
+unit EntryOf
+    line: tokens.Line
+    stop: Int
+    value: List[tokens.Token]
+    out expressions.Expression
+    var count = 0
+    while line.tokens[count].at < stop
+        set count = count + 1
+    end
+    if line.tokens[2].text != "[" or value[0].kind == "end"
+        => NoExpression()
+    end
+    let key = append(items.Slice(line.tokens, 3, count - 4), line.tokens[size(line.tokens) - 1])
+    => expressions.New("entry", "", [expressions.Parse(key, false).value.value, expressions.Parse(value, false).value.value])
 end
 
 # The first line of a for.

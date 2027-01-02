@@ -1,0 +1,81 @@
+# What a statement can use, and how the check of an expression ends.
+import "std/text.nave" as text
+import "declarations.nave" as declarations
+import "expressions.nave" as expressions
+import "program.nave" as program
+
+# type is "" for a name whose own line has a mistake, and ?[] or ?{} when it was given such an empty value.
+export record Name
+    type: Text
+    changes: Bool
+end
+
+# head is the contract of the unit, and id the number of its file. types has what T is in a copy of a generic unit.
+# reported has the names and capabilities that need no second message, and untyped the names that were
+# once given [] or {}.
+export record Context
+    known: program.Program
+    head: declarations.Unit
+    id: Int
+    line: Int
+    names: Map[Text, Name]
+    types: Map[Text, Text]
+    reported: Map[Text, Int]
+    untyped: Map[Text, Int]
+end
+
+# An expression with types. Without ok, value has what was checked before the mistake, and can end with a part
+# that says more about it, of the kinds reported, elsewhere, uses or question. An empty error means that
+# another line has the mistake.
+export record ResultValue
+    ok: Bool
+    value: expressions.Expression
+    error: Text
+end
+
+export unit Typed
+    given: expressions.Expression
+    parts: List[expressions.Expression]
+    type: Text
+    out expressions.Expression
+    => expressions.Expression(given, parts: parts, type: type)
+end
+
+# An expression that the source does not have.
+export unit Made
+    kind: Text
+    name: Text
+    parts: List[expressions.Expression]
+    type: Text
+    out expressions.Expression
+    => expressions.Expression(kind, name, parts, [], type, 0, 0)
+end
+
+export unit Plain
+    message: Text
+    out ResultValue
+    => fail message
+end
+
+# A mistake after an expression that was checked, or with more about it.
+export unit Mistake
+    message: Text
+    about: expressions.Expression
+    out ResultValue
+    => ResultValue(false, about, message)
+end
+
+# A mistake after parts that were checked.
+export unit After
+    parts: List[expressions.Expression]
+    wrong: ResultValue
+    out ResultValue
+    => ResultValue(false, Made("wrong", "", append(parts, wrong.value), ""), wrong.error)
+end
+
+export unit IsAmong
+    word: Text
+    words: Text
+    out Bool
+    => text.Contains(" " + words + " ", " " + word + " ")
+end

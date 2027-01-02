@@ -1,0 +1,359 @@
+# Checks the units of a program, and those that are made on the way: copies of generic units for their types, and
+# units that the source does not have.
+import "std/collections.nave" as items
+import "std/fs.nave" as fs
+import "std/text.nave" as text
+import "blocks.nave" as blocks
+import "calls.nave" as calls
+import "contracts.nave" as contracts
+import "declarations.nave" as declarations
+import "files.nave" as files
+import "generated.nave" as generated
+import "names.nave" as names
+import "program.nave" as program
+import "scope.nave" as scope
+import "types.nave" as types
+
+# A unit to check. origin is the generic unit that it is a copy of, called the line that needed the copy first,
+# or 0, and made is true for units that the source does not have.
+record Work
+    head: declarations.Unit
+    origin: Text
+    types: Map[Text, Text]
+    called: Int
+    made: Bool
+end
+
+# The work left and done, and the names of the units in it. known has the contracts that the work can use.
+record Queue
+    work: List[Work]
+    names: Map[Text, Int]
+    known: program.Program
+end
+
+# problems has the first message of each line, and units those that were checked, with types and without the
+# generic ones, of which there are copies.
+export record Checked
+    problems: Map[Int, Text]
+    units: List[declarations.Unit]
+end
+
+record Round
+    checked: Checked
+    questions: List[Text]
+end
+
+unit Added
+    queue: Queue
+    work: Work
+    out Queue
+    if has(queue.names, work.head.name)
+        => queue
+    end
+    => Queue(queue, work: append(queue.work, work), names: put(queue.names, work.head.name, size(queue.work)))
+end
+
+# A copy of a generic unit for these types.
+unit Copied
+    known: program.Program
+    name: Text
+    found: List[Text]
+    line: Int
+    out Work
+    let contract = known.units[name]
+    var types_of = Map[Text, Text]()
+    for at in items.RangeInt(0, size(found))
+        set types_of = put(types_of, contract.variables[at], found[at])
+    end
+    let inputs = calls.FieldsWith(contract.head.inputs, types_of)
+    let output = types.Replaced(contract.head.output, types_of)
+    let head = declarations.Unit(contract.head, name: calls.CopyName(name, contract.variables, types_of), inputs: inputs, output: output)
+    => Work(head, name, types_of, line, true)
+end
+
+# A unit that the source does not have, which others like it can call.
+unit AddedUnit
+    queue: Queue
+    head: declarations.Unit
+    line: Int
+    out Queue
+    if has(queue.names, head.name)
+        => queue
+    end
+    let units = put(queue.known.units, head.name, program.Contract(head, [], false))
+    => Added(Queue(queue, known: program.Program(queue.known, units: units)), Work(head, "", Map[Text, Text](), line, true))
+end
+
+unit WithNeeds
+    queue: Queue
+    needs: List[blocks.Need]
+    out Queue
+    var result = queue
+    for need in needs
+        if not has(result.names, need.value.name)
+            if need.value.kind == "call"
+                let labels = need.value.labels
+                set result = Added(result, Copied(queue.known, labels[0], items.Slice(labels, 1, size(labels)), need.line))
+            else
+                for head in generated.UnitsFor(queue.known, need.value, need.line)
+                    set result = AddedUnit(result, head, need.line)
+                end
+            end
+        end
+    end
+    => result
+end
+
+unit InLibrary
+    known: program.Program
+    line: Int
+    out Bool
+    => known.library != "" and fs.Parent(known.files[program.FileOf(known, line)].path) == known.library
+end
+
+# Generic units without a call are checked with Int.
+unit WithUncalled
+    queue: Queue
+    out Queue
+    let known = queue.known
+    var called = Map[Text, Int]()
+    for work in queue.work
+        set called = put(called, work.origin, 1)
+    end
+    var result = queue
+    for work in queue.work
+        let name = work.head.name
+        if work.origin == "" and has(known.units, name)
+            let contract = known.units[name]
+            if size(contract.variables) > 0 and not has(called, name) and not contract.broken and not InLibrary(known, work.head.line)
+                var sample = List[Text]()
+                for variable in contract.variables
+                    set sample = append(sample, "Int")
+                end
+                set result = Added(result, Copied(known, name, sample, 0))
+            end
+        end
+    end
+    => result
+end
+
+# Says for which types a copy of a generic unit has mistakes. Those in the library are shown at the call.
+unit Explained
+    known: program.Program
+    work: Work
+    before: Map[Int, Text]
+    given: blocks.State
+    out blocks.State
+    var lines = List[Int]()
+    for line in items.RangeInt(work.head.line, work.head.stop + 1)
+        if has(given.problems, line) and not has(before, line)
+            set lines = append(lines, line)
+        end
+    end
+    if size(lines) == 0 or work.called == 0
+        => given
+    end
+    var shown = List[Text]()
+    for name in known.units[work.origin].variables
+        set shown = append(shown, name + " as " + program.Readable(known, work.called, work.types[name]))
+    end
+    let with = joinText(shown, " and ")
+    var problems = given.problems
+    if not InLibrary(known, work.head.line)
+        let file = known.files[program.FileOf(known, work.called)]
+        let place = file.path + ":" + toText(work.called - file.first + 1)
+        for line in lines
+            set problems = put(problems, line, problems[line] + " (with " + with + " in the call on line " + place + ")")
+        end
+        => blocks.State(given, problems: problems)
+    end
+    let message = work.origin + " cannot have " + with + ": " + problems[lines[0]]
+    for line in lines
+        set problems = remove(problems, line)
+    end
+    => blocks.Report(known, blocks.State(given, problems: problems), work.called, message)
+end
+
+# What is wrong with a unit as a whole.
+unit Ended
+    known: program.Program
+    work: Work
+    flow: blocks.Flow
+    out blocks.State
+    let head = work.head
+    if head.test != ""
+        => flow.state
+    else if not flow.returned
+        => blocks.Report(known, flow.state, head.line, head.name + " does not return on every path")
+    else if not work.made
+        for name in head.effects
+            if not has(flow.state.used, name)
+                => blocks.Report(known, flow.state, head.uses_line, head.name + " declares " + name + " but calls nothing that uses it")
+            end
+        end
+    end
+    => flow.state
+end
+
+# The operations json_nodes and json_places need a certain record, whose name can differ.
+unit NodeProblem
+    known: program.Program
+    head: declarations.Unit
+    out Text
+    let symbol = head.external[0].symbol
+    if symbol != "json_nodes" and symbol != "json_places"
+        => ""
+    end
+    var type = head.output
+    if symbol == "json_places"
+        set type = head.inputs[0].type
+    end
+    var found = List[Text]()
+    for field in known.records[types.Element(type)].fields
+        set found = append(found, field.type)
+    end
+    if joinText(found, " ") == "Text Text Text Int"
+        => ""
+    end
+    => symbol + " needs a record of three Texts and an Int"
+end
+
+unit Inputs
+    head: declarations.Unit
+    out Map[Text, scope.Name]
+    var values = Map[Text, scope.Name]()
+    for input in head.inputs
+        set values = put(values, input.name, scope.Name(input.type, false))
+    end
+    => values
+end
+
+# The statements of a unit. One whose contract has a mistake is not checked, and neither is a unit that the source
+# does not have when its line has one.
+unit CheckWork
+    known: program.Program
+    work: Work
+    given: blocks.State
+    out blocks.Flow
+    let head = work.head
+    let nothing = blocks.Flow(given, Map[Text, scope.Name](), [], false)
+    var broken = work.made and not contracts.IsClean(given, head.line, head.stop)
+    if has(known.units, head.name)
+        set broken = known.units[head.name].broken or size(known.units[head.name].variables) > 0
+    end
+    if broken
+        => nothing
+    else if size(head.external) > 0
+        if work.made or head.cut or not contracts.IsClean(given, head.line, head.stop)
+            => nothing
+        end
+        let problem = NodeProblem(known, head)
+        if problem == ""
+            => nothing
+        end
+        => blocks.Flow(nothing, state: blocks.Report(known, given, head.line, problem))
+    end
+    let none = Map[Text, Int]()
+    let fresh = blocks.State(given, reported: none, untyped: none, used: none, needs: [])
+    let task = blocks.Task(head, program.FileOf(known, head.line), work.types)
+    let flow = blocks.Block(known, task, head.body, Inputs(head), fresh)
+    if head.cut or blocks.Count(flow.state) != blocks.Count(given) or not contracts.IsClean(flow.state, head.line, head.stop)
+        if work.origin != ""
+            => blocks.Flow(flow, state: Explained(known, work, given.problems, flow.state))
+        end
+        => flow
+    end
+    => blocks.Flow(flow, state: Ended(known, work, flow))
+end
+
+unit CheckAll
+    declared: contracts.Declared
+    units: List[declarations.Unit]
+    out Round
+    var queue = Queue([], Map[Text, Int](), declared.known)
+    for head in units
+        var whole = head
+        if head.test != ""
+            # A test can use everything.
+            set whole = declarations.Unit(head, name: "__nave_test_" + toText(head.line), effects: ["console", "files", "network", "clock", "native"])
+        end
+        set queue = Added(queue, Work(whole, "", Map[Text, Text](), 0, false))
+    end
+    var state = declared.state
+    var done = List[declarations.Unit]()
+    var at = 0
+    var unused = true
+    while at < size(queue.work) or unused
+        if at == size(queue.work)
+            set unused = false
+            set queue = WithUncalled(queue)
+        else
+            let work = queue.work[at]
+            let flow = CheckWork(queue.known, work, state)
+            set state = flow.state
+            set queue = WithNeeds(queue, state.needs)
+            set state = blocks.State(state, needs: [])
+            if size(flow.body) > 0 or size(work.head.external) > 0
+                set done = append(done, declarations.Unit(work.head, body: flow.body))
+            end
+            set at = at + 1
+        end
+    end
+    => Round(Checked(state.problems, done), keys(state.questions))
+end
+
+# The answer to a question, which is file with the number of a file and a name that is used like an import, or
+# unit with the name of one that could be in the library.
+unit Answer
+    known: program.Program
+    question: Text
+    uses files
+    out Text
+    let words = splitText(question, " ")
+    if words[0] == "file"
+        let id = try text.ParseInt(words[1]) else ""
+        => names.Target(known.files[id], words[2], known.library)
+    end
+    => names.LibraryHome(words[1], known.library)
+end
+
+# The mistakes of a program without units.
+unit NoUnits
+    problems: List[files.Problem]
+    out Checked
+    var found = Map[Int, Text]()
+    for problem in problems
+        if problem.message != "" and not has(found, problem.line)
+            set found = put(found, problem.line, problem.message)
+        end
+    end
+    if size(found) == 0
+        set found = put(found, 1, "expected at least one unit")
+    end
+    => Checked(found, [])
+end
+
+# Checks a program. before has the mistakes that were found before its units were parsed. Only some mistakes lead
+# to questions about other files. The answers are then known in the next round, so that the check itself needs no
+# files.
+export unit Check
+    given: program.Program
+    tree: declarations.Tree
+    before: List[files.Problem]
+    uses files
+    out Checked
+    if size(tree.units) == 0
+        => NoUnits(tree.problems)
+    end
+    let declared = contracts.Check(given, tree, before, tree.problems)
+    let round = CheckAll(declared, tree.units)
+    if size(round.questions) == 0
+        => round.checked
+    end
+    var answers = given.answers
+    for question in round.questions
+        let answer = Answer(given, question)
+        set answers = put(answers, question, answer)
+    end
+    => Check(program.Program(given, answers: answers), tree, before)
+end

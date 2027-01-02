@@ -2,12 +2,14 @@
 import "std/collections.nave" as items
 import "std/text.nave" as text
 import "files.nave" as files
+import "operations.nave" as operations
 import "statements.nave" as statements
 import "tokens.nave" as tokens
 
 export record Field
     name: Text
     type: Text
+    line: Int
 end
 
 # A record of the program. stop is the line of its end, or the last one that belongs to it.
@@ -25,8 +27,8 @@ export record External
     symbol: Text
 end
 
-# test is the title of a test, in quotes, and the name of a test is empty.
-# When cut is true, a mistake kept the rest of the unit from being read.
+# test is the title of a test, in quotes, and the name of a test is empty. uses_line and out_line are the
+# lines of its contract, or 0. When cut is true, a mistake kept the rest of the unit from being read.
 export record Unit
     name: Text
     test: Text
@@ -38,6 +40,8 @@ export record Unit
     external: List[External]
     body: List[statements.Statement]
     cut: Bool
+    uses_line: Int
+    out_line: Int
 end
 
 export record Tree
@@ -69,9 +73,11 @@ record Uses
     message: Text
 end
 
+# line has the mistake.
 record Called
     external: External
     message: Text
+    line: Int
 end
 
 unit Is
@@ -99,10 +105,16 @@ unit ReadName
     let problem = statements.NameProblem(name)
     if problem != ""
         => Named("", "", problem)
-    else if has(seen, name) or not has(file.symbols, name)
+    end
+    # A wrong name such as shop.Total stands for the declaration in the other file.
+    var full = name
+    if has(file.symbols, name)
+        set full = file.symbols[name]
+    end
+    if has(seen, full)
         => Named("", "", "duplicate name " + name)
     end
-    => Named(name, file.symbols[name], "")
+    => Named(name, full, "")
 end
 
 unit ReadRecord
@@ -130,7 +142,7 @@ unit ReadRecord
             => Part(List[Unit](), [Record(named.full, start, source.number, fields)], next, source.number, message)
         end
         set names = put(names, name, next)
-        set fields = append(fields, Field(name, TypeOf(source, colon + 1)))
+        set fields = append(fields, Field(name, TypeOf(source, colon + 1), source.number))
     end
     if not Is(lines, next, "end")
         => Part(List[Unit](), [Record(named.full, start, lines[next - 1].number, fields)], next, start, "record " + named.name + " has no end")
@@ -240,35 +252,70 @@ unit ExternalProblem
     => ""
 end
 
+# The mistake in a unit that calls an operation of Nave, whose contract must be that of the operation.
+unit OperationCall
+    name: Text
+    head: Unit
+    line: Int
+    out Called
+    let external = External("nave", "", name)
+    let found = operations.Find(name)
+    if not found.present
+        => Called(external, "unknown runtime operation " + name, line)
+    end
+    let operation = found.value
+    var same = Fits(head.output, operation.output) and size(head.inputs) == size(operation.inputs)
+    var index = 0
+    while same and index < size(head.inputs)
+        set same = Fits(head.inputs[index].type, operation.inputs[index])
+        set index = index + 1
+    end
+    if not same
+        => Called(external, name + " has inputs (" + joinText(operation.inputs, ", ") + ") and out " + operation.output, line)
+    else if joinText(head.effects, ",") != text.Replace(operation.capability, "nothing", "")
+        => Called(external, name + " needs uses " + operation.capability, head.uses_line)
+    end
+    => Called(external, "", line)
+end
+
+# A record called Node can have the name of its file before it. Its fields are checked later.
+unit Fits
+    given: Text
+    wanted: Text
+    out Bool
+    => given == wanted or wanted == "List[Node]" and text.StartsWith(given, "List[") and text.EndsWith(given, "Node]")
+end
+
 # Reads from "nave" call OPERATION, or from "LIBRARY" call KIND SYMBOL.
 unit ReadExternal
     code: Text
-    inputs: List[Field]
-    output: Text
+    head: Unit
+    line: Int
     out Called
-    let parts = splitText(statements.After(code, 5), "\"")
+    let given = statements.After(code, 5)
+    let parts = splitText(given, "\"")
     var words = List[Text]()
-    if size(parts) == 3 and parts[0] == ""
-        for word in splitText(parts[2], " ")
+    if size(parts) > 2 and parts[0] == ""
+        for word in splitText(statements.After(given, size(parts[1]) + 2), " ")
             if word != ""
                 set words = append(words, word)
             end
         end
     end
     if size(words) < 2 or size(words) > 3 or words[0] != "call"
-        => Called(External("", "", ""), "expected from \"library\" call KIND symbol")
+        => Called(External("", "", ""), "expected from \"library\" call KIND symbol", line)
     else if parts[1] == "nave"
         if size(words) == 3
-            => Called(External("", "", ""), "expected from \"nave\" call operation")
+            => Called(External("", "", ""), "expected from \"nave\" call operation", line)
         end
-        => Called(External("nave", "", words[1]), "")
+        => OperationCall(words[1], head, line)
     end
     var symbol = ""
     if size(words) == 3
         set symbol = words[2]
     end
     let external = External(parts[1], words[1], symbol)
-    => Called(external, ExternalProblem(external, inputs, output))
+    => Called(external, ExternalProblem(external, head.inputs, head.output), line)
 end
 
 unit Indent
@@ -309,7 +356,7 @@ unit ReadBody
     let lines = file.lines
     let scope = statements.Scope(lines, file.imports, word == "test")
     let body = statements.Block(scope, at, 0)
-    let whole = Unit(head, body: body.statements)
+    let whole = Unit(head, body: body.statements, cut: body.message != "")
     if body.message != ""
         => Part([whole], List[Record](), body.at, body.line, body.message)
     end
@@ -364,7 +411,7 @@ unit ReadTest
     out Part
     let source = file.lines[at]
     let title = statements.After(source.line.code, 5)
-    let head = Unit("", title, source.number, source.number, [], [], "Text", [], [], false)
+    let head = Unit("", title, source.number, source.number, [], [], "Text", [], [], false, 0, source.number)
     if size(title) < 3 or text.IndexOf(text.Slice(title, 1, size(title)), "\"") != size(title) - 2
         => Part([head], List[Record](), at + 1, source.number, "expected test \"name\"")
     end
@@ -415,7 +462,7 @@ unit ReadUnit
     var inputs = List[Field]()
     var names = Map[Text, Int]()
     var next = at + 1
-    var head = Unit(named.full, "", start, start, [], [], "", [], [], false)
+    var head = Unit(named.full, "", start, start, [], [], "", [], [], false, 0, 0)
     var colon = InputColon(lines, next)
     while colon >= 0
         let name = text.Trim(text.Slice(lines[next].line.code, 0, colon))
@@ -424,7 +471,7 @@ unit ReadUnit
             => Part([Unit(head, inputs: inputs)], none, next + 1, lines[next].number, problem)
         end
         set names = put(names, name, next)
-        set inputs = append(inputs, Field(name, TypeOf(lines[next], colon + 1)))
+        set inputs = append(inputs, Field(name, TypeOf(lines[next], colon + 1), lines[next].number))
         set next = next + 1
         set colon = InputColon(lines, next)
     end
@@ -433,6 +480,7 @@ unit ReadUnit
     var nothing = false
     if not statements.IsBoundary(lines, next) and statements.Starts(lines[next].line, "uses")
         set effects = lines[next].number
+        set head = Unit(head, uses_line: effects)
         let given = ReadUses(lines[next].line.code)
         if given.message != ""
             => Part([head], none, next + 1, effects, given.message)
@@ -444,16 +492,17 @@ unit ReadUnit
     if statements.IsBoundary(lines, next) or not statements.Starts(lines[next].line, "out")
         => Part([head], none, next, start, "unit " + named.name + " needs an out line with its output type after its inputs")
     end
-    set head = Unit(head, output: TypeOf(lines[next], 4))
+    set head = Unit(head, output: TypeOf(lines[next], 4), out_line: lines[next].number)
     set next = next + 1
     if not statements.IsBoundary(lines, next) and statements.Starts(lines[next].line, "from")
         let line = lines[next].number
+        set head = Unit(head, external: [External("", "", "")])
         if effects == 0
             => Part([head], none, next + 1, line, "an external unit must state its effects, add a uses line or uses nothing")
         end
-        let called = ReadExternal(lines[next].line.code, inputs, head.output)
+        let called = ReadExternal(lines[next].line.code, head, line)
         if called.message != ""
-            => Part([head], none, next + 1, line, called.message)
+            => Part([head], none, next + 1, called.line, called.message)
         end
         => ReadEnd(file, next + 1, Unit(head, external: [called.external]), "unit")
     else if nothing
@@ -509,10 +558,11 @@ unit CutLast
 end
 
 # Reads the declarations of a file after those in tree. Gives a tree whose last unit belongs to lines that
-# start no declaration, if after is true.
+# start no declaration, if after is true. seen has the names of the declarations.
 export record Parsed
     tree: Tree
     after: Bool
+    seen: Map[Text, Int]
 end
 
 export unit ParseFile
@@ -526,7 +576,7 @@ export unit ParseFile
     var after = before.after
     # Lines after a unit in another file do not belong to it.
     var inside = false
-    var seen = Map[Text, Int]()
+    var seen = before.seen
     var at = 0
     while at < size(lines)
         let line = lines[at].line
@@ -548,13 +598,18 @@ export unit ParseFile
             else
                 set part = ReadRecord(file, at, named)
             end
-            set seen = put(seen, named.name, at)
+            set seen = put(seen, named.full, at)
         else
             set part = Part(part, message: Unexpected(code, after))
         end
         for one in part.units
-            set units = append(units, one)
             set problems = StatementProblems(one.body, problems)
+            if one.cut
+                # Without the end of a block, its statements say little.
+                set units = append(units, Unit(one, body: []))
+            else
+                set units = append(units, one)
+            end
         end
         for one in part.records
             set records = append(records, one)
@@ -575,5 +630,5 @@ export unit ParseFile
         end
         set inside = after
     end
-    => Parsed(Tree(units, records, problems), after)
+    => Parsed(Tree(units, records, problems), after, seen)
 end

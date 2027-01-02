@@ -168,7 +168,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap and is not self-hosted yet. A [compiler in Nave](docs/compiler.md#the-compiler-in-nave) has its first part, the parser. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project. In a [comparison of thirteen small tasks](benchmarks/README.md#speed-of-common-tasks) on one machine, Nave took a fourteenth to a fiftieth of Python's time on calls, loops, numbers, lists, records and sorting, and a quarter to a sixth on texts, maps and JSON. Recursive calls, matrices and very short loops take 2 to 3 times as long as in C. The same tasks and three more in [C++, Go, Rust and Java](benchmarks/README.md#other-languages) give a similar picture. Over fourteen tasks Nave took 666 ms, compared with 767 for C++, 955 for C, 962 for Rust, 1,277 for Java and 9,975 for Python. It builds fastest, but needs more memory with much data, 388 MB in all compared with 251 for C and 713 for Python. Go and Rust programs are about a quarter shorter.
+The compiler is a C++ bootstrap and is not self-hosted yet. A [compiler in Nave](docs/compiler.md#the-compiler-in-nave) has its first two parts, the parser and the type checker. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project. In a [comparison of thirteen small tasks](benchmarks/README.md#speed-of-common-tasks) on one machine, Nave took a fourteenth to a fiftieth of Python's time on calls, loops, numbers, lists, records and sorting, and a quarter to a sixth on texts, maps and JSON. Recursive calls, matrices and very short loops take 2 to 3 times as long as in C. The same tasks and three more in [C++, Go, Rust and Java](benchmarks/README.md#other-languages) give a similar picture. Over fourteen tasks Nave took 666 ms, compared with 767 for C++, 955 for C, 962 for Rust, 1,277 for Java and 9,975 for Python. It builds fastest, but needs more memory with much data, 388 MB in all compared with 251 for C and 713 for Python. Go and Rust programs are about a quarter shorter.
 
 ## Development roadmap
 
@@ -313,8 +313,8 @@ These are all the open steps, in the order in which they help most. Each is smal
 #### 1. Nave builds itself
 
 - [x] Write the parser in Nave.
-- [ ] Write the name lookup in Nave, which finds the unit, record or value that a name means.
-- [ ] Write the type checker in Nave.
+- [x] Write the name lookup in Nave, which finds the unit, record or value that a name means.
+- [x] Write the type checker in Nave.
 - [ ] Write the error messages and corrections in Nave.
 - [ ] Write the code generator for numbers and conditions in Nave.
 - [ ] Write the code generator for text, lists, maps and records in Nave.

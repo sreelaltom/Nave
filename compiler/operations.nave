@@ -1,0 +1,74 @@
+# The operations of the runtime that the library reaches with from "nave" call.
+# tests/nave_parser.py compares them with the table in src/operations.hpp.
+import "std/text.nave" as text
+
+export record Operation
+    inputs: List[Text]
+    output: Text
+    capability: Text
+end
+
+export record MaybeOperation
+    present: Bool
+    value: Operation
+end
+
+# The operation with this name. Each one is a name, its inputs, its output and its capability.
+export unit Find
+    name: Text
+    out MaybeOperation
+    let table = Plain() + Effects()
+    let start = text.IndexOf(table, "\n" + name + "(")
+    if start < 0 or name == ""
+        => MaybeOperation(false, Operation([], "", ""))
+    end
+    let row = text.Slice(table, start + size(name) + 2, 80)
+    let parts = splitText(text.Slice(row, 0, text.IndexOf(row, "\n")), ") ")
+    let rest = splitText(parts[1], " ")
+    var inputs = List[Text]()
+    if parts[0] != ""
+        set inputs = splitText(parts[0], ", ")
+    end
+    => MaybeOperation(true, Operation(inputs, rest[0], rest[1]))
+end
+
+# Operations that only compute their result.
+export unit Plain
+    out Text
+    var table = "\n"
+    set table = table + "last_error() Text nothing\ncrypto_hash(Text, Text) Text nothing\ncrypto_hmac(Text, Text, Text) Text nothing\n"
+    set table = table + "crypto_stretch(Text, Text, Int) Text nothing\ncrypto_scrypt(Text, Text, Int, Int) Text nothing\ncrypto_same(Text, Text) Bool nothing\n"
+    set table = table + "range_int(Int, Int) List[Int] nothing\nsort_int(List[Int]) List[Int] nothing\nsort_text(List[Text]) List[Text] nothing\n"
+    set table = table + "join_int(List[Int], Text) Text nothing\nindex_of(Text, Text) Int nothing\ncontains(Text, Text) Bool nothing\nstarts_with(Text, Text) Bool nothing\n"
+    set table = table + "ends_with(Text, Text) Bool nothing\nslice_text(Text, Int, Int) Text nothing\ntrim_text(Text, Int) Text nothing\nis_short_int(Text) Bool nothing\n"
+    set table = table + "read_int(Text) Int nothing\njson_decimal(Decimal) Text nothing\njson_nodes(Text) List[Node] nothing\njson_places(List[Node]) List[Int] nothing\n"
+    set table = table + "byte_size(Text) Int nothing\ntext_hex(Text) Text nothing\nint_hex(Int, Int) Text nothing\ncode_point(Text) Int nothing\n"
+    set table = table + "from_code_point(Int) Text nothing\nis_decimal(Text) Bool nothing\nis_json_plain(Text) Bool nothing\nquote_json(Text) Text nothing\n"
+    set table = table + "stop(Text) Bool nothing\nparse_decimal(Text) Decimal nothing\nexact_add(Int, Int) Int nothing\nexact_multiply(Int, Int) Int nothing\n"
+    set table = table + "exact_divide(Int, Int, Int) Int nothing\n"
+    => table
+end
+
+# Operations with an effect outside the program.
+export unit Effects
+    out Text
+    var table = "\n"
+    set table = table + "write_console(Int, Text) Bool console\nread_line() Text console\nread_input() Text console\nread_file(Text) Text files\n"
+    set table = table + "read_file_hex(Text) Text files\nwrite_file(Text, Text, Bool) Int files\nwrite_file_hex(Text, Text) Int files\nreplace_file(Text, Text) Bool files\n"
+    set table = table + "file_kind(Text) Int files\nfile_size(Text) Int files\nlist_directory(Text) Text files\nmake_directory(Text) Bool files\n"
+    set table = table + "remove_path(Text) Bool files\nrename_path(Text, Text) Bool files\ncopy_file(Text, Text) Bool files\nopen_stream(Text, Int) Int files\n"
+    set table = table + "stream_line(Int) Text files\nstream_write(Int, Text) Bool files\nstream_close(Int) Bool files\nunix_milliseconds() Int clock\n"
+    set table = table + "steady_nanoseconds() Int clock\nsleep_milliseconds(Int) Bool clock\nnet_listen(Text, Int) Int network\nnet_port(Int) Int network\n"
+    set table = table + "net_accept(Int, Int) Int network\nnet_connect(Text, Int, Int) Int network\nnet_peer(Int) Text network\nnet_receive(Int, Int, Int) Text network\n"
+    set table = table + "net_receive_hex(Int, Int, Int) Text network\nnet_take(Int, Int, Int) Text network\nnet_take_zero(Int, Int) Text network\n"
+    set table = table + "net_take_int(Int, Int, Int) Int network\nnet_receive_line(Int, Int, Int) Text network\nnet_send(Int, Text, Int) Bool network\n"
+    set table = table + "net_send_hex(Int, Text, Int) Bool network\nnet_close(Int) Bool network\nnet_secure(Int, Text, Int) Bool network\n"
+    set table = table + "http_secure(Int, Text, Text) Bool network\nhttp_workers(Int, Int) Bool network\nhttp_next(Int, Int) Int network\n"
+    set table = table + "http_respond(Int, Text, Text) Bool network\nhttp_receive(Int, Bool, Int, Int) Bool network\nhttp_head(Int) Text network\n"
+    set table = table + "http_body(Int) Text network\ncrypto_random(Int) Text clock\ndb_open(Text, Int) Int files\ndb_close(Int) Bool files\ndb_script(Int, Text) Bool files\n"
+    set table = table + "db_start(Int, Text) Int files\ndb_bind_text(Int, Int, Text) Bool files\ndb_bind_hex(Int, Int, Text) Bool files\n"
+    set table = table + "db_bind_int(Int, Int, Int) Bool files\ndb_bind_decimal(Int, Int, Decimal) Bool files\ndb_bind_null(Int, Int) Bool files\ndb_step(Int) Int files\n"
+    set table = table + "db_columns(Int) Int files\ndb_name(Int, Int) Text files\ndb_kind(Int, Int) Int files\ndb_text(Int, Int) Text files\ndb_hex(Int, Int) Text files\n"
+    set table = table + "db_int(Int, Int) Int files\ndb_decimal(Int, Int) Decimal files\ndb_end(Int) Int files\ndb_last_id(Int) Int files\n"
+    => table
+end
