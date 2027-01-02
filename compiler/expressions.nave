@@ -394,6 +394,9 @@ unit AtomAt
             => UnaryAt(given, at, depth)
         else if word == "["
             => ListAt(given, at + 1, depth)
+        else if word == "."
+            # The C++ compiler takes a point without digits for a number too.
+            => Leaf("number", token, at + 1)
         end
         => Unexpected(given, at)
     else if token.kind == "text"
@@ -579,7 +582,9 @@ export unit Steps
     expression: Expression
     out Text
     let kind = expression.kind
-    if kind == "name" or kind == "number" or kind == "text" or kind == "bool"
+    if kind == "number" and expression.name == "."
+        => ""
+    else if kind == "name" or kind == "number" or kind == "text" or kind == "bool"
         => expression.name
     else if kind == "group"
         => Steps(expression.parts[0])

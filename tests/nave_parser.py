@@ -17,8 +17,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NAVE = ROOT / "build/nave"
-# The C++ compiler looks for names in the text of a type, so it can take more than one word as a name.
-ODD = re.compile(r"unknown import \S+ |module \S+ does not export (\d|\w+[^\w,])")
 SNIPPETS = ["(", ")", "[", "]", ":", ",", ".", "=", "==", "=>", "+", "-", "not ", " and ", " or ", '"', "#", " in ", "end", "else", "if x", "let ", "set ", "try ", " else ", "fail ",
             "unit A", "record B", "export ", "import ", "for i in xs", "while ", "uses ", "out ", "from ", "test \"a\"", "List[", "Map[Text, Int]", "1.5e", "7", "\\", "'", "return ", "x += 1", "{", "}"]
 
@@ -60,7 +58,7 @@ def compare(parser, path):
         found[1][1] = re.sub(r"^.*?1: ", "", done.stderr.strip())
         tree = [line.replace("file 0 ", "file 1 ") for line in tree]
     wrong = [f"{word} {line}: C++ {one.get(line)!r}, Nave {two.get(line)!r}" for word, one, two in zip(("problem", "mistake"), found, found2)
-             for line in sorted({*one, *two}) if one.get(line) != two.get(line) and not ODD.match(one.get(line, ""))]
+             for line in sorted({*one, *two}) if one.get(line) != two.get(line)]
     both = alone = 0
     if len(tree) != len(tree2):
         first = next((i for i, pair in enumerate(zip(tree, tree2)) if pair[0].split(" = ")[0] != pair[1].split(" = ")[0]), min(len(tree), len(tree2)))

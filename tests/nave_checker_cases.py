@@ -566,6 +566,24 @@ let x = 99999999999999999999
 let x = "\0"
 let x = 1e
 let x = 1x
+let x = .
+let x = price *. number
+let x = not.Add(word)
+let x = List[2.5]()
+let x = List[Add(1).Item]()
+let x = List[I"nt]()
+let x = List[core.Missing, Int]()
+let x = List[core.Missing and]()
+let x = Map[Text,  Missing]()
+let x = Map[Text,Int]("a": 1) + Map[ Text , core.MaybeInt ]()
+let x = List[ List[core.MaybeInt] ](1, missing)
+let x = List[List[Map[Text]]]() + List[core.Missing]()
+let x = List[core.Missing]() + List[Int()
+let x: Map[Text,  Int] = {}
+Map[Text,  numbers: Text]
+let x = List[core. MaybeInt]()
+let x = List[core .MaybeInt]()
+let x = Map[Text, Int ,Int]()
 let x = é
 let x = 2 ** 3
 let x = (y) => y
@@ -1035,7 +1053,7 @@ end
 unit B
     uses native
     out Int
-    from "nave" call range_int extra
+    from "nave" call splitText(range_int, "")
 end
 unit C
     uses native

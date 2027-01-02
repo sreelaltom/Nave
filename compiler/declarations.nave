@@ -292,10 +292,11 @@ unit ReadExternal
     head: Unit
     line: Int
     out Called
-    let parts = splitText(statements.After(code, 5), "\"")
+    let given = statements.After(code, 5)
+    let parts = splitText(given, "\"")
     var words = List[Text]()
-    if size(parts) == 3 and parts[0] == ""
-        for word in splitText(parts[2], " ")
+    if size(parts) > 2 and parts[0] == ""
+        for word in splitText(statements.After(given, size(parts[1]) + 2), " ")
             if word != ""
                 set words = append(words, word)
             end
