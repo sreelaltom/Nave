@@ -1,6 +1,6 @@
 # AI context guide
 
-Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. Add the [library page](ai-libraries.md) when a task involves files, the console, time, JSON, exact numbers or encodings. The guide is about 11 KB and the library page about 14 KB. Keep both in step with language and library changes. `tests/docs.sh` checks their examples and library lists.
+Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. Add the [library page](ai-libraries.md) when a task involves files, the console, time, JSON, exact numbers or encodings. The guide is about 12 KB and the library page about 14 KB. Keep both in step with language and library changes. `tests/docs.sh` checks their examples and library lists.
 
 For an overview of a program, name only its entry file. The output has one line per unit, such as `Total(item: Item, count: Int) out Decimal`, grouped by file. Units of a directory called `std` are left out. In a program with many files, search the text or go straight to an edit context instead, because the overview grows with the program.
 
