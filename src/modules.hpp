@@ -1,7 +1,7 @@
 // Multi-file loading and name resolution for the standalone frontend.
 struct Module {
     fs::path path;
-    string display;
+    string display, text;
     std::map<string,size_t> imports;
     std::map<string,string> symbols;
     std::set<string> exports, failed_imports;
@@ -13,6 +13,8 @@ struct Modules {
     vector<size_t> owners;
     std::map<string,size_t> by_path;
     std::map<string,string> display_names;
+    // Paths as they were asked for, with the files they led to.
+    std::map<string,string> requests;
     fs::path root_dir;
 
     fs::path given_dir;
@@ -37,16 +39,19 @@ struct Modules {
     size_t load(const fs::path &requested) {
         fs::path path = fs::weakly_canonical(fs::absolute(requested));
         string key = path.string();
+        requests[fs::absolute(requested).string()] = key;
         auto found = by_path.find(key);
         if (found != by_path.end()) {
             if (files[found->second].loading) throw Error("import cycle involving " + display_path(path));
             return found->second;
         }
-        std::ifstream input(path);
-        if (!input) throw Error("cannot read module " + message_path(path));
+        std::ifstream file(path,std::ios::binary);
+        if (!file) throw Error("cannot read module " + message_path(path));
+        std::stringstream input;
+        input << file.rdbuf();
         size_t id = files.size();
         by_path[key] = id;
-        files.push_back({path,display_path(path),{},{},{},{},true});
+        files.push_back({path,display_path(path),input.str(),{},{},{},{},true});
         struct Import { string alias, target; int line; };
         vector<Import> imports;
         string raw;

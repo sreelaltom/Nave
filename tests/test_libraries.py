@@ -4,6 +4,7 @@ import datetime
 import decimal
 import json
 import math
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -189,6 +190,90 @@ end
         if kind == 5:
             return [self.value(depth - 1) for _ in range(self.random.randrange(4))]
         return {self.words(): self.value(depth - 1) for _ in range(self.random.randrange(4))}
+
+    def nested(self, depth):
+        """A random value as JSON text, whose objects may repeat names, and as Python reads it."""
+        kind = self.random.randrange(5) if depth else 4
+        if kind == 4:
+            number = self.random.randrange(1000)
+            return str(number), number
+        items = [self.nested(depth - 1) for _ in range(self.random.choice([0, 1, 2, 5, 12]))]
+        if kind < 2:
+            return "[" + ",".join(text for text, _ in items) + "]", [value for _, value in items]
+        names = [self.random.choice("abcdefgh") for _ in items]
+        return "{" + ",".join(f'"{name}":{text}' for name, (text, _) in zip(names, items)) + "}", dict(zip(names, (v for _, v in items)))
+
+    def test_json_paths(self):
+        unit = """
+unit Row
+    line: Text
+    out Text
+    let parts = splitText(line, "|")
+    let document = json.Parse(parts[0]).value
+    var found = List[Text]()
+    for path in splitText(parts[1], " ")
+        let place = json.Find(document, path)
+        if not place.present
+            set found = append(found, "-")
+        else
+            let node = document.nodes[place.value]
+            set found = append(found, node.kind + node.value + toText(size(json.Children(document, place.value))))
+        end
+    end
+    => joinText(found, " ")
+end
+"""
+        lines, expected = [], []
+        for _ in range(300):
+            text, value = self.nested(4)
+            paths, answers = [], []
+            for _ in range(25):
+                at, path = value, []
+                for _ in range(self.random.randrange(1, 6)):
+                    if isinstance(at, list):
+                        part = self.random.randrange(-1, len(at) + 2)
+                        at = at[part] if 0 <= part < len(at) else None
+                    else:
+                        part = self.random.choice("abcdefgh")
+                        at = at.get(part) if isinstance(at, dict) else None
+                    path.append(str(part))
+                    if at is None:
+                        break
+                paths.append(".".join(path))
+                answers.append("-" if at is None else f"number{at}0" if isinstance(at, int) else None)
+                if answers[-1] is None:
+                    # Repeated names are all children, so count them only for arrays.
+                    answers[-1] = f"array{len(at)}" if isinstance(at, list) else "object"
+            lines.append(text + "|" + " ".join(paths))
+            expected.append(answers)
+        for line, answers, actual in zip(lines, expected, self.each(unit, lines)):
+            for answer, got in zip(answers, actual.split(" "), strict=True):
+                self.assertTrue(got == answer or answer == "object" and got.startswith(answer), (line, answer, got))
+
+    def test_json_long_list(self):
+        # Reading every item by its path took minutes at this size when each
+        # lookup walked through the list.
+        program = self.dir / "main.nave"
+        program.write_text(IMPORTS.replace(f'"{root}/', '"') + """
+unit Main
+    path: Text
+    uses files
+    out Int
+    let document = json.Parse(fs.Read(path).value).value
+    var total = 0
+    for item in json.Children(document, json.Find(document, "items").value)
+        let index = toText(document.places[item])
+        set total = total + json.IntAt(document, "items." + index + ".lines.1.n").value
+        set total = total + json.IntAt(document, "last").value
+    end
+    => total
+end
+""")
+        count = 500 if "NAVE_GC_STRESS" in os.environ else 50000
+        data = self.dir / "input.json"
+        data.write_text(json.dumps({"items": [{"id": i, "lines": [{"n": 0}, {"n": i}]} for i in range(count)], "last": 1}))
+        done = subprocess.run([nave, "run", program, data], capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.stdout, done.stderr), (f"{sum(range(count)) + count}\n", ""))
 
     def test_json(self):
         def strict(text):

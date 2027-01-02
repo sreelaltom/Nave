@@ -10,6 +10,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -2099,6 +2100,7 @@ void edit_context(const Program &p, const string &name, bool json) {
 #include "native_x64.hpp"
 
 #ifndef _WIN32
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #else
@@ -2211,6 +2213,117 @@ void save_cache(const fs::path &cache, const string &key, const fs::path &output
     out.close();
     if (!out) throw Error("cannot write cache " + cache.string());
 }
+// Programs built by nave run are kept in a private directory of the user, so that
+// running one again without changes needs no compiling. Each file is an executable
+// followed by what it was built from, which must still be the same in full.
+class RunCache {
+    fs::path file;
+    string options;
+    bool usable = false;
+    static constexpr size_t limit = 50;
+    static constexpr const char *mark = "nave-run-1";
+
+    static string field(const string &text) { return std::to_string(text.size()) + ":" + text; }
+    static bool next(const string &data, size_t &at, string &value) {
+        size_t size = 0, digits = 0;
+        for (; at < data.size() && data[at] >= '0' && data[at] <= '9' && digits < 12; ++digits) size = size * 10 + (data[at++] - '0');
+        if (!digits || at >= data.size() || data[at++] != ':' || size > data.size() - at) return false;
+        value = data.substr(at,size);
+        at += size;
+        return true;
+    }
+    static bool read(const fs::path &path, string &text) {
+        std::ifstream in(path,std::ios::binary);
+        if (!in) return false;
+        std::ostringstream all;
+        all << in.rdbuf();
+        text = all.str();
+        return !in.bad();
+    }
+public:
+    RunCache(const string &path, const string &argv0, const string &choices) {
+#ifndef _WIN32
+        try {
+            const char *own = std::getenv("NAVE_CACHE"), *shared = std::getenv("XDG_CACHE_HOME"), *home = std::getenv("HOME");
+            fs::path directory;
+            if (own) directory = own;
+            else if (shared && *shared) directory = fs::path(shared) / "nave";
+            else if (home && *home) directory = fs::path(home) / ".cache" / "nave";
+            if (!directory.is_absolute()) return;
+            fs::create_directories(directory.parent_path());
+            mkdir(directory.c_str(),0700);
+            struct stat info;
+            // Nobody else may be able to put a program here.
+            if (lstat(directory.c_str(),&info) || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() || info.st_mode & 022) return;
+            options = field(mark) + field(file_fingerprint(compiler_path(argv0))) + field(fs::current_path().string()) + field(path) + field(choices);
+            Fingerprint name;
+            name.add(fs::current_path().string()); name.add(path); name.add(choices);
+            file = directory / (name.str() + ".run");
+            usable = true;
+        } catch (const std::exception &) {}
+#else
+        (void)path; (void)argv0; (void)choices;
+#endif
+    }
+    // The stored program, or an empty path when it has to be built.
+    fs::path find() const {
+#ifndef _WIN32
+        string data;
+        if (!usable || !read(file,data) || data.size() < 20) return {};
+        size_t at = 0, size = 0;
+        for (size_t i=data.size()-20; i<data.size(); ++i) {
+            if (data[i] < '0' || data[i] > '9') return {};
+            size = size * 10 + (data[i] - '0');
+        }
+        if (size > data.size() - 20) return {};
+        string inputs = data.substr(data.size()-20-size,size);
+        if (inputs.compare(0,options.size(),options) != 0) return {};
+        at = options.size();
+        string kind, first, second, now;
+        try {
+            while (at < inputs.size()) {
+                if (!next(inputs,at,kind) || !next(inputs,at,first) || !next(inputs,at,second)) return {};
+                if (kind == "path" ? fs::weakly_canonical(first).string() != second : !read(first,now) || now != second) return {};
+            }
+        } catch (const std::exception &) { return {}; }
+        if (access(file.c_str(),X_OK)) return {};
+        std::error_code ignored;
+        fs::last_write_time(file,fs::file_time_type::clock::now(),ignored);
+        return file;
+#else
+        return {};
+#endif
+    }
+    void save(const Program &p, const fs::path &program) const {
+#ifndef _WIN32
+        if (!usable) return;
+        fs::path part = file.string() + "." + std::to_string(getpid()) + ".part";
+        std::error_code ignored;
+        try {
+            string data, inputs = options;
+            if (!read(program,data)) return;
+            for (const auto &item : p.modules.requests) inputs += field("path") + field(item.first) + field(item.second);
+            for (const auto &module : p.modules.files) inputs += field("file") + field(module.path.string()) + field(module.text);
+            string size = std::to_string(inputs.size());
+            {
+                std::ofstream out(part,std::ios::binary | std::ios::trunc);
+                out << data << inputs << string(20-size.size(),'0') << size;
+                out.close();
+                if (!out) { fs::remove(part,ignored); return; }
+            }
+            fs::permissions(part,fs::perms::owner_all);
+            fs::rename(part,file);
+            vector<std::pair<fs::file_time_type,fs::path>> stored;
+            for (const auto &entry : fs::directory_iterator(file.parent_path()))
+                if (entry.path().extension() == ".run") stored.push_back({entry.last_write_time(),entry.path()});
+            std::sort(stored.begin(),stored.end());
+            for (size_t i=0; i+limit < stored.size(); ++i) fs::remove(stored[i].second,ignored);
+        } catch (const std::exception &) { fs::remove(part,ignored); }
+#else
+        (void)p; (void)program;
+#endif
+    }
+};
 string executable_source(const string &code, const Unit &entry) {
     string s = "#define _GNU_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <string.h>\n";
     s += code + "\nint main(int argc, char **argv) {\nn_start(&n_runtime, __builtin_frame_address(0));\n";
@@ -2315,6 +2428,17 @@ int main(int argc, char **argv) {
         }
         try {
             if (!also.empty() && !edit) throw Error("--also requires --edit");
+            auto start = [&](const fs::path &exe) {
+                string cmd = shell_arg(exe.string());
+                for (const auto &value : values) cmd += " " + shell_arg(value);
+                return execute(cmd);
+            };
+            std::optional<RunCache> kept;
+            if (command == "run" && backend != "c") {
+                kept.emplace(path,argv[0],entry + ":" + backend + (limited ? ":" + allow : ""));
+                fs::path stored = kept->find();
+                if (!stored.empty()) return start(stored);
+            }
             Program program(path,also);
             fs::path cache;
             string cache_key;
@@ -2382,6 +2506,7 @@ int main(int argc, char **argv) {
                 try {
                     build_direct(program,entry,destination);
                     built = true;
+                    if (kept) kept->save(program,exe);
                 } catch (const NativeUnsupported &) {
                     if (backend == "native") throw;
                 }
@@ -2391,9 +2516,7 @@ int main(int argc, char **argv) {
                 if (incremental) save_cache(cache,cache_key,destination);
                 return 0;
             }
-            string cmd = shell_arg(exe.string());
-            for (const auto &value : values) cmd += " " + shell_arg(value);
-            return execute(cmd);
+            return start(exe);
         } catch (const SourceError &) { throw; }
           catch (const ProblemsError &) { throw; }
           catch (const Error &e) { throw Error(path + ": " + e.what()); }

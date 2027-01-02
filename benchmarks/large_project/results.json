@@ -135,5 +135,30 @@
       "seconds_waiting_for_commands": 9,
       "used_edit_context": false
     }
+  },
+  "after_the_trial": {
+    "loading_seconds": {
+      "nave": {
+        "260": 0.02,
+        "520": 0.04,
+        "1040": 0.08,
+        "10400": 0.97
+      },
+      "python": {
+        "260": 0.11,
+        "520": 0.11,
+        "1040": 0.11,
+        "10400": 0.19
+      }
+    },
+    "run_one_report_seconds": {
+      "first": 0.12,
+      "again": 0.03,
+      "python": 0.11
+    },
+    "all_99_reports_seconds": {
+      "nave": 3.6,
+      "python": 12.0
+    }
   }
 }

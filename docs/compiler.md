@@ -23,7 +23,7 @@ nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]
 nave context FILE --unit NAME --edit [--also FILE] [--json]
 ```
 
-`check` parses and type-checks without building an executable. It reports the first mistake in each unit, and `run` and `build` print the same messages. See [error messages](language.md#error-messages). `run` builds a temporary executable and runs it. `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
+`check` parses and type-checks without building an executable. It reports the first mistake in each unit, and `run` and `build` print the same messages. See [error messages](language.md#error-messages). `run` builds an executable, runs it and [keeps it for the next time](#stored-programs). `build` writes an executable to the requested path. Both default to the `Main` unit. Entry arguments are positional. Int, Decimal, Bool and Text inputs can be passed on the command line. Record and list inputs must be constructed inside Nave. Results may include records and lists.
 
 Int and Decimal arguments may have leading whitespace and a sign. Trailing characters and out-of-range values are rejected. Bool arguments must be exactly `true` or `false`. Both backends report `wrong number of arguments`, `invalid number` or `expected Bool` on standard error and exit with status 2.
 
@@ -76,6 +76,14 @@ nave build examples/modules/main.nave -o app --incremental
 ```
 
 Incremental checking and building are opt-in. A sidecar `.nave-cache` file records a fingerprint of the compiler, options and loaded source graph. Build cache hits also verify the output contents. The compiler still reads and parses the graph on each invocation. Any source change invalidates the whole graph, and a changed graph is checked and rebuilt in full. Remove the sidecar to force a rebuild, including after changing an external C toolchain.
+
+## Stored programs
+
+With the direct backend, `nave run` keeps the executable. When the same command runs again and nothing changed, the program starts without being compiled. The arguments of the program can differ.
+
+Each stored program contains the full text of all its source files and where each import led. They are compared with the current files before every use, so dates do not matter. The compiler itself, the entry unit, `--backend`, `--allow` and the current directory must be the same too. Programs with errors are not stored.
+
+The programs are in `~/.cache/nave`, or in `nave` inside `XDG_CACHE_HOME`. Set `NAVE_CACHE` to the absolute path of another directory, or to an empty text to store nothing. The directory must belong to the user and not be writable by others. Otherwise, or when it cannot be written, `run` compiles every time. Only the 50 programs used last are kept, and the directory can be deleted at any time. The C backend, Windows and `build` do not use it.
 
 ## Native integer optimizations
 

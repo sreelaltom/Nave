@@ -147,7 +147,7 @@ do try sqlite.Finish(db, changed.ok)
 
 ```
 # json.nave, reading
-record Document(nodes: List[Node])
+record Document(nodes: List[Node], places: List[Int])
 record Node(kind: Text, key: Text, value: Text, parent: Int)  # kind: object, array, text, number, bool, null
 record ResultTexts(ok: Bool, value: List[Text], error: Text)
 record ResultInts(ok: Bool, value: List[Int], error: Text)

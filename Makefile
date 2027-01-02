@@ -11,6 +11,8 @@ build/operations.inc: src/heap.hpp src/operations.hpp src/network.hpp src/databa
 	mkdir -p build
 	sh src/build_operations.sh "$(CXX)" $@
 
+# Tests start from nothing. tests/run_cache.sh covers stored programs.
+test: export NAVE_CACHE =
 test: build/nave
 	sh tests/native.sh
 	sh tests/constant_folding.sh
@@ -22,6 +24,7 @@ test: build/nave
 	sh tests/conditions.sh
 	sh tests/failures.sh
 	sh tests/conversions.sh
+	sh tests/run_cache.sh
 	sh tests/edit_context.sh
 	sh tests/diagnostics.sh
 	sh tests/named_fields.sh

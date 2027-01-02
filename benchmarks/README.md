@@ -312,7 +312,7 @@ After `make`, run `python3 benchmarks/backend_trial/grade.py nave benchmarks/bac
 - Python texts are 23 percent smaller for the same program, so each search and each file costs less. The Nave agents also read the 10 KB guide.
 - The total times cannot be compared. Most of them is waiting for the agents' own tests, and some agents waited with long pauses for commands in the background. The time without commands subtracts all waiting.
 
-The trial found two weaknesses in Nave that are not corrected yet.
+The trial found two weaknesses in Nave, which were [corrected afterwards](#after-the-trial).
 
 - **Loading JSON is slow for long lists.** `json.Find` walks through a list from its start for every path such as `orders.200.day`. Loading the 107 KB example takes 0.33 s, compared with 0.10 s for the whole Python program. With four times as many orders it takes 4.45 s, and Python still 0.10 s. The time grows with the square of the length.
 - **`nave run` compiles every time.** One command takes 0.42 s, of which about 0.1 s is compiling. All four Nave agents tested every command this way, which took about one to three minutes, and three of them named it as a cost.
@@ -322,6 +322,23 @@ Before the trial, trying the tools on this program led to two corrections. `nave
 The limits are important. The program is generated from templates, so its files resemble each other more than those of a real project, and changes that suit scripted replacement are easier. The same author wrote the language, the program, the changes and the grader, and corrected the tools with these changes in mind. There are two runs per model, and both models come from one family. No Python type checker or language server was offered.
 
 After `make`, run `python3 benchmarks/large_project/generate.py nave DIRECTORY` to write the program and apply a file from `runs` in that directory with `patch -p1`. Then `python3 benchmarks/large_project/grade.py nave DIRECTORY` grades it. Use `python` instead of `nave` for the other language. See the [recorded results](large_project/results.json).
+
+#### After the trial
+
+Parsing now notes the index of each value in its array, so a path such as `orders.200.day` is found by a binary search. `nave run` [keeps the built program](../docs/compiler.md#stored-programs) and uses it again when nothing changed. These are medians on the same machine, for a command that only loads the data unless stated.
+
+| Measure | Before | After | Python |
+| --- | --- | --- | --- |
+| Load 260 orders, 107 KB | 0.33 s | 0.02 s | 0.11 s |
+| Load 520 orders | 1.16 s | 0.04 s | 0.11 s |
+| Load 1,040 orders, 363 KB | 4.45 s | 0.08 s | 0.11 s |
+| Load 10,400 orders, 3.4 MB | not measured | 0.97 s | 0.19 s |
+| `nave run` with one report, first time | 0.42 s | 0.12 s | 0.11 s |
+| `nave run` with one report, again | 0.42 s | 0.03 s | 0.11 s |
+| All 99 reports, one command each | 46.1 s | 3.6 s | 12.0 s |
+| 100,000 small documents, three values each | 0.44 s | 0.45 s | not measured |
+
+Loading now grows in step with the size. It is still about five times as slow as Python for the largest file, where the time goes into reading the text and not into lookups, and Python uses a parser written in C. Python is ahead there but not for small files, because its start takes most of the 0.11 s. The trial was not repeated, so its token counts and times are those of the versions before.
 
 ### Code placement
 

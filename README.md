@@ -269,8 +269,8 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Write records as JSON, read rows as records, pass plain values to SQL statements, and return `=> value` or `=> fail "message"`.
 - [x] Compare how AI models change a program of 119 files in Nave and in Python, in a [second trial](benchmarks/README.md#large-project-trial).
 - [x] Show a program's units by file in a short overview, and select a unit by its name alone.
-- [ ] Load long JSON lists in linear time.
-- [ ] Reuse the compiled program when `nave run` is repeated without changes.
+- [x] Load long JSON lists in linear time.
+- [x] Reuse the compiled program when `nave run` is repeated without changes.
 - [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications
