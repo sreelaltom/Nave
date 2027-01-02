@@ -338,6 +338,7 @@ These are all the open steps, in the order in which they help most. Each is smal
 - [ ] Repeat this with a larger project.
 - [ ] Repeat this with models of other companies.
 - [ ] Compare with Go, Rust and JavaScript too.
+- [ ] Let a few people who do not know Nave try it, and fix what stops them.
 - [ ] Let somebody outside the project repeat the measurements.
 
 #### 4. Databases
@@ -345,6 +346,7 @@ These are all the open steps, in the order in which they help most. Each is smal
 - [ ] Test the MySQL library with a real MySQL server.
 - [ ] Add Redis.
 - [ ] Add MongoDB.
+- [ ] Use every SQL database through the same units, so that changing the address is enough to switch.
 - [ ] Let the accounts library work with PostgreSQL and MySQL.
 - [ ] Change tables step by step when a program is updated.
 
@@ -354,6 +356,7 @@ These are all the open steps, in the order in which they help most. Each is smal
 - [ ] Finish the open requests when a server is stopped.
 - [ ] Add WebSockets, for pages that update by themselves.
 - [ ] Let a program choose its exit status.
+- [ ] Report a failure when a program cannot write its output, such as on a full disk.
 - [ ] Start other programs.
 - [ ] Add time zones.
 - [ ] Measure complete servers on several machines, next to other languages.
