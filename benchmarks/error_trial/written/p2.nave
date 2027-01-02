@@ -1,0 +1,24 @@
+unit Balanced
+    text: Text
+    out Bool
+    var depth = 0
+    for ch in text
+        if ch == "("
+            set depth = depth + 1
+        end
+        if ch == ")"
+            set depth = depth - 1
+            if depth < 0
+                => false
+            end
+        end
+    end
+    => depth == 0
+end
+
+unit Main
+    out Text
+    let first = Balanced("(a(b)c)")
+    let second = Balanced("(a))(")
+    => toText(first) + " " + toText(second)
+end

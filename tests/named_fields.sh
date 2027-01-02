@@ -71,7 +71,7 @@ rejected() {
     { printf 'record Pay\n    hours: Int\n    rate: Int\n    note: Text\nend\nunit Sum\n    a: Int\n    b: Int\n    c: Int\n    out Int\n    => a + b + c\nend\n'
       printf 'unit Main\n    hours: Int\n    rate: Int\n    a: Int\n    b: Int\n    c: Int\n    out Int\n    let pay = Pay(hours, rate, "")\n    %s\n    => 1\nend\n' "$2"; } > bad.nave
     if "$nave" check bad.nave > /dev/null 2> err; then [ -z "$message" ] || { echo "accepted $2" >&2; exit 1; }
-    else [ "$(cat err)" = "nave: bad.nave:21: $message" ] || { echo "$2: $(cat err)" >&2; exit 1; }; fi
+    else [ "$(head -1 err)" = "bad.nave:21: $message" ] || { echo "$2: $(cat err)" >&2; exit 1; }; fi
 }
 pay='Pay(hours: Int, rate: Int, note: Text)'
 sum='Sum(a: Int, b: Int, c: Int) out Int'

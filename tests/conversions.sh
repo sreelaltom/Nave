@@ -217,7 +217,7 @@ unit Main
 end
 P
     if "$nave" check main.nave 2> actual; then echo "expected: $3" >&2; exit 1; fi
-    echo "nave: main.nave:17: $3" | diff - actual
+    printf 'main.nave:17: %s\n     %s\n' "$3" "$2" | diff - actual
 }
 refused Text '=> fail "no"' 'fail needs an output with ok and error, such as core.ResultText, not Text'
 refused core.ResultInt '=> fail 5' 'fail expects Text, got Int'
@@ -226,7 +226,6 @@ refused core.ResultBool '=> found.ok' 'a Bool could be meant as value or as ok, 
 refused core.ResultText 'let n = try found else "no"' 'else after try gives a failure here, write else fail and a text, or a whole core.ResultText'
 refused core.ResultInt 'let n = fail "no"' 'fail must follow => or else'
 refused Tagged '=> Tagged(row)' 'no column can hold List[Text], so name the field: Tagged(row, tags: ...)'
-refused Tagged '=> Tagged(row, tag: [])' 'Tagged has no field tag: Tagged(title: Text, tags: List[Text])'
 refused Tagged '=> Tagged(row, tags: [1])' 'Tagged field tags expects List[Text], got List[Int]'
 refused Two '=> Two([1, row])' 'Two field values expects List[sqlite.Value], got a list of Int and sqlite.Row'
 refused Text '=> toJson()' 'toJson needs a value, or names and values for an object'

@@ -86,7 +86,7 @@ expect_error 'unit Main
     let x = 1
     set x = 2
     => x
-end' 'cannot set immutable'
+end' 'x is changed below'
 expect_error 'unit Main
     out List[Int]
     => [1, true]

@@ -1,0 +1,27 @@
+record Employee
+    name: Text
+    department: Text
+    salary: Int
+end
+
+unit Main
+    out Text
+    let staff = [Employee("Ann", "IT", 50), Employee("Bo", "IT", 75), Employee("Cy", "HR", 40)]
+    var itTotal = 0
+    var itCount = 0
+    var hrTotal = 0
+    var hrCount = 0
+    for person in staff
+        if person.department == "IT"
+            set itTotal = itTotal + person.salary
+            set itCount = itCount + 1
+        end
+        if person.department == "HR"
+            set hrTotal = hrTotal + person.salary
+            set hrCount = hrCount + 1
+        end
+    end
+    let itAverage = itTotal / itCount
+    let hrAverage = hrTotal / hrCount
+    => "IT " + toText(itAverage) + ", HR " + toText(hrAverage)
+end

@@ -1,0 +1,14 @@
+unit Main
+    out Text
+    let sentence = "the quick brown fox"
+    let words = split(sentence, " ")
+    var initials = ""
+    var longest = ""
+    for word in words
+        set initials = initials + word[0]
+        if length(word) > length(longest)
+            set longest = word
+        end
+    end
+    => initials + " " + longest
+end

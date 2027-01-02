@@ -1,0 +1,18 @@
+record Book
+    title: Text
+    year: Int
+    tags: List
+end
+
+unit Main
+    out Text
+    let books = [Book("Zebra", 1900, ["old"]), Book("Atlas", 1950, ["old", "map"]), Book("Modern", 2020, ["new"])]
+    var titles = []
+    for book in books
+        if "old" in book.tags
+            append titles book.title
+        end
+    end
+    let sorted = sort(titles)
+    => join(sorted, ", ")
+end

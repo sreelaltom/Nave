@@ -730,38 +730,55 @@ The `uses` line is required. `uses nothing` states that the function only comput
 
 ## Error messages
 
-The compiler prints one line, `file:line: message`, for every line with a mistake. It leaves out mistakes that only follow from another one, such as the use of a value whose own line is wrong, and names an unknown value once in each unit. When the blocks of a unit do not close correctly, the rest of that unit is not checked. Run `nave check` again after fixing the reported lines. Many messages say how Nave writes something that other languages write differently. At most 20 mistakes are shown. Each statement below is checked by the test suite.
+The compiler shows every line with a mistake in the same form: `file:line: message`, and below it the line as a small diff. A line that starts with `-` is wrong, and the lines that start with `+` take its place. A line that starts with a space stays as it is.
 
-| Statement | Message |
-| --- | --- |
-| `let x = nmae` | `unknown value nmae` |
-| `let x = Missing(1)` | `unknown unit Missing` |
-| `let x = text.Trim("a")` | `unknown value text, import a file as text if it is a module` |
-| `let x = Main(a: 1)` | `Main has no input a: Main() out Int` |
-| `let x = Main(1)` | `Main expects 0 inputs, got 1: Main() out Int` |
-| `let x = "Total: " + 5` | `expected numeric operands or Text + Text, got Text and Int, use toText for a number` |
-| `let x = size(5)` | `size requires Text, List or Map` |
-| `let x = [1, "a"]` | `list expects Int, got Text` |
-| `let x = []` | `empty list needs a type, such as List[Int]()` |
-| `let x = 1.5 % 2` | `% requires Int operands` |
-| `let x = "a" < 2` | `cannot compare Text and Int` |
-| `let x = 1 < 2 < 3` | `unexpected token <, comparisons do not chain, join two with and` |
-| `let x = 1 and true` | `and requires Bool operands` |
-| `let size = 1` | `invalid or reserved name size` |
-| `set x = 1` | `cannot set immutable or unknown value x` |
-| `x = 1` | `use let for a new value or set to change a var` |
-| `while true` | `there is no while, use for with RangeInt or a unit that calls itself` |
-| `return 1` | `use => to return a value` |
-| `let x = [1, 2` | `missing ], a statement must fit on one line` |
-| `=> "text"` | `expected Int, got Text` |
-| `=> fail "no"` | `fail needs an output with ok and error, such as core.ResultText, not Int` |
-| `let x = toJson(1, 2)` | `toJson takes one value, or a name for every value to write an object` |
-| `do 1 + 2` | `do needs a call that uses a capability, this expression has no effect` |
+```text
+main.nave:1: text is not imported
++import "std/text.nave" as text
+ record Item
+main.nave:8: unknown field prise, Item has name, price
+-    => text.Trim(item.name) + ": " + item.prise
++    => text.Trim(item.name) + ": " + toText(item.price)
+main.nave:19: Total expects 2 inputs, got 1: Total(items: List[Item], tax: Decimal) out Decimal
+     let total = Total(items)
+```
 
-A unit that can finish without returning gives `Main does not return on every path`. A missing or unnecessary capability gives one of these, with the unit and line to change.
+A correction is shown only after the compiler checked the whole program with all corrections in place. Then the line has no other mistake, and the corrections cause none elsewhere. It can need several steps, as in line 8 above, and the message names the first. Corrections can still differ from what you meant, above all those of a name that is only similar. `nave check FILE --fix` writes all of them into the files, shows them with `fixed` before each, and prints `OK` when no mistake is left.
 
-- `Load uses files, so Main needs the line uses files before out`
-- `Main declares clock but calls nothing that uses it`
+The output leaves out mistakes that only follow from another one, such as the use of a value whose own line is wrong, and names an unknown value once in each unit. When the blocks of a unit do not close correctly, the rest of that unit is not checked. Run `nave check` again after changing the lines without a correction. At most 20 mistakes are shown, and then how many more there are. Each statement below is checked by the test suite.
+
+| Statement | Message | Correction |
+| --- | --- | --- |
+| `let x = nmae` | `unknown value nmae` |  |
+| `let x = Missing(1)` | `unknown unit Missing` |  |
+| `let x = text.Trim("a")` | `text is not imported` | `import "std/text.nave" as text` |
+| `let x = Main(a: 1)` | `Main has no input a: Main() out Int` |  |
+| `let x = Main(1)` | `Main expects 0 inputs, got 1: Main() out Int` |  |
+| `let x = "Total: " + 5` | `expected numeric operands or Text + Text, got Text and Int` | `let x = "Total: " + toText(5)` |
+| `let x = size(5)` | `size requires Text, List or Map` |  |
+| `let x = [1, "a"]` | `list expects Int, got Text` |  |
+| `let x = []` | `empty list needs a type, such as List[Int]()` |  |
+| `let x = 1.5 % 2` | `% requires Int operands` |  |
+| `let x = "a" < 2` | `cannot compare Text and Int` |  |
+| `let x = 1 < 2 < 3` | `unexpected token <, comparisons do not chain, join two with and` |  |
+| `let x = 1 and true` | `and requires Bool operands` |  |
+| `let size = 1` | `invalid or reserved name size` |  |
+| `set x = 1` | `x has no value yet` | `let x = 1` |
+| `x = 1` | `use let for a new value or set to change a var` | `let x = 1` |
+| `while true` | `there is no while, use for with RangeInt or a unit that calls itself` |  |
+| `return 1` | `use => to return a value` | `=> 1` |
+| `let x = [1, 2` | `missing ], a statement must fit on one line` |  |
+| `=> "text"` | `expected Int, got Text` |  |
+| `=> fail "no"` | `fail needs an output with ok and error, such as core.ResultText, not Int` |  |
+| `let x = toJson(1, 2)` | `toJson takes one value, or a name for every value to write an object` |  |
+| `do 1 + 2` | `do needs a call that uses a capability, this expression has no effect` |  |
+| `let x = true && false` | `unexpected character &` | `let x = true and false` |
+| `let x = 'a'` | `unexpected character '` | `let x = "a"` |
+
+A unit that can finish without returning gives `Main does not return on every path`. A missing or unnecessary capability gives one of these, with the line to change.
+
+- `Load uses files`, with the missing line `uses files` as the correction
+- `Main declares clock but calls nothing that uses it`, with the line to remove
 - `only one call in a statement may use a capability, so that their order is clear`
 - `do would ignore a possible failure, use do try to return it or let to check ok`
 

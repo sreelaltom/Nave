@@ -55,7 +55,7 @@ class CapabilityTests(unittest.TestCase):
     def test_rules(self):
         main = "unit Main\n    {uses}out Int\n    {body}\nend\n"
         make = lambda uses, body: SAY + main.format(uses=uses and f"uses {uses}\n    ", body=body)
-        self.refuse(make("", 'do Say("a")\n    => 1'), "Say uses console, so Main needs the line uses console before out")
+        self.refuse(make("", 'do Say("a")\n    => 1'), "Say uses console\n+    uses console\n     out Int\n")
         self.refuse(make("console, clock", 'do Say("a")\n    => 1'), "Main declares clock but calls nothing that uses it")
         self.refuse(make("console", '=> Say("a") + Say("b")'), "only one call in a statement may use a capability")
         self.refuse(make("console", "do 1 + 2\n    => 1"), "do needs a call that uses a capability")

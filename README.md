@@ -299,6 +299,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [ ] Add a testing framework and documentation generator.
 - [ ] Add editor support, including a VS Code extension.
 - [ ] Add direct backends for other operating systems and architectures.
+- [x] Show each mistake as a small diff with a correction that passed a check, and write the corrections with `check --fix`.
 - [x] Keep values in registers, inline small units and change unshared lists and maps in place, and compare twelve common tasks with C and Python.
 - [ ] Compare the speed of complete applications with other languages on several machines.
 - [ ] Test AI comprehension, edit success and context cost against established languages on larger projects, harder tasks and independent models.

@@ -1,0 +1,94 @@
+{
+  "Misspelled field": {
+    "nave": {
+      "bytes": 154,
+      "found": true,
+      "right_line": true
+    },
+    "c": {
+      "bytes": 278,
+      "found": true,
+      "right_line": false
+    },
+    "python": {
+      "bytes": 475,
+      "found": true,
+      "right_line": false
+    }
+  },
+  "Misspelled name": {
+    "nave": {
+      "bytes": 60,
+      "found": true,
+      "right_line": true
+    },
+    "c": {
+      "bytes": 310,
+      "found": true,
+      "right_line": false
+    },
+    "python": {
+      "bytes": 419,
+      "found": true,
+      "right_line": false
+    }
+  },
+  "Missing argument": {
+    "nave": {
+      "bytes": 131,
+      "found": true,
+      "right_line": false
+    },
+    "c": {
+      "bytes": 347,
+      "found": true,
+      "right_line": false
+    },
+    "python": {
+      "bytes": 334,
+      "found": true,
+      "right_line": false
+    }
+  },
+  "Text for a number": {
+    "nave": {
+      "bytes": 106,
+      "found": true,
+      "right_line": false
+    },
+    "c": {
+      "bytes": 336,
+      "found": true,
+      "right_line": false
+    },
+    "python": {
+      "bytes": 467,
+      "found": true,
+      "right_line": false
+    }
+  },
+  "Number joined to a text": {
+    "nave": {
+      "bytes": 151,
+      "found": true,
+      "right_line": true
+    },
+    "python": {
+      "bytes": 315,
+      "found": true,
+      "right_line": false
+    }
+  },
+  "Changed a fixed value": {
+    "nave": {
+      "bytes": 75,
+      "found": true,
+      "right_line": true
+    },
+    "c": {
+      "bytes": 183,
+      "found": true,
+      "right_line": false
+    }
+  }
+}

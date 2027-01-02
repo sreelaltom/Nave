@@ -1,0 +1,20 @@
+record Change
+    name: Text
+    amount: Int
+end
+
+unit Main
+    out Text
+    var stock = {"pen": 10, "book": 4}
+    var refused = 0
+    let changes = [Change("pen", -3), Change("book", -5), Change("lamp", 2)]
+    for change in changes
+        let current = stock.get(change.name, 0)
+        if current + change.amount < 0
+            set refused = refused + 1
+        else
+            set stock[change.name] = current + change.amount
+        end
+    end
+    => "pen " + toText(stock["pen"]) + ", book " + toText(stock["book"]) + ", lamp " + toText(stock["lamp"]) + ", refused " + toText(refused)
+end

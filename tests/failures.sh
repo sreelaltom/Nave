@@ -188,7 +188,8 @@ NAVE_GC_STRESS=3 "$nave" run main.nave --backend native | diff expected -
 rejected() {
     printf 'import "std/core.nave" as core\nimport "std/text.nave" as text\nimport "std/collections.nave" as items\nunit Main\n    error: Int\n    out %s\n    %s\n    => %s\nend\n' "$1" "$2" "$3" > main.nave
     if "$nave" check main.nave > actual 2>&1; then echo "accepted: $2" >&2; exit 1; fi
-    echo "nave: main.nave:7: $4" | diff - actual
+    head -1 actual > actual.first
+    echo "main.nave:7: $4" | diff - actual.first
 }
 result='core.OkInt(1)'
 rejected Text 'let x = try text.ParseInt("1")' '""' 'try needs else here, because Text has no ok and error to pass the failure on'

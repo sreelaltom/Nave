@@ -32,7 +32,7 @@ same own "$("$nave" run deep/main.nave)" own
 rm -r deep/std
 same removed "$("$nave" run deep/main.nave)" found
 printf 'import "std/nothing.nave" as n\nunit Main\n    out Int\n    => 1\nend\n' > bad.nave
-same missing "$("$nave" check bad.nave 2>&1)" 'nave: bad.nave:1: cannot read module std/nothing.nave'
+same missing "$("$nave" check bad.nave 2>&1 | head -1)" 'bad.nave:1: cannot read module std/nothing.nave'
 case $("$nave" check deep 2>&1) in *'deep is a directory, give the file that has the Main unit') ;; *) echo 'directory message' >&2; exit 1;; esac
 case $("$nave" --version) in 'nave '[0-9]*) ;; *) echo 'version' >&2; exit 1;; esac
 make -s -C "${nave%/build/nave}" uninstall DESTDIR="$tmp" PREFIX=/opt
