@@ -375,6 +375,8 @@ The certificate comes from an authority such as Let's Encrypt, whose tools work 
 
 - Serve HTTPS. Without it, anyone on the way can read passwords and tokens.
 - Check every value from outside, and give `http.Server(server, limit: 100000)` to `Serve` when bodies should be smaller than 1 MB.
+- Use `http.EscapeHtml` for every text from outside that becomes a part of an HTML page. Without it, a visitor could add scripts.
+- `request.path` can hold `..`, as in `/../secret`. Compare it with the paths that you know, and never use it as the name of a file.
 - Answer `GET` without changing anything, because other sites can make a browser send it with the login cookie.
 - Return a general message for failures of the database, as `Broken` does.
 - Limit how many accounts a client can register. The library only limits wrong passwords.

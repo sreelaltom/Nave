@@ -306,9 +306,11 @@ unit Seal
     if text.StartsWith(modulus, "00")
         set modulus = text.Slice(modulus, 2, size(modulus))
     end
+    # The highest bit of a real key is set. Dividing by a small one would not end.
+    let high = Number(text.Slice(modulus, 0, 2)) >= 128
     let bytes = size(modulus) / 2
     let room = bytes - 42 - size(hex) / 2
-    if text.Slice(whole, second.start, second.end_ - second.start) != "010001" or bytes < 256 or bytes > 1024 or room < 0
+    if text.Slice(whole, second.start, second.end_ - second.start) != "010001" or not high or bytes < 256 or bytes > 1024 or room < 0
         => fail "the server sent a key that is not supported"
     end
     let plain = crypto.HashHex("SHA1", "") + text.Repeat("00", room) + "01" + hex

@@ -316,6 +316,7 @@ struct X64 {
         if (complex) {
             call("runtime:print:" + root.output);
             print_literal("\n");
+            operations_address(); call("operation:finish");
             b({0x31,0xff}); external("exit");
         } else if (root.output == "Int") call("runtime:integer");
         else {
@@ -325,6 +326,14 @@ struct X64 {
             label(is_false); write_bool("data:false",6);
             label(done);
         }
+        b({0x48,0x85,0xc0}); condition(0x8f,"runtime:written"); // The result of the system call.
+        b({0x48,0x8d,0x35}); relative("data:unwritten");
+        b({0xba}); number(30,4);
+        b({0xb8,1,0,0,0,0xbf,2,0,0,0,0x0f,0x05});
+        exit_code(1);
+        label("data:unwritten");
+        for (char c : string("nave: cannot write the output\n")) bytes.push_back(static_cast<uint8_t>(c));
+        label("runtime:written");
         exit_code(0);
         argument_error("runtime:bad-count","wrong number of arguments\n");
         argument_error("runtime:bad-number","invalid number\n");

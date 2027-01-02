@@ -83,6 +83,7 @@ CookieOf(request: Request, name: Text) out core.MaybeText
 HeaderOf(headers: List[Header], name: Text) out core.MaybeText  # name in any case
 Reply(status: Int, body: Text) out Response  # text/plain
 ReplyJson(status: Int, json: Text) out Response  # json is finished JSON, as from toJson
+EscapeHtml(value: Text) out Text  # for text from outside in an HTML page
 WithHeader(response: Response, name: Text, value: Text) out Response  # adds a header
 # http.nave, client, for http:// and https:// URLs, no redirects
 record Call(method: Text, url: Text, headers: List[Header], body: Text, timeout: Int, limit: Int)

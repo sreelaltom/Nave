@@ -35,6 +35,22 @@ void write_source(const string &file, string text, const string &shown) {
         text = converted;
     }
     if (before.rfind("\xef\xbb\xbf",0) == 0 && text.rfind("\xef\xbb\xbf",0) != 0) text = "\xef\xbb\xbf" + text;
+    // Replace the file at once, so that a full disk cannot leave half of it.
+    std::error_code bad;
+    fs::path target = fs::weakly_canonical(file,bad), part = target.string() + ".nave-part";
+    if (!bad && fs::exists(target) && !fs::exists(part)) {
+        bool whole = false, opened = false;
+        {
+            std::ofstream output(part,std::ios::binary);
+            opened = bool(output);
+            whole = opened && output << text && output.flush();
+        }
+        if (whole) fs::permissions(part,fs::status(target).permissions(),bad);
+        if (whole && !bad) fs::rename(part,target,bad);
+        if (whole && !bad) return;
+        fs::remove(part,bad);
+        if (opened && !whole) throw Error("cannot write " + shown);
+    }
     std::ofstream output(file,std::ios::binary | std::ios::trunc);
     output << text;
     if (!output.flush()) throw Error("cannot write " + shown);

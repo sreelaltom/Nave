@@ -1,4 +1,5 @@
 """The MySQL library with a server that follows the protocol strictly, and with a real MariaDB when it is installed."""
+import base64
 import hashlib
 import os
 from pathlib import Path
@@ -316,6 +317,14 @@ class MySqlTests(unittest.TestCase):
             server = Server("caching_sha2_password", answer, forgets=True, key=self.certificates)
             self.assertEqual(self.ask(backend, server), fine)
             self.assertEqual(server.finish(), ["freed", "freed", "closed"])
+            # A hostile server may send a key that would take forever to calculate with.
+            bad = self.place / f"bad-{backend}"
+            bad.mkdir(exist_ok=True)
+            body = subprocess.run(["openssl", "rsa", "-in", self.certificates / "rsa.key", "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+            for wrong in (body[:33] + bytes(256) + body[289:], body[:33] + bytes(255) + b"\1" + body[289:], body[:60], b"", b"\xff" * 300):
+                (bad / "rsa.pem").write_text("-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(wrong).decode() + "\n-----END PUBLIC KEY-----\n")
+                shown = self.ask(backend, Server("caching_sha2_password", answer, forgets=True, key=bad))
+                self.assertEqual(shown, "HOST: the server sent a key that is not supported")
             for login in ("client_ed25519", "mysql_clear_password"):
                 self.assertEqual(self.ask(backend, Server(login, answer)), f"HOST: the server asks for a login that is not supported, {login}")
         self.each(test)

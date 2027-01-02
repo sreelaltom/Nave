@@ -60,4 +60,18 @@ for type in Int Decimal Bool Text; do
     rejects "wrong number of arguments" "$type"
     rejects "wrong number of arguments" "$type" 1 2
 done
+# A program whose output is lost must not look successful.
+if [ -c /dev/full ]; then
+    for type in Int Decimal Bool Text 'List[Int]'; do
+        case $type in Int) value=42;; Decimal) value=1.5;; Bool) value=true;; Text) value='"a"';; *) value='[1, 2]';; esac
+        printf 'unit Main\n    out %s\n    => %s\nend\n' "$type" "$value" > "$tmp/output.nave"
+        for backend in native c; do
+            ./build/nave build "$tmp/output.nave" --backend $backend -o "$tmp/output"
+            "$tmp/output" > /dev/null || { echo "$type fails on $backend" >&2; exit 1; }
+            status=0
+            "$tmp/output" > /dev/full 2> "$tmp/message" || status=$?
+            [ "$status:$(cat "$tmp/message")" = "1:nave: cannot write the output" ] || { echo "$type hides a full disk on $backend" >&2; exit 1; }
+        done
+    done
+fi
 echo "Argument tests passed"
