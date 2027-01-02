@@ -105,10 +105,16 @@ unit ReadName
     let problem = statements.NameProblem(name)
     if problem != ""
         => Named("", "", problem)
-    else if has(seen, name) or not has(file.symbols, name)
+    end
+    # A wrong name such as shop.Total stands for the declaration in the other file.
+    var full = name
+    if has(file.symbols, name)
+        set full = file.symbols[name]
+    end
+    if has(seen, full)
         => Named("", "", "duplicate name " + name)
     end
-    => Named(name, file.symbols[name], "")
+    => Named(name, full, "")
 end
 
 unit ReadRecord
@@ -551,10 +557,11 @@ unit CutLast
 end
 
 # Reads the declarations of a file after those in tree. Gives a tree whose last unit belongs to lines that
-# start no declaration, if after is true.
+# start no declaration, if after is true. seen has the names of the declarations.
 export record Parsed
     tree: Tree
     after: Bool
+    seen: Map[Text, Int]
 end
 
 export unit ParseFile
@@ -568,7 +575,7 @@ export unit ParseFile
     var after = before.after
     # Lines after a unit in another file do not belong to it.
     var inside = false
-    var seen = Map[Text, Int]()
+    var seen = before.seen
     var at = 0
     while at < size(lines)
         let line = lines[at].line
@@ -590,7 +597,7 @@ export unit ParseFile
             else
                 set part = ReadRecord(file, at, named)
             end
-            set seen = put(seen, named.name, at)
+            set seen = put(seen, named.full, at)
         else
             set part = Part(part, message: Unexpected(code, after))
         end
@@ -622,5 +629,5 @@ export unit ParseFile
         end
         set inside = after
     end
-    => Parsed(Tree(units, records, problems), after)
+    => Parsed(Tree(units, records, problems), after, seen)
 end

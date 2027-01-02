@@ -379,7 +379,13 @@ export unit ResolveLines
         let word = line.tokens[0].text
         var now = source
         if text.StartsWith(line.code, "test \"") or (word == "unit" or word == "record") and statements.Starts(line, word)
-            # Its name was read with the file.
+            # Its name was read with the file. A wrong one such as shop.Total can also ask for an import.
+            let name = statements.After(line.code, size(word) + 1)
+            if text.Contains(name, ".") and not text.StartsWith(line.code, "test \"")
+                let found = Resolve(program, id, name, library, source.number)
+                set problems = items.Concat(problems, found.problems)
+                set now = statements.Source(source, line: tokens.ReadLine(word + " " + found.full))
+            end
         else if IsTyped(line) or statements.Starts(line, "out")
             var start = "out "
             var written = statements.After(line.code, 4)

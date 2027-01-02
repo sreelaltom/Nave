@@ -373,11 +373,11 @@ unit Single
     var wanted = ""
     if kind == "set"
         if not has(names, name)
-            => Stopped(known, task, statement, names, given, scope.Mistake(name + " has no value yet, use let or var", statement.expression))
+            => Stopped(known, task, statement, names, given, scope.Plain(name + " has no value yet, use let or var"))
         end
         set wanted = names[name].type
         if JoinsList(statement, wanted)
-            => Stopped(known, task, statement, names, given, scope.Mistake("lists are not joined with +, use append", statement.expression))
+            => Stopped(known, task, statement, names, given, scope.Plain("lists are not joined with +, use append"))
         else if text.StartsWith(wanted, "?")
             set wanted = ""
         end

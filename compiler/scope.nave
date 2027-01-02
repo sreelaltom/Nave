@@ -51,6 +51,13 @@ export unit Made
     => expressions.Expression(kind, name, parts, [], type, 0, 0)
 end
 
+export unit Plain
+    message: Text
+    out ResultValue
+    => fail message
+end
+
+# A mistake after an expression that was checked, or with more about it.
 export unit Mistake
     message: Text
     about: expressions.Expression

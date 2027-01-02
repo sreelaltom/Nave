@@ -236,7 +236,7 @@ unit Unknown
         => "there is no " + word + ", use if, or return from a separate unit"
     else if IsOneOf(word, "elif elseif elsif")
         => "use else if instead of " + word
-    else if Plain(code) == "else"
+    else if Plain(code) == "else" and not text.EndsWith(code, ":")
         => "write only else"
     else if code == "}" or code == "};"
         => "blocks close with end"

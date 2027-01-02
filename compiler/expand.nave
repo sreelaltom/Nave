@@ -110,7 +110,7 @@ export unit Try
     let known = context.known
     let line = statement.line
     if statement.expression.kind != "try"
-        => Failed(scope.Mistake(statement.mistake, statement.expression))
+        => Failed(scope.Plain(statement.mistake))
     end
     let parts = statement.expression.parts
     let call = values.Evaluate(context, parts[0])
@@ -228,7 +228,7 @@ export unit CheckLine
     end
     let sign = given[at].text
     if at == 0 or given[at + 1].kind == "end"
-        => Failed(scope.Mistake("expected expression beside " + sign, expressions.New("", "", [])))
+        => Failed(scope.Plain("expected expression beside " + sign))
     end
     let left = values.Evaluate(context, expressions.Parse(append(items.Slice(given, 0, at), given[size(given) - 1]), false).value.value)
     if not left.ok
