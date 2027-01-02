@@ -39,7 +39,7 @@ test: build/nave
 	sh tests/std_core.sh
 	sh tests/std_text.sh
 	sh tests/std_math_collections.sh
-	python3 -m unittest tests.test_capabilities tests.test_libraries tests.test_maps tests.test_memory tests.test_network tests.test_random_programs tests.test_sqlite
+	python3 -m unittest tests.test_capabilities tests.test_fast_paths tests.test_libraries tests.test_maps tests.test_memory tests.test_network tests.test_random_loops tests.test_random_programs tests.test_sqlite
 	sh tests/docs.sh
 	sh tests/doc_examples.sh
 

@@ -247,7 +247,7 @@ end
 
 Keys keep the order in which they were first added. Replacing a value does not move its key. A key that is removed and added again goes to the end. Use `SortText(keys(map))` from [std.collections](standard-library.md#collections) for another order.
 
-Finding a key takes about the same time in a map of any size. Changing the newest map is fast, because it shares storage with the one before. Changing an older map copies it, as with lists, so avoid changing the same large map again and again in different ways. Maps cannot be compared with `==`, and `for` needs `keys(map)`. Names such as `get` and `keys` are not reserved. A unit of the program with such a name is called instead.
+Finding a key takes about the same time in a map of any size. Changing the newest map is fast, because it shares storage with the one before or is changed in place when nothing else refers to it. Changing an older map copies it, as with lists, so avoid changing the same large map again and again in different ways. Maps cannot be compared with `==`, and `for` needs `keys(map)`. Names such as `get` and `keys` are not reserved. A unit of the program with such a name is called instead.
 
 ## Records
 

@@ -1,0 +1,82 @@
+{
+  "start": {
+    "native": 0.6,
+    "c": 1.1,
+    "hand": 1.0,
+    "python": 13.3
+  },
+  "milliseconds": {
+    "calls: recursive Fibonacci of 32": {
+      "native": 11.3,
+      "c": 3.9,
+      "hand": 4.0,
+      "python": 224.8
+    },
+    "numbers: 10 million steps of a loop": {
+      "native": 25.2,
+      "c": 27.6,
+      "hand": 27.8,
+      "python": 1315.2
+    },
+    "decimals: a point moving 5 million steps": {
+      "native": 20.4,
+      "c": 19.0,
+      "hand": 18.7,
+      "python": 497.8
+    },
+    "primes: test the numbers to 300,000": {
+      "native": 21.0,
+      "c": 22.1,
+      "hand": 21.4,
+      "python": 530.0
+    },
+    "lists: multiply two 160 by 160 matrices": {
+      "native": 9.7,
+      "c": 9.4,
+      "hand": 4.4,
+      "python": 176.0
+    },
+    "records: make and add up 1 million": {
+      "native": 27.4,
+      "c": 22.7,
+      "hand": 21.1,
+      "python": 601.7
+    },
+    "sorting: 300,000 numbers": {
+      "native": 8.9,
+      "c": 8.6,
+      "hand": 39.9,
+      "python": 125.4
+    },
+    "text: make, join and split 1 million words": {
+      "native": 53.2,
+      "c": 47.9,
+      "hand": 124.4,
+      "python": 226.7
+    },
+    "maps: count 1 million words": {
+      "native": 79.3,
+      "c": 66.0,
+      "hand": 94.6,
+      "python": 332.0
+    },
+    "maps: fill and read 1 million numbers": {
+      "native": 43.4,
+      "c": 35.4,
+      "hand": 145.1,
+      "python": 202.7
+    },
+    "JSON: write 200,000 records": {
+      "native": 45.4,
+      "c": 38.8,
+      "hand": 73.0,
+      "python": 218.1
+    },
+    "JSON: read 50,000 records": {
+      "native": 26.9,
+      "c": 26.9,
+      "hand": 42.1,
+      "python": 148.6
+    }
+  }
+}

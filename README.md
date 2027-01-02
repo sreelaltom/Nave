@@ -156,7 +156,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project and slower native execution than optimized C on one recursive workload.
+The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project. In a [comparison of twelve small tasks](benchmarks/README.md#speed-of-common-tasks) on one machine, Nave took a fourteenth to a fiftieth of Python's time on calls, loops, numbers, lists, records and sorting, and a quarter to a sixth on texts, maps and JSON. Recursive calls and matrices take 2 to 3 times as long as in C.
 
 ## Development roadmap
 
@@ -299,7 +299,8 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [ ] Add a testing framework and documentation generator.
 - [ ] Add editor support, including a VS Code extension.
 - [ ] Add direct backends for other operating systems and architectures.
-- [ ] Evaluate native optimizations and compare performance on representative workloads.
+- [x] Keep values in registers, inline small units and change unshared lists and maps in place, and compare twelve common tasks with C and Python.
+- [ ] Compare the speed of complete applications with other languages on several machines.
 - [ ] Test AI comprehension, edit success and context cost against established languages on larger projects, harder tasks and independent models.
 - [ ] Rewrite the compiler in Nave when the language can express it.
 - [ ] Publish a stable language specification and release v1.0.
