@@ -1,12 +1,6 @@
 // C backend runtime and dependency-ordered type declarations.
 string c_runtime() {
     return heap_source() + R"NAVE(
-static long long n_text_size(const char *text) {
-    long long count = 0;
-    for (const unsigned char *p = (const unsigned char *)text; *p; ++p)
-        if ((*p & 0xc0) != 0x80) ++count;
-    return count;
-}
 static long long n_div(long long a, long long b, const char *location) {
     if (!b) { fprintf(stderr, "nave:%s: division by zero\n", location); exit(1); }
     return b == -1 ? -a : a / b;

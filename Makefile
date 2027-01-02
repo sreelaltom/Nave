@@ -6,7 +6,7 @@ PREFIX ?= /usr/local
 .PHONY: all test clean install uninstall
 all: build/nave
 
-build/nave: src/main.cpp src/native_x64.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp build/operations.inc
+build/nave: src/main.cpp src/native_x64.hpp src/native_units.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp build/operations.inc
 	$(CXX) $(CXXFLAGS) $< -o $@
 
 build/operations.inc: src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp src/build_operations.sh

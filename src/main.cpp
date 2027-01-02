@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -822,6 +823,7 @@ struct Value {
     vector<Op> ir = {};
     bool again = false;          // A call of the unit itself, with these inputs.
     vector<string> inputs = {};
+    bool counts = false;         // A call of an operation that lists the numbers from one input to the next.
     bool literal = false;        // A list written as [a, b], with these items.
     vector<Value> items = {};
 };
@@ -1532,7 +1534,7 @@ struct Expression {
                 if (native) ir.push_back({"call",t});
                 else ir.clear();
                 unit.deps.insert(t);
-                return {target.output,code + ")",ir,t == unit.name,inputs};
+                return {target.output,code + ")",ir,t == unit.name,inputs,target.code.symbol == "range_int" && target.code.kind.empty()};
             }
             if (t == "fail") fail(line,"fail must follow => or else");
             if (t == "try") fail(line,"try must start the right side of let, var, set or do");
@@ -1840,6 +1842,11 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 inner[s.name] = elem;
                 bool ignored;
                 string loop = compile_block(s.yes,inner,u,p,ignored,depth+2,mutable_vars);
+                if (v.counts) {
+                    // Count instead of making a list of the numbers.
+                    code += pad + "for (long long v_" + s.name + " = " + v.inputs[0] + ", " + collection + " = " + v.inputs[1] + "; v_" + s.name + " < " + collection + "; ++v_" + s.name + ") {\n" + loop + pad + "}\n";
+                    continue;
+                }
                 code += pad + "{\n" + pad + "    " + ctype(v.type) + " " + collection + " = " + v.code + ";\n";
                 code += pad + "    for (long long " + index + " = 0; " + index + " < " + collection + ".len; ++" + index + ") {\n";
                 code += pad + "        " + ctype(elem) + " v_" + s.name + " = n_at_" + mangle(v.type) + "(" + collection + ", " + index + ");\n";
@@ -1907,8 +1914,11 @@ string external_code(const Unit &u, const string &signature) {
     string types, args;
     for (const auto &input : u.inputs) {
         types += (types.empty() ? "" : ", ") + ctype(input.second);
-        args += ", v_" + input.first;
+        args += list_type(input.second) ? ", (n_span){v_" + input.first + ".len, (long long *)(void *)v_" + input.first + ".data}" : ", v_" + input.first;
     }
+    if (u.code.kind.empty() && list_type(u.output))
+        return signature + " {\n    n_span out = n_op_" + u.code.symbol + "(&n_runtime" + args + ");\n    "
+             + ctype(u.output) + " list; list.len = out.length; list.data = (void *)out.data; return list;\n}\n\n";
     if (u.code.kind.empty())
         return signature + " {\n    return n_op_" + u.code.symbol + "(&n_runtime" + args + ");\n}\n\n";
     static const std::map<string,string> results = {{"int","int"},{"unsigned","unsigned"},{"long","long long"},

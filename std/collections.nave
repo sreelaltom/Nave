@@ -265,87 +265,27 @@ export unit MaximumInt
     end
 end
 
-# Split the range in half so recursion depth stays logarithmic.
-unit AppendRange
-    start: Int
-    stop: Int
-    result: List[Int]
-    out List[Int]
-    if start >= stop
-        => result
-    else if stop - start == 1
-        => append(result, start)
-    else
-        let middle = start + (stop - start) / 2
-        => AppendRange(middle, stop, AppendRange(start, middle, result))
-    end
-end
-
 # Integers from start up to, but not including, stop.
 export unit RangeInt
     start: Int
     stop: Int
+    uses nothing
     out List[Int]
-    => AppendRange(start, stop, List[Int]())
+    from "nave" call range_int
 end
 
-unit MergeInt
-    first: List[Int]
-    second: List[Int]
-    out List[Int]
-    var i = 0
-    var j = 0
-    var result = List[Int]()
-    for ignored in ConcatInt(first, second)
-        if j == size(second) or i < size(first) and first[i] <= second[j]
-            set result = append(result, first[i])
-            set i = i + 1
-        else
-            set result = append(result, second[j])
-            set j = j + 1
-        end
-    end
-    => result
-end
-
-# Ascending merge sort.
+# Ascending order.
 export unit SortInt
     values: List[Int]
+    uses nothing
     out List[Int]
-    let half = size(values) / 2
-    if half == 0
-        => values
-    else
-        => MergeInt(SortInt(SliceInt(values, 0, half)), SortInt(SliceInt(values, half, size(values) - half)))
-    end
-end
-
-unit MergeText
-    first: List[Text]
-    second: List[Text]
-    out List[Text]
-    var i = 0
-    var j = 0
-    var result = List[Text]()
-    for ignored in ConcatText(first, second)
-        if j == size(second) or i < size(first) and first[i] <= second[j]
-            set result = append(result, first[i])
-            set i = i + 1
-        else
-            set result = append(result, second[j])
-            set j = j + 1
-        end
-    end
-    => result
+    from "nave" call sort_int
 end
 
 # Ascending by code points, so "Z" comes before "a".
 export unit SortText
     values: List[Text]
+    uses nothing
     out List[Text]
-    let half = size(values) / 2
-    if half == 0
-        => values
-    end
-    => MergeText(SortText(SliceText(values, 0, half)), SortText(SliceText(values, half, size(values) - half)))
+    from "nave" call sort_text
 end

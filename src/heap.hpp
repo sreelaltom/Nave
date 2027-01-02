@@ -112,6 +112,7 @@ struct n_ops {
     double (*strtod)(const char *, char **);
     void (*qsort)(void *, size_t, size_t, int (*)(const void *, const void *));
     void *(*memmove)(void *, const void *, size_t);
+    int (*strcmp)(const char *, const char *);
     int (*fsync)(int);
     int (*fileno)(FILE *);
     int (*socket)(int, int, int);
@@ -435,6 +436,74 @@ static const char *n_piece(n_ops *r, const char *data, size_t size) {
     if (size == 1 && (unsigned char)*data < 128) return n_characters[(unsigned char)*data];
     return size ? n_keep_text(r, data, size) : "";
 }
+// Words of a text, read from addresses that are multiples of eight, so that bytes
+// after its end are on the same page.
+#define N_ONES 0x0101010101010101ull
+#define N_TOPS 0x8080808080808080ull
+typedef uint64_t __attribute__((may_alias)) n_word;
+static inline size_t n_length(const char *text) {
+    const n_word *at = (const n_word *)(const void *)((uintptr_t)text & ~(uintptr_t)7);
+    uint64_t skipped = (1ull << 8 * ((uintptr_t)text & 7)) - 1, word = *at | skipped;
+    for (uint64_t zero;; word = *++at)
+        if ((zero = (word - N_ONES) & ~word & N_TOPS)) return (size_t)((const char *)at + __builtin_ctzll(zero) / 8 - text);
+}
+// The number of characters, which is the number of bytes that do not continue one.
+static long long n_text_size(const char *text) {
+    size_t size = n_length(text), at = 0, continued = 0;
+    for (uint64_t word; size - at >= 8; at += 8) {
+        __builtin_memcpy(&word, text + at, 8);
+        continued += ((word >> 7 & ~word >> 6 & N_ONES) * N_ONES) >> 56;
+    }
+    for (; at < size; ++at) continued += (text[at] & 0xc0) == 0x80;
+    return (long long)(size - continued);
+}
+static inline char *n_copy(n_ops *r, char *to, const char *from, size_t size) {
+    (void)r;
+    if (size > 32) { N_C(memcpy)(to, from, size); return to + size; }
+    // Two copies that may overlap cover every size.
+    if (size >= 16) { __builtin_memcpy(to, from, 16); __builtin_memcpy(to + size - 16, from + size - 16, 16); }
+    else if (size >= 8) { __builtin_memcpy(to, from, 8); __builtin_memcpy(to + size - 8, from + size - 8, 8); }
+    else if (size >= 4) { __builtin_memcpy(to, from, 4); __builtin_memcpy(to + size - 4, from + size - 4, 4); }
+    else for (size_t i = 0; i < size; ++i) to[i] = from[i];
+    return to + size;
+}
+static inline int n_digits(unsigned long long value) {
+    int count = 1;
+    for (; value >= 10000; value /= 10000) count += 4;
+    return count + (value >= 10) + (value >= 100) + (value >= 1000);
+}
+static inline void n_write_digits(char *end, unsigned long long value) {
+    static const char pairs[] = "0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849"
+                                "5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+    for (; value >= 100; value /= 100) { end -= 2; __builtin_memcpy(end, pairs + value % 100 * 2, 2); }
+    if (value >= 10) __builtin_memcpy(end - 2, pairs + value * 2, 2); else end[-1] = (char)('0' + value);
+}
+// Join texts and whole numbers in one step. Each part has kind 1 for a number. The
+// kinds are replaced by sizes, which are negative for numbers.
+typedef struct { long long kind, value; } n_part;
+static const char *n_concat_parts(n_ops *r, n_part *parts, long long count) {
+    size_t size = 0;
+    for (long long i = 0; i < count; ++i) {
+        long long value = parts[i].value, length;
+        if (parts[i].kind) {
+            length = n_digits(value < 0 ? 0ull - (unsigned long long)value : (unsigned long long)value) + (value < 0);
+            parts[i].kind = -length;
+        } else parts[i].kind = length = (long long)n_length((const char *)(uintptr_t)value);
+        size += (size_t)length;
+    }
+    if (!size) return "";
+    char *text = n_keep(r, size + 1), *out = text;
+    for (long long i = 0; i < count; ++i) {
+        long long value = parts[i].value, length = parts[i].kind;
+        if (length < 0) {
+            out -= length;
+            n_write_digits(out, value < 0 ? 0ull - (unsigned long long)value : (unsigned long long)value);
+            if (value < 0) out[length] = '-';
+        } else out = n_copy(r, out, (const char *)(uintptr_t)value, (size_t)length);
+    }
+    *out = 0;
+    return text;
+}
 static inline const char *n_concat(n_ops *r, const char *a, const char *b) {
     size_t x = N_C(strlen)(a), y = N_C(strlen)(b);
     char *text = n_keep(r, x + y + 1);
@@ -443,12 +512,9 @@ static inline const char *n_concat(n_ops *r, const char *a, const char *b) {
     return text;
 }
 static const char *n_int_text(n_ops *r, long long value) {
-    char digits[24];
-    size_t at = sizeof(digits);
-    unsigned long long rest = value < 0 ? 0ull - (unsigned long long)value : (unsigned long long)value;
-    do digits[--at] = (char)('0' + rest % 10); while (rest /= 10);
-    if (value < 0) digits[--at] = '-';
-    return n_piece(r, digits + at, sizeof(digits) - at);
+    if (value >= 0 && value < 10) return n_characters['0' + value];
+    n_part part = {1, value};
+    return n_concat_parts(r, &part, 1);
 }
 // Write the shortest digits that read back as the same Decimal into 32 bytes at text.
 static size_t n_decimal_digits(n_ops *r, double value, char *text) {
@@ -504,6 +570,102 @@ static void *n_list_alloc(n_ops *r, long long used, long long capacity, size_t e
     // Old contents of unused elements would keep other values alive.
     if (!plain) for (char *p = (char *)(b + 1) + (size_t)used * element; p < (char *)b + size; p += 8) *(uint64_t *)(void *)p = 0;
     return b + 1;
+}
+// A list of numbers or texts as operations see it in both backends.
+typedef struct { long long length, *data; } n_span;
+static n_span n_count_list(n_ops *r, long long start, long long stop) {
+    n_span out = {0, NULL};
+    if (start >= stop) return out;
+    if ((unsigned long long)stop - (unsigned long long)start > 1ull << 40) n_stop(r, "allocation failed");
+    out.length = stop - start;
+    out.data = (long long *)n_list_alloc(r, out.length, out.length, 8, 1);
+    for (long long i = 0; i < out.length; ++i) out.data[i] = start + i;
+    return out;
+}
+// Sort numbers by eleven bits at a time, from the lowest, or merge a few of them.
+static n_span n_sort_numbers(n_ops *r, n_span in) {
+    const long long count = in.length;
+    long long sorted = 1;
+    while (sorted < count && in.data[sorted - 1] <= in.data[sorted]) ++sorted;
+    if (sorted >= count) return in;
+    long long *from = (long long *)n_list_alloc(r, count, count, 8, 1), *to = (long long *)n_list_alloc(r, count, count, 8, 1);
+    long long low = in.data[0], high = low;
+    N_SEEN(in.data);
+    for (long long i = 0; i < count; ++i) {
+        long long value = from[i] = in.data[i];
+        if (value < low) low = value;
+        if (value > high) high = value;
+    }
+    unsigned long long range = (unsigned long long)high - (unsigned long long)low;
+    if (count < 600) {
+        for (long long i = 0; i < count; i += 12) for (long long j = i + 1; j < i + 12 && j < count; ++j) {
+            long long value = from[j], at = j;
+            for (; at > i && from[at - 1] > value; --at) from[at] = from[at - 1];
+            from[at] = value;
+        }
+        for (long long run = 12; run < count; run *= 2) {
+            for (long long i = 0; i < count; i += 2 * run) {
+                long long middle = i + run < count ? i + run : count, end = i + 2 * run < count ? i + 2 * run : count;
+                long long a = i, b = middle, at = i;
+                while (a < middle && b < end) { long long x = from[a], y = from[b]; int later = y < x; to[at++] = later ? y : x; a += !later; b += later; }
+                while (a < middle) to[at++] = from[a++];
+                while (b < end) to[at++] = from[b++];
+            }
+            long long *swap = from; from = to; to = swap;
+        }
+    } else for (int shift = 0; shift < 64 && range >> shift; shift += 11) {
+        uint32_t *places = (uint32_t *)n_take(r, 2048 * sizeof(uint32_t), 1), at = 0;
+        if (count >= UINT_MAX) n_stop(r, "allocation failed");
+        for (int i = 0; i < 2048; ++i) places[i] = 0;
+        for (long long i = 0; i < count; ++i) ++places[((unsigned long long)from[i] - (unsigned long long)low) >> shift & 2047];
+        for (int i = 0; i < 2048; ++i) { uint32_t next = at + places[i]; places[i] = at; at = next; }
+        for (long long i = 0; i < count; ++i) to[places[((unsigned long long)from[i] - (unsigned long long)low) >> shift & 2047]++] = from[i];
+        long long *swap = from; from = to; to = swap;
+    }
+    n_span out = {count, from};
+    return out;
+}
+// Sort texts by code points, which is the order of their bytes. The first eight
+// bytes of each text are compared as one number.
+typedef struct { uint64_t start; long long text; } n_key;
+static inline int n_later(n_ops *r, const n_key *a, const n_key *b) {
+    (void)r;
+    if (a->start != b->start) return a->start > b->start;
+    return a->start & 255 && N_C(strcmp)((const char *)(uintptr_t)a->text + 8, (const char *)(uintptr_t)b->text + 8) > 0;
+}
+static n_span n_sort_texts(n_ops *r, n_span in) {
+    const long long count = in.length;
+    if (count < 2) return in;
+    n_key *from = (n_key *)n_list_alloc(r, count, count, sizeof(n_key), 1), *to = (n_key *)n_list_alloc(r, count, count, sizeof(n_key), 1);
+    for (long long i = 0; i < count; ++i) {
+        N_SEEN(in.data);
+        const char *text = (const char *)(uintptr_t)in.data[i];
+        uint64_t start = 0;
+        for (int at = 0; at < 8 && text[at]; ++at) start |= (uint64_t)(unsigned char)text[at] << (56 - 8 * at);
+        from[i].start = start; from[i].text = in.data[i];
+    }
+    for (long long i = 0; i < count; i += 8) for (long long j = i + 1; j < i + 8 && j < count; ++j) {
+        n_key value = from[j];
+        long long at = j;
+        for (; at > i && n_later(r, &from[at - 1], &value); --at) from[at] = from[at - 1];
+        from[at] = value;
+    }
+    for (long long run = 8; run < count; run *= 2) {
+        for (long long i = 0; i < count; i += 2 * run) {
+            long long middle = i + run < count ? i + run : count, end = i + 2 * run < count ? i + 2 * run : count;
+            long long a = i, b = middle, at = i;
+            while (a < middle && b < end) to[at++] = n_later(r, &from[a], &from[b]) ? from[b++] : from[a++];
+            while (a < middle) to[at++] = from[a++];
+            while (b < end) to[at++] = from[b++];
+        }
+        n_key *swap = from; from = to; to = swap;
+    }
+    n_span out = {count, (long long *)n_list_alloc(r, 0, count, 8, 0)};
+    ((n_buffer *)(void *)out.data)[-1].used = count;
+    N_SEEN(from);
+    for (long long i = 0; i < count; ++i) out.data[i] = from[i].text;
+    N_SEEN(in.data);
+    return out;
 }
 static const char **n_split(n_ops *r, const char *text, const char *separator, long long *count) {
     size_t skip = N_C(strlen)(separator);
@@ -691,9 +853,18 @@ static void n_map_missing(n_ops *r, long long key, int kind, const char *locatio
 #ifdef N_TABLE
 // Entry points for the direct backend, where every element takes eight bytes
 // and a list is a pointer to its length and its first element.
-typedef struct { long long length, *data; } n_list;
-N_OP(void *) n_op_alloc(n_ops *r, size_t size) { return n_take(r, size, 0); }
-N_OP(const char *) n_op_concat(n_ops *r, const char *a, const char *b) { return n_concat(r, a, b); }
+typedef n_span n_list;
+// Compiled units take places of up to 256 bytes themselves, from the first 16 sizes.
+_Static_assert(offsetof(n_heap, runs) == 0 && sizeof(n_run) == 32 && N_CLASSES == 40, "native_units.hpp expects this layout");
+N_OP(void *) n_op_alloc(n_ops *r, size_t size, int plain) { return n_take(r, size, plain); }
+N_OP(const char *) n_op_concat_many(n_ops *r, n_part *parts, long long count) { return n_concat_parts(r, parts, count); }
+// Up to four parts. The lowest bits of info mark numbers and bits from 8 on hold the count.
+N_OP(const char *) n_op_concat_few(n_ops *r, long long a, long long b, long long c, long long d, long long info) {
+    n_part parts[4] = {{info & 1, a}, {info >> 1 & 1, b}, {info >> 2 & 1, c}, {info >> 3 & 1, d}};
+    return n_concat_parts(r, parts, info >> 8);
+}
+N_OP(long long) n_op_text_size(n_ops *r, const char *text) { (void)r; return n_text_size(text); }
+N_OP(int) n_op_text_differs(n_ops *r, const char *a, const char *b) { (void)r; return !n_equal(a, b); }
 N_OP(const char *) n_op_int_text(n_ops *r, long long value) { return n_int_text(r, value); }
 N_OP(const char *) n_op_decimal_text(n_ops *r, double *value) { return n_decimal_text(r, *value); }
 N_OP(const char *) n_op_places_text(n_ops *r, double *value, long long places) { return n_places_text(r, *value, (int)places); }
@@ -711,6 +882,10 @@ N_OP(n_list *) n_op_split_text(n_ops *r, const char *text, const char *separator
     const char **pieces = n_split(r, text, separator, &length);
     return n_new_list(r, length, (long long *)pieces);
 }
+static n_list *n_of_span(n_ops *r, n_span list) { return n_new_list(r, list.length, list.data); }
+N_OP(n_list *) n_op_range_int(n_ops *r, long long start, long long stop) { return n_of_span(r, n_count_list(r, start, stop)); }
+N_OP(n_list *) n_op_sort_int(n_ops *r, n_list *list) { return n_of_span(r, n_sort_numbers(r, *list)); }
+N_OP(n_list *) n_op_sort_text(n_ops *r, n_list *list) { return n_of_span(r, n_sort_texts(r, *list)); }
 static inline n_list *n_append(n_ops *r, n_list *list, long long value, int plain) {
     long long length = list->length, *data = list->data;
     n_buffer *b = length ? (n_buffer *)(void *)data - 1 : NULL;
@@ -750,6 +925,10 @@ N_OP(long long) n_op_map_at(n_ops *r, n_map *m, long long key, int kind, const c
 }
 N_OP(n_list *) n_op_map_keys(n_ops *r, n_map *m, int kind) { return n_new_list(r, m->length, n_map_list(r, *m, kind, 0)); }
 N_OP(n_list *) n_op_map_values(n_ops *r, n_map *m, int kind) { return n_new_list(r, m->length, n_map_list(r, *m, kind, 1)); }
+#else
+N_OP(n_span) n_op_range_int(n_ops *r, long long start, long long stop) { return n_count_list(r, start, stop); }
+N_OP(n_span) n_op_sort_int(n_ops *r, n_span list) { return n_sort_numbers(r, list); }
+N_OP(n_span) n_op_sort_text(n_ops *r, n_span list) { return n_sort_texts(r, list); }
 #endif
 )NAVE";
 }

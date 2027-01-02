@@ -64,6 +64,9 @@ const vector<Operation> operations = {
     {"db_decimal",{"Int","Int"},"Decimal","files"},
     {"db_end",{"Int"},"Int","files"},
     {"db_last_id",{"Int"},"Int","files"},
+    {"range_int",{"Int","Int"},"List[Int]","nothing"},
+    {"sort_int",{"List[Int]"},"List[Int]","nothing"},
+    {"sort_text",{"List[Text]"},"List[Text]","nothing"},
     {"byte_size",{"Text"},"Int","nothing"},
     {"code_point",{"Text"},"Int","nothing"},
     {"from_code_point",{"Int"},"Text","nothing"},
@@ -80,7 +83,7 @@ const vector<Operation> operations = {
 const vector<string> operation_symbols = {
     "mmap","munmap","madvise","getenv","malloc","free","memcpy","strlen","strstr","strerror","__errno_location","exit",
     "snprintf","stdin","stdout","stderr","fopen","fclose","fread","fwrite","fflush","ferror","getline","stat",
-    "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort","memmove","fsync",
+    "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort","memmove","strcmp","fsync",
     "fileno","socket","bind","listen","accept4","connect","getaddrinfo","freeaddrinfo","gai_strerror","getnameinfo",
     "getsockname","getpeername","setsockopt","getsockopt","poll","recv","send","shutdown","close","dlopen","dlsym"};
 // Space for the members after the symbols, checked by the C source.
