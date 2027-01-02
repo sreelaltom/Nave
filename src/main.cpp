@@ -104,13 +104,14 @@ string other_name(const string &name) {
         {"print","import std/io.nave for io.WriteLine, or return the text from Main"},
         {"range","import std/collections.nave for RangeInt(start, stop)"},
         {"int","use toInt for a Decimal, or ParseInt from std/text.nave for a Text"},
+        {"isInt","ParseInt from std/text.nave gives a record with ok and value"},
         {"parseInt","use ParseInt from std/text.nave"},{"float","use ParseDecimal from std/text.nave"},
         {"Map","use Map[Text, Int]() with the types of the keys and values"},{"True","use true"},{"False","use false"},
         {"abs","import std/math.nave for AbsInt or AbsDecimal"},{"split","use splitText"},{"join","use joinText"},{"push","use append"},
         {"match","there is no match, use if and else if"},{"switch","there is no switch, use if and else if"},
         {"if","there is no if inside an expression, use an if block"},{"lambda","there are no lambdas, write a unit"}};
     static const std::map<string,string> same = {{"nil","null"},{"None","null"},{"undefined","null"},{"NULL","null"},{"println","print"},
-        {"Dict","Map"},{"dict","Map"},{"HashMap","Map"},{"map","Map"},{"Integer","Int"},{"integer","Int"},{"double","Decimal"},{"Double","Decimal"},{"Float","Decimal"},
+        {"Dict","Map"},{"dict","Map"},{"HashMap","Map"},{"map","Map"},{"Integer","Int"},{"integer","Int"},{"Long","Int"},{"long","Int"},{"i64","Int"},{"i32","Int"},{"int64","Int"},{"Real","Decimal"},{"real","Decimal"},{"Number","Decimal"},{"number","Decimal"},{"f64","Decimal"},{"float64","Decimal"},{"double","Decimal"},{"Double","Decimal"},{"Float","Decimal"},
         {"bool","Bool"},{"boolean","Bool"},{"Boolean","Bool"},{"text","Text"},{"list","List"}};
     auto direct = names.find(name);
     if (direct != names.end()) return direct->second;
@@ -118,6 +119,33 @@ string other_name(const string &name) {
     if (other == same.end()) return "";
     direct = names.find(other->second);
     return direct != names.end() ? direct->second : "use " + other->second;
+}
+// A type from another language as it is written here, such as List<string>,
+// int[] or dict[str, int]. Names that are not known stay as they are.
+string translated_type(string type) {
+    type = trim(type);
+    if (type.size() > 2 && type.compare(type.size()-2,2,"[]") == 0) return "List[" + translated_type(type.substr(0,type.size()-2)) + "]";
+    if (type.size() > 2 && type[0] == '[' && type.back() == ']') return "List[" + translated_type(type.substr(1,type.size()-2)) + "]";
+    const size_t open = type.find_first_of("[<(");
+    if (open == string::npos) {
+        if (type == "int") return "Int";
+        if (type == "float") return "Decimal";
+        if (type == "str") return "Text";
+        const string hint = other_name(type);
+        return hint.rfind("use ",0) == 0 && identifier(hint.substr(4)) ? hint.substr(4) : type;
+    }
+    static const std::set<string> lists = {"List","list","Array","array","Vec","vector","Seq"}, maps = {"Map","map","Dict","dict","HashMap"};
+    const string name = trim(type.substr(0,open));
+    if (!lists.count(name) && !maps.count(name)) return type;
+    string result, part;
+    int depth = 0;
+    for (char c : type.substr(open+1,type.size()-open-2) + ",") {
+        depth += (c == '[' || c == '<' || c == '(') - (c == ']' || c == '>' || c == ')');
+        if (c != ',' || depth) { part += c; continue; }
+        result += (result.empty() ? "" : ", ") + translated_type(part);
+        part.clear();
+    }
+    return (lists.count(name) ? "List[" : "Map[") + result + "]";
 }
 string with_hint(const string &message, const string &hint) { return hint.empty() ? message : message + ", " + hint; }
 bool primitive(const string &s) { return s == "Int" || s == "Decimal" || s == "Bool" || s == "Text"; }
@@ -200,7 +228,7 @@ string closest(const string &name, const vector<string> &names) {
         return out;
     };
     const string wanted = plain(name);
-    size_t best = wanted.size() < 3 ? 1 : wanted.size() < 6 ? 2 : 3; // One more than allowed.
+    size_t best = wanted.size() < 4 ? 1 : wanted.size() < 8 ? 2 : 3; // One more than allowed.
     string found;
     bool tied = false;
     for (const auto &item : names) {
@@ -309,6 +337,7 @@ struct Unit {
     bool broken = false; // A mistake in the contract was reported.
     bool cut = false;    // The rest of the body could not be read after a mistake.
     bool failed = false; // The unit has a mistake.
+    std::map<string,int> untyped; // Names with [] or {} as value, and its line, until a use shows the type.
     std::set<string> reported; // Unknown names and missing capabilities that need no second message.
 };
 // The part of the runtime that an external unit needs beyond the common one: 1 for network, 2 for database.
@@ -613,6 +642,7 @@ struct Program {
                 hint = string("leave out the ") + (name.back() == ',' ? "comma" : "semicolon");
                 fix = swapped(line,name,name.substr(0,name.size()-1));
             } else if (hint.rfind("use ",0) == 0 && identifier(hint.substr(4))) fix = swapped(line,name,hint.substr(4));
+            else if (const string other = translated_type(t); other != t) { hint = "use " + other; fix = swapped(line,t,other); }
             else if (identifier(name)) {
                 vector<string> names = {"Int","Decimal","Bool","Text"};
                 for (const auto &symbol : modules.files[modules.owners.at(static_cast<size_t>(line)-1)].symbols) if (records.count(symbol.second)) names.push_back(symbol.first);
@@ -1089,6 +1119,22 @@ bool has_field(const Program &p, const string &type, const string &name, const s
     return false;
 }
 struct Token { string text; size_t at; }; // at is its place in the expression.
+// What an empty list or map is written as where it has no type: [] or {}, or an empty text.
+string untyped_value(const string &expr) {
+    static const std::map<string,string> forms = {{"[]","[]"},{"List()","[]"},{"list()","[]"},{"new List()","[]"},{"{}","{}"},{"Map()","{}"},{"dict()","{}"},{"new Map()","{}"}};
+    auto form = forms.find(expr);
+    return form == forms.end() ? "" : form->second;
+}
+// Propose the type of an empty list or map from the first value that is added.
+void settle(Unit &u, const string &name, const string &form, const string &type) {
+    auto known = u.untyped.find(name);
+    if (known == u.untyped.end() || !has_problem(known->second,known->second) || fixes.count(known->second) || type.find("list") != string::npos) return;
+    const string code = trim(strip_comment(read_lines[static_cast<size_t>(known->second)-1]));
+    const string value = trim(code.substr(std::min(code.size(),code.find('=')+1)));
+    if (untyped_value(value) != form) return;
+    const Fix fix = swapped(known->second,value,(form == "[]" ? "List[" : "Map[") + type + "]()");
+    if (fix.line) fixes[known->second] = fix;
+}
 // The tokens from first up to last, without last.
 struct Span { size_t first = 0, last = 0; };
 struct Expression {
@@ -1212,6 +1258,11 @@ struct Expression {
             {"min",{"math","MinInt"}},{"max",{"math","MaxInt"}},{"sqrt",{"math","Sqrt"}},{"floor",{"math","Floor"}},{"ceil",{"math","Ceil"}},{"round",{"math","Round"}}};
         auto builtin = builtins.find(name);
         if (builtin != builtins.end()) return replaced({{{at,at+1},builtin->second}});
+        static const std::set<string> conversions = {"toReal","toDecimal","toFloat","Decimal","double","float64"};
+        if (conversions.count(name)) {
+            hint = "an Int is used as a Decimal without a call";
+            return replaced({{{at,at+1},""}});
+        }
         if (name == "range") {
             size_t depth = 1, commas = 0, i = at+2;
             for (; i < tokens.size() && depth; ++i) {
@@ -1297,6 +1348,14 @@ struct Expression {
     Value map_call(const string &name) {
         vector<Value> args;
         if (!take(")")) {
+            if (name == "put" && tokens[pos+1].text == "," && unit.untyped.count(peek())) {
+                const string map = peek();
+                pos += 2;
+                const string key = compare().type;
+                expect(",");
+                settle(unit,map,"{}",key + ", " + compare().type);
+                give_up(line);
+            }
             do { args.push_back(compare()); } while (take(","));
             expect(")");
         }
@@ -1908,7 +1967,7 @@ struct Expression {
                 if (!near.empty() && (hint.empty() || peek() == ".")) hint = "use " + near;
                 fail(line,with_hint("unknown value " + t,hint),near.empty() ? Fix{} : replaced({{{pos-1,pos},near}},false));
             }
-            if (it->second.empty()) give_up(line); // Its own line has a mistake.
+            if (it->second.empty() || it->second[0] == '?') give_up(line); // Its own line has a mistake.
             vector<Op> ir;
             ir.push_back({"load",t});
             return {it->second,"v_" + t,std::move(ir)};
@@ -1952,6 +2011,12 @@ struct Expression {
         vector<Span> spans;
         const size_t start = pos - 2;
         if (!take(")")) {
+            if (name == "append" && tokens[pos+1].text == "," && unit.untyped.count(peek())) {
+                const string list = peek();
+                pos += 2;
+                settle(unit,list,"[]",compare().type);
+                give_up(line);
+            }
             do {
                 const size_t first = pos;
                 args.push_back(compare());
@@ -1961,7 +2026,7 @@ struct Expression {
         }
         auto is = [&](size_t i, const string &type) { return i < args.size() && args[i].type == type; };
         if (name == "toInt") {
-            if (args.size() != 1 || !is(0,"Decimal")) fail(line,"toInt requires a Decimal",args.size() == 1 && is(0,"Int") ? replaced({{{start,pos},written(spans[0])}}) : Fix{});
+            if (args.size() != 1 || !is(0,"Decimal")) fail(line,with_hint("toInt requires a Decimal",args.size() == 1 && is(0,"Text") ? "use ParseInt from std/text.nave for a Text" : ""),args.size() == 1 && is(0,"Int") ? replaced({{{start,pos},written(spans[0])}}) : Fix{});
             return {"Int","n_to_int(" + args[0].code + ", " + here() + ")",
                     located(unary_ir(args[0],"to-int"))};
         }
@@ -2023,7 +2088,7 @@ struct Expression {
                 a.parts = std::move(parts);
                 continue;
             }
-            if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text, got " + a.type + " and " + b.type + (a.type == "Text" || b.type == "Text" ? ", use toText for a number" : ""),
+            if ((a.type != "Int" && a.type != "Decimal") || (b.type != "Int" && b.type != "Decimal")) fail(line,"expected numeric operands or Text + Text, got " + a.type + " and " + b.type + (a.type == "Text" || b.type == "Text" ? ", use toText for a number" : list_type(a.type) ? ", use append to add one value to a list" : ""),
                 op != "+" ? Fix{} : b.type == "Text" ? as_text({start,middle-1},a.type,"Text") : a.type == "Text" ? as_text({middle,pos},b.type,"Text") : Fix{});
             a = {a.type == "Decimal" || b.type == "Decimal" ? "Decimal" : "Int","(" + a.code + " " + op + " " + b.code + ")",binary_ir(a,b,op)};
         }
@@ -2278,6 +2343,14 @@ int binding(const vector<Stmt> &body, const string &name, int before) {
 // and set m[key] = 2 as set m = put(m, key, 2).
 void suggest_set(const Stmt &s, const Env &env, Unit &u, Program &p) {
     auto known = env.find(s.name);
+    if (known != env.end() && known->second == "?{}" && s.part[0] == '[' && s.part.back() == ']' && !s.expr.empty()) {
+        // The key and the value show the type of the map.
+        try {
+            const string key = Expression(trim(s.part.substr(1,s.part.size()-2)),s.line,env,u,p).evaluate().type;
+            settle(u,s.name,"{}",key + ", " + Expression(s.expr,s.line,env,u,p).evaluate().type);
+        } catch (const SourceError &) {}
+        return;
+    }
     if (known == env.end() || fixes.count(s.line) || !has_problem(s.line,s.line) || s.expr.empty()) return;
     const string &type = known->second;
     string now;
@@ -2287,7 +2360,6 @@ void suggest_set(const Stmt &s, const Env &env, Unit &u, Program &p) {
     } else if (s.part[0] == '[' && s.part.back() == ']' && map_type(type))
         now = "put(" + s.name + ", " + trim(s.part.substr(1,s.part.size()-2)) + ", " + s.expr + ")";
     if (now.empty()) return;
-    (void)u;
     const Fix fix = statement_fix(s.line,"set " + s.name + " = " + now);
     if (fix.line) fixes[s.line] = fix;
 }
@@ -2311,6 +2383,12 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 body.insert(body.begin() + static_cast<std::ptrdiff_t>(at),steps.begin(),steps.end());
             }
             auto &s = body[at];
+            // xs + [value] has an exact form here.
+            const string joins = s.name + " + [";
+            if (s.kind == "set" && s.expr.rfind(joins,0) == 0 && s.expr.back() == ']' && env.count(s.name) && (env.at(s.name) == "?[]" || list_type(env.at(s.name))))
+                fail(s.line,"lists are not joined with +, use append",swapped(s.line,s.expr,"append(" + s.name + ", " + trim(s.expr.substr(joins.size(),s.expr.size()-joins.size()-1)) + ")"));
+            if (s.kind == "return" && u.untyped.count(s.expr) && list_type(u.output)) settle(u,s.expr,"[]",element_type(u.output));
+            if (s.kind == "return" && u.untyped.count(s.expr) && map_type(u.output)) settle(u,s.expr,"{}",u.output.substr(4,u.output.size()-5));
             Expression expression(s.expr,s.line,env,u,p);
             Value v = expression.statement(s);
             p.used_types.insert(v.type);
@@ -2328,7 +2406,7 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                     if (fix.line) fail_at(fix,s.name + " is changed below, so it must be a var",s.line);
                     fail(s.line,s.name + " is an input or loop value and cannot be set, give a var another name");
                 }
-                if (env.at(s.name).empty()) give_up(s.line);
+                if (env.at(s.name).empty() || env.at(s.name)[0] == '?') give_up(s.line);
                 if (!compatible(v.type,env.at(s.name))) fail(s.line,"cannot assign " + v.type + " to " + env.at(s.name),expression.as_text({0,expression.tokens.size()-1},v.type,env.at(s.name)));
                 code += pad + "v_" + s.name + " = " + v.code + ";\n";
             } else if (s.kind == "do") {
@@ -2394,7 +2472,9 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
             compile_block(body[at].no,env,u,p,b,depth+1,mutable_vars);
             if (s.kind == "return") returned = true;
             if (s.kind == "if") returned = a && b;
-            if ((s.kind == "let" || s.kind == "var" || s.kind == "set") && !s.name.empty() && env.insert({s.name,""}).second && s.kind != "let") mutable_vars.insert(s.name);
+            const string form = s.kind == "let" || s.kind == "var" ? untyped_value(s.expr) : "";
+            if (!form.empty() && !env.count(s.name)) u.untyped[s.name] = s.line;
+            if ((s.kind == "let" || s.kind == "var" || s.kind == "set") && !s.name.empty() && env.insert({s.name,form.empty() ? "" : "?" + form}).second && s.kind != "let") mutable_vars.insert(s.name);
         }
     }
     return code;
@@ -2471,6 +2551,7 @@ string compile(Program &p) {
         u.deps.clear();
         u.implied.clear();
         u.type_deps.clear();
+        u.untyped.clear();
         u.needs_runtime = u.external;
         u.used.clear();
         track_type(u,u.output,p);
