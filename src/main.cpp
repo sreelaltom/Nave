@@ -3623,7 +3623,8 @@ const char *const version = "0.6.0";
 void usage() {
     std::cout << "Nave standalone compiler\n"
               << "  nave --version\n"
-              << "  nave check FILE [--incremental]\n"
+              << "  nave check FILE [--fix | --incremental]\n"
+              << "  nave edit FILE [--fix]              Units to replace, add or change on standard input\n"
               << "  nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]\n"
               << "  nave context FILE NAME... [--source | --lines] [--also FILE] [--json]\n"
               << "  nave run FILE [--entry NAME] [--backend auto|native|c] [--allow LIST] [VALUES...]\n"
@@ -3692,6 +3693,20 @@ vector<Focus> find_focus(const Program &p, const string &name) {
     return result;
 }
 #include "corrections.hpp"
+#include "edit.hpp"
+// Change declarations as the text on standard input says, without checking them yet.
+void edit_program(const string &path) {
+    const string text((std::istreambuf_iterator<char>(std::cin)),std::istreambuf_iterator<char>());
+    if (!fs::exists(path)) { write_source(path,text,path); return; }
+    {
+        const Modules modules(path);
+        Edits edits(modules);
+        edits.apply(text);
+        edits.write();
+        std::cout << edits.added << std::flush;
+    }
+    forget();
+}
 int main(int argc, char **argv) {
     string path;
     vector<string> also;
@@ -3702,7 +3717,7 @@ int main(int argc, char **argv) {
         }
         if (string(argv[1]) == "--version") { std::cout << "nave " << version << "\n"; return 0; }
         string command = argv[1];
-        if (command != "check" && command != "context" && command != "run" && command != "build")
+        if (command != "check" && command != "context" && command != "edit" && command != "run" && command != "build")
             throw Error("unknown command " + command);
         if (argc < 3) throw Error("missing file");
         path = argv[2];
@@ -3717,7 +3732,7 @@ int main(int argc, char **argv) {
                 return argv[i];
             };
             if ((command == "check" || command == "build") && a == "--incremental") incremental = true;
-            else if (command == "check" && a == "--fix") correct = true;
+            else if ((command == "check" || command == "edit") && a == "--fix") correct = true;
             else if (command == "context" && a == "--unit") selected = next();
             else if (command == "context" && a == "--deps") deps = true;
             else if (command == "context" && a == "--source") source = true;
@@ -3742,6 +3757,7 @@ int main(int argc, char **argv) {
                 return execute(cmd);
             };
             find_library(argv[0]);
+            if (command == "edit") { edit_program(path); command = "check"; }
             std::optional<RunCache> kept;
             if (command == "run" && backend != "c") {
                 kept.emplace(path,argv[0],entry + ":" + backend + (limited ? ":" + allow : ""));

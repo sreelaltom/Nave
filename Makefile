@@ -6,7 +6,7 @@ PREFIX ?= /usr/local
 .PHONY: all test clean install uninstall
 all: build/nave
 
-build/nave: src/main.cpp src/corrections.hpp src/native_x64.hpp src/native_units.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp build/operations.inc
+build/nave: src/main.cpp src/corrections.hpp src/edit.hpp src/native_x64.hpp src/native_units.hpp src/c_runtime.hpp src/native_runtime.hpp src/modules.hpp src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp build/operations.inc
 	$(CXX) $(CXXFLAGS) $< -o $@
 
 build/operations.inc: src/heap.hpp src/operations.hpp src/network.hpp src/database.hpp src/build_operations.sh
@@ -36,6 +36,7 @@ test: build/nave
 	sh tests/library_path.sh
 	sh tests/trees.sh
 	sh tests/maps.sh
+	sh tests/edit.sh
 	sh tests/while_loops.sh
 	sh tests/std_core.sh
 	sh tests/std_text.sh

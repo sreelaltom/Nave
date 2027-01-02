@@ -142,6 +142,16 @@ To change units, records or fields, ask for their edit context. It contains the 
 nave context examples/modules/main.nave pricing.Total Item.price
 ```
 
+`nave edit` changes units by name, in whatever file they are, and then checks the program.
+
+```sh
+nave edit main.nave <<'E'
+unit Total
+-    => item.price * count
++    => item.price * count + 5
+E
+```
+
 Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, SQLite, time, JSON and exact numbers.
 
 Without `--edit`, the command checks the file and returns contracts and direct dependencies. `--deps` includes transitive unit and record dependencies and `--source` adds their source. Omit these flags for a smaller summary.
@@ -302,6 +312,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Show each mistake as a small diff with a correction that passed a check, and write the corrections with `check --fix`.
 - [x] Keep values in registers, inline small units and change unshared lists and maps in place, and compare thirteen common tasks with C and Python.
 - [x] Repeat with `while`.
+- [x] Change units and records by name with `nave edit`, as whole declarations or single lines.
 - [ ] Compare the speed of complete applications with other languages on several machines.
 - [ ] Test AI comprehension, edit success and context cost against established languages on larger projects, harder tasks and independent models.
 - [ ] Rewrite the compiler in Nave when the language can express it.
