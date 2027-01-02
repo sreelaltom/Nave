@@ -285,11 +285,29 @@ Nave then got [`toJson`](../docs/language.md#records-as-json), [rows as records]
 
 Writing one million small records as JSON took 135 ms with `toJson` and 410 ms with the units of the JSON library before, as medians of 15 interleaved runs on one machine. Checking the example backend took 13.0 ms, compared with 12.9 ms before, as medians of 60 runs.
 
+#### Sixth round, with edits by name and tests
+
+Nave then got the [messages that show corrections](#error-messages), `while`, [`nave edit`](../docs/ai-context.md#edits-by-name) and [`nave test`](../docs/language.md#tests). Four fresh agents repeated the changes. Their prompt differs from the earlier rounds: it names both commands and lets the agents compile from the start, so the figures are not exactly comparable with the fifth round or with Python.
+
+| Measure, two runs each | Sonnet, short | Sonnet, edit | Python, Sonnet | Haiku, short | Haiku, edit | Python, Haiku |
+| --- | --- | --- | --- | --- | --- | --- |
+| First version compiles and passes | 2 of 2 | 1 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| Final version passes all checks | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| Tokens for the work, mean | 39,824 | 43,952 | 27,555 | 100,339 | 82,950 | 51,199 |
+| Output tokens, mean | 15,753 | 16,439 | 14,311 | 78,638 | 56,349 | 39,041 |
+| Time, mean | 91 s | 96 s | 86 s | 316 s | 229 s | 161 s |
+| Final program, mean | 18.7 KB | 19.1 KB | 16.7 KB | 21.0 KB | 19.9 KB | 16.5 KB |
+
+- One of the four agents used `nave edit`, for one later change, and the same one wrote a test. The others replaced whole files, which is natural when nearly everything in a program of 7 KB changes.
+- Sonnet needed 10 percent more tokens than in the fifth round, and Haiku 17 percent fewer. Two runs and another prompt cannot tell this from chance. Nave still needs 1.6 times as many tokens as Python on this task.
+- The one first version that failed lacked an import. The message named the missing line.
+- `nave edit` and `nave test` saved no tokens that this trial can show. The [AI guide](../docs/ai-guide.md) therefore only mentions them, and the full description is in the other documents. The agents read a guide of 13,138 bytes. It now has 12,254 bytes, which has not been tried.
+
 #### Limits
 
 The language and its guides were changed because of this task and then tried on the same task, so the later rounds favor Nave. Other programs may gain less. There are two runs per model and version, and both models come from one family. The same author wrote the language, both starting programs, the changes, the grader and the reference solutions. Every final program passed, so the changes do not separate the languages on final success. The first step did not allow the compiler, so the agents could not use `nave context` there, and none used it later. The trial therefore does not measure edit contexts, and it covers a small program whose files fit in one prompt. Tokens for the work are the total that the agent tool reported, without the input of the first request.
 
-After `make`, run `python3 benchmarks/backend_trial/grade.py nave benchmarks/backend_trial/runs/sonnet-nave-1/final` to grade a version again. Each run keeps its `first` and `final` version, and the later rounds have names ending in `-try`, `-contracts`, `-mixed` and `-short`. See the [recorded results](backend_trial/results.json).
+After `make`, run `python3 benchmarks/backend_trial/grade.py nave benchmarks/backend_trial/runs/sonnet-nave-1/final` to grade a version again. Each run keeps its `first` and `final` version, and the later rounds have names ending in `-try`, `-contracts`, `-mixed`, `-short` and `-edit`. See the [recorded results](backend_trial/results.json).
 
 ### Large project trial
 
@@ -364,6 +382,8 @@ Four fresh agents then repeated the changes, with one sentence of the prompt ada
 - Haiku did not gain. Its tokens were 3 percent lower in one round and 6 percent higher in the other.
 - Showing whole units did not stop the agents from opening files. In all rounds they read about 90,000 to 155,000 characters with text tools, and edit contexts were 4,000 to 22,000. They were used in addition to text searches and not in their place. One agent wrote that it mostly used `grep`.
 - The shorter waiting times also come from the faster `nave run` described above, and from agents that did not wait for commands in the background. They are not an effect of edit contexts alone.
+
+Four more agents repeated the changes after Nave had got `nave edit`, which their prompt named. All four passed all checks, and none of them used it. They changed many alike files with one script instead. Their tokens for the work were 69,200 with Sonnet and 100,019 with Haiku, the same as in the round before. Edits by name did not help here, because a declaration has to be written once for each file. The changed programs of these four runs were lost in a restart after grading, so only their figures are in the results.
 
 These rounds repeat the changes for which the tool was improved, so they favor Nave. In this generated program many units are alike, which makes the grouping more useful than it would be in most projects. Other changes and programs were not tried.
 
@@ -452,6 +472,8 @@ Claude Haiku wrote ten small programs knowing one short example of Nave, three t
 | Third, not seen before | 1 of 10 | 2 of 10 |
 
 In the third set, 7 of 32 mistakes were corrected. Three programs used `while`, which Nave did not have. Others used `List` without the type of its elements, `{"pen": 10}` for a map, `in` as a test, and units that Nave has under another name.
+
+Nave then got `while`, corrections for maps in braces and for `in`, and others that this set suggested. 6 of its 10 programs are now right after `--fix`. The set is therefore no longer unseen, and the last row stays the fair estimate.
 
 #### Repair trial
 

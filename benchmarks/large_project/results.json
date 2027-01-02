@@ -230,6 +230,38 @@
       "seconds": 211,
       "seconds_waiting_for_commands": 35,
       "used_edit_context": true
+    },
+    "sonnet-nave-1-edit": {
+      "checks_passed": 653,
+      "work_tokens": 71189,
+      "output_tokens": 12347,
+      "requests": 10,
+      "seconds": 107,
+      "used_nave_edit": false
+    },
+    "sonnet-nave-2-edit": {
+      "checks_passed": 653,
+      "work_tokens": 67211,
+      "output_tokens": 13076,
+      "requests": 10,
+      "seconds": 125,
+      "used_nave_edit": false
+    },
+    "haiku-nave-1-edit": {
+      "checks_passed": 653,
+      "work_tokens": 101396,
+      "output_tokens": 40833,
+      "requests": 42,
+      "seconds": 206,
+      "used_nave_edit": false
+    },
+    "haiku-nave-2-edit": {
+      "checks_passed": 653,
+      "work_tokens": 98641,
+      "output_tokens": 37910,
+      "requests": 39,
+      "seconds": 208,
+      "used_nave_edit": false
     }
   },
   "after_the_trial": {
