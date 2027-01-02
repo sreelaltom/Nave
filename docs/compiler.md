@@ -34,6 +34,44 @@ Int and Decimal arguments may have leading whitespace and a sign. Trailing chara
 
 `--allow LIST` stops `run` and `build` when the entry unit uses a capability that is not in the comma-separated list, such as `--allow console,files`. Without the option, every capability is allowed. See the [limits of capabilities](interoperability.md#limits-of-capabilities).
 
+### Options
+
+| Option | Commands | Effect |
+| --- | --- | --- |
+| `--entry NAME` | run, build | Starts at this unit instead of `Main` |
+| `--backend NAME` | run, build, test | `auto`, `native` or `c`, see [backends](#backends) |
+| `--allow LIST` | run, build | Refuses a program that uses other capabilities |
+| `-o FILE`, `--output FILE` | build | Where to write the program |
+| `--incremental` | check, build | Does nothing when nothing changed, see [incremental builds](#modules-and-incremental-builds) |
+| `--fix` | check, edit | Writes the corrections into the files |
+| `--test` | edit | Also runs the tests |
+| `--all` | test | Also runs tests that passed before and did not change |
+| `--unit NAME`, `--deps`, `--source`, `--json`, `--compact` | context | Select and shape the [contracts](ai-context.md) |
+| `--edit`, `--lines`, `--also FILE` | context | Shape the [edit context](ai-context.md#edit-context). `--edit` is the longer form of giving names |
+| `--version`, `--help` | none | Print the version or the commands |
+
+`FILE` is the file that holds `Main`. What follows it in `nave run` and is not an option above goes to the program. `nave syntax FILE` only serves the [comparison of the compilers](#the-compiler-in-nave).
+
+### Exit status
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The command worked. For `run` and built programs, `Main` returned, also when the text it returned describes a failure |
+| 1 | The program has mistakes, a test failed, there are no tests, or the program stopped, for example with a division by zero |
+| 2 | The arguments of the program do not fit the inputs of `Main` |
+
+`run` gives the status of the program. On Linux it becomes the program, so stopping `nave run` stops the program too. A program cannot choose its status. `check`, `build` and `test` write mistakes to standard error.
+
+### Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `CC` | The C compiler for the C backend, first `cc` |
+| `NAVE_CACHE` | Where `run` and `test` keep what they know. Empty for nowhere, see [stored programs](#stored-programs) |
+| `XDG_CACHE_HOME`, `HOME` | Decide that place when `NAVE_CACHE` is not set |
+| `SSL_CERT_FILE` | Read by running programs: the authorities to trust for `https://` and databases |
+| `NAVE_GC_STRESS` | Read by running programs, to test the [collector](#memory) |
+
 ## Backends
 
 - `auto` tries the direct backend and falls back to generated C when unsupported.
@@ -50,7 +88,7 @@ nave build examples/order.nave --backend native -o order
 
 ## Implementation
 
-`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/corrections.hpp` finds the [corrections](#corrections) for mistakes, `src/edit.hpp` makes the changes of `nave edit`, `src/tests.hpp` runs tests, and `src/syntax.hpp` prints trees for the [compiler in Nave](#the-compiler-in-nave). `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets, TLS through OpenSSL and HTTP message framing, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all three for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
+`src/main.cpp` contains the frontend, type checker, dependency tracking, C code generation and CLI. `src/corrections.hpp` finds the [corrections](#corrections) for mistakes, `src/edit.hpp` makes the changes of `nave edit`, `src/tests.hpp` runs tests, `src/modules.hpp` loads imports, and `src/syntax.hpp` prints trees for the [compiler in Nave](#the-compiler-in-nave). `src/c_runtime.hpp` contains the C runtime and type emitter. `src/native_x64.hpp` writes x86-64 instructions and ELF files, `src/native_units.hpp` generates the code of units, and `src/native_runtime.hpp` contains runtime routines. `src/operations.hpp` contains the [runtime operations](interoperability.md#runtime-operations) for files, the console and clocks. `src/network.hpp` adds sockets, TLS through OpenSSL, HTTP message framing and worker processes, `src/crypto.hpp` adds hashes and random values, `src/database.hpp` adds SQLite, and `src/build_operations.sh` prepares all of them for the direct backend. This step needs `cc`, `ld`, `nm`, `objcopy` and `od` on Linux x86-64. Without them the compiler still builds, and programs that use texts, records, lists or runtime operations need the C backend. `src/heap.hpp` allocates and frees values for both backends and contains shared text, list and map routines. Maps are hash tables whose start value differs in each run, so that input cannot be chosen to make them slow.
 
 Direct executables report exhausted stack space as `nave: stack overflow` on standard error and exit with status 1. A signal handler installed at startup detects the fault, so calls carry no extra check. The available depth depends on the operating system's stack limit and the size of each call frame. A unit that directly returns a call to itself does not consume stack on either backend. The C backend does not provide the diagnostic, and the depth of its other recursion depends on the C compiler's optimizations.
 
@@ -144,3 +182,16 @@ Both backends share these:
 - Programs with more than 2 MB of values ask Linux for large memory pages.
 
 See the [measurements](../benchmarks/README.md#speed-of-common-tasks). `tests/test_random_programs.py` and `tests/test_random_loops.py` compare random programs with Python, and `tests/test_fast_paths.py` compares the JSON reader, sorting and text operations with slower implementations. Set `NAVE_RANDOM_PROGRAMS` and `NAVE_RANDOM_FIRST` to try more programs or others.
+
+## Working on Nave
+
+`make test` runs all tests, which takes some minutes. They need Python 3, and some also `openssl` and the libraries of SQLite and OpenSSL. When a PostgreSQL server is installed, the tests also start one of their own in a temporary directory. `sh tests/NAME.sh` and `python3 -m unittest tests.NAME` run one file.
+
+| To change | Look at |
+| --- | --- |
+| Syntax or types | `src/main.cpp`, the parser in `compiler/`, [grammar.md](grammar.md) and [language.md](language.md) |
+| A library unit | `std/`, its row in [standard-library.md](standard-library.md) and its contract in [ai-guide.md](ai-guide.md) or [ai-libraries.md](ai-libraries.md) |
+| A runtime operation | The table in `src/operations.hpp` and [interoperability.md](interoperability.md#runtime-operations) |
+| Generated code | `src/native_units.hpp` and `src/native_x64.hpp`, and the C generator in `src/main.cpp`. Both must give the same results |
+
+Write tests for both backends. [AGENTS.md](../AGENTS.md) describes how changes are branched, tested and merged, and the [roadmap](../README.md#development-roadmap) what is planned.

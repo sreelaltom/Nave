@@ -3600,6 +3600,25 @@ int execute(const string &command) {
     return WIFEXITED(result) ? WEXITSTATUS(result) : 1;
 #endif
 }
+// Become a program, so that whoever stops this process stops the program. Only returns when that is not possible.
+// The program is opened first, and place is removed if it is not empty.
+void become([[maybe_unused]] const fs::path &exe, [[maybe_unused]] const vector<string> &values, [[maybe_unused]] const fs::path &place) {
+#ifdef __linux__
+    const int file = open(exe.c_str(),O_RDONLY | O_CLOEXEC);
+    if (file < 0) return;
+    string name = exe.string();
+    vector<char *> arguments{name.data()};
+    vector<string> copies = values;
+    for (auto &value : copies) arguments.push_back(value.data());
+    arguments.push_back(nullptr);
+    std::cout.flush();
+    std::error_code ignored;
+    if (!place.empty()) fs::remove_all(place,ignored);
+    fexecve(file,arguments.data(),environ);
+    if (!place.empty()) throw Error(string("cannot start the program: ") + std::strerror(errno));
+    close(file);
+#endif
+}
 int process_id() {
 #ifdef _WIN32
     return _getpid();
@@ -4024,7 +4043,8 @@ int main(int argc, char **argv) {
         }
         try {
             if (!also.empty() && !edit) throw Error("--also requires --edit");
-            auto start = [&](const fs::path &exe) {
+            auto start = [&](const fs::path &exe, const fs::path &place = {}) {
+                become(exe,values,place);
                 string cmd = shell_arg(exe.string());
                 for (const auto &value : values) cmd += " " + shell_arg(value);
                 return execute(cmd);
@@ -4130,7 +4150,7 @@ int main(int argc, char **argv) {
                 if (incremental) save_cache(cache,cache_key,destination);
                 return 0;
             }
-            return start(exe);
+            return start(exe,tmp.path);
         } catch (const SourceError &) { throw; }
           catch (const ProblemsError &) { throw; }
           catch (const Error &e) { throw Error(path + ": " + e.what()); }

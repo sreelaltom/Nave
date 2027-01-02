@@ -19,6 +19,7 @@ from tests.test_network import make_certificates
 root = Path(__file__).resolve().parents[1]
 nave = root / "build/nave"
 BINARIES = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb")) or [Path(p) for p in [shutil.which("initdb")] if p]
+FAR = "127.0.0.2"  # Means this computer, but is not one of the local names.
 SHOW = """
 import "std/core.nave" as core
 import "std/postgres.nave" as postgres
@@ -92,6 +93,7 @@ unit Main
     uses network, clock
     out Text
     let database = try postgres.Open(url) else error
+    let encrypted = postgres.Query(database, "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()", [])
     let columns = "id SERIAL PRIMARY KEY, name TEXT NOT NULL CHECK (name <> ''), price NUMERIC(10,2), sold BOOLEAN NOT NULL, note TEXT, data BYTEA, big BIGINT, at DATE"
     do try postgres.Script(database, "DROP TABLE IF EXISTS items; CREATE TABLE items (" + columns + ")") else error
     let sql = "INSERT INTO items (name, price, sold, note, data, big, at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id"
@@ -110,7 +112,7 @@ unit Main
     let closed = postgres.Close(database)
     let late = postgres.Run(database, "SELECT 1", [])
     let errors = copied.error + "\\n" + twice.error + "\\n" + late.error + "\\n"
-    => Show(first) + Show(all) + more + less + toText(changed.value) + "\\n" + Show(wrong) + Show(missing) + toJson(items) + "\\n" + toText(size(many.value)) + "\\n" + errors
+    => Show(encrypted) + Show(first) + Show(all) + more + less + toText(changed.value) + "\\n" + Show(wrong) + Show(missing) + toJson(items) + "\\n" + toText(size(many.value)) + "\\n" + errors
 end
 """
 
@@ -289,6 +291,12 @@ class PostgresTests(unittest.TestCase):
         cls.addClassCleanup(directory.cleanup)
         cls.place = Path(directory.name)
         (cls.place / "std").symlink_to(root / "std")
+        cls.certificates = cls.place / "certificates"
+        cls.certificates.mkdir()
+        make_certificates(cls.certificates)
+        (cls.certificates / "names").write_text(f"subjectAltName=IP:{FAR}\n")
+        subprocess.run(["openssl", "x509", "-req", "-in", "request.pem", "-CA", "ca.pem", "-CAkey", "ca.key", "-out", "two.pem", "-extfile", "names", "-days", "2"],
+                       check=True, capture_output=True, cwd=cls.certificates)
         jobs = []
         for name, source in (("ask", ASK), ("real", REAL)):
             (cls.place / f"{name}.nave").write_text(source)
@@ -376,14 +384,8 @@ class PostgresTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("openssl"), "needs the openssl command for certificates")
     def test_encryption(self):
-        """Another computer is only reached with encryption. The name here means this one, but is not one of the local names."""
-        certificates = self.place / "certificates"
-        certificates.mkdir(exist_ok=True)
-        make_certificates(certificates)
-        host = "127.0.0.2"
-        (certificates / "names").write_text(f"subjectAltName=IP:{host}\n")
-        subprocess.run(["openssl", "x509", "-req", "-in", "request.pem", "-CA", "ca.pem", "-CAkey", "ca.key", "-out", "two.pem", "-extfile", "names", "-days", "2"],
-                       check=True, capture_output=True, cwd=certificates)
+        """Another computer is only reached with encryption."""
+        certificates, host = self.certificates, FAR
 
         def listen(**settings):
             server = Server.__new__(Server)
@@ -422,16 +424,20 @@ class PostgresTests(unittest.TestCase):
             subprocess.run([binaries / "initdb", "-D", data, "-U", "me", "-A", method, "--pwfile", password, "-E", "UTF8", "--locale=C", "-c", f"password_encryption={method}"], check=True, capture_output=True)
             with socket.create_server(("127.0.0.1", 0)) as free:
                 port = free.getsockname()[1]
-            process = subprocess.Popen([binaries / "postgres", "-D", data, "-p", str(port), "-k", str(self.place), "-c", "fsync=off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            process = subprocess.Popen([binaries / "postgres", "-D", data, "-p", str(port), "-k", str(self.place), "-c", "fsync=off", "-c", "listen_addresses=*", "-c", "ssl=on",
+                                        "-c", f"ssl_cert_file={self.certificates / 'two.pem'}", "-c", f"ssl_key_file={self.certificates / 'key.pem'}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
-                for backend in ("native", "c"):
+                for backend, host in (("native", "127.0.0.1"), ("c", "127.0.0.1"), ("native", FAR), ("c", FAR)):
                     for _ in range(100):
-                        done = subprocess.run([self.place / f"real.{backend}", f"postgres://me:s%C3%A4cret%20%40@127.0.0.1:{port}/postgres", "T\u00e9a '; --"], capture_output=True, text=True, timeout=60)
+                        done = subprocess.run([self.place / f"real.{backend}", f"postgres://me:s%C3%A4cret%20%40@{host}:{port}/postgres", "T\u00e9a '; --"], capture_output=True, text=True, timeout=60,
+                                              env={**os.environ, "SSL_CERT_FILE": str(self.certificates / "ca.pem")})
                         if "refused" not in done.stdout and "starting up" not in done.stdout:
                             break
                         time.sleep(0.1)
                     self.assertEqual(done.stderr, "")
-                    self.assertEqual(done.stdout, """1 rows
+                    self.assertEqual(done.stdout, f"""1 rows
+int {int(host == FAR)} 0 |ssl
+1 rows
 int 1 0 |id
 1 rows
 int 1 0 |text 0 0 T\u00e9a '; --|decimal 0 12.34 |int 1 0 |null 0 0 |bytes 0 0 005cff|int -9007199254740993 0 |text 0 0 2026-02-28|id,name,price,sold,note,data,big,at
@@ -440,7 +446,7 @@ false true new row for relation "items" violates check constraint "items_name_ch
 2
 error: column "nothing" does not exist (42703)
 error: bind message supplies 0 parameters, but prepared statement "" requires 1 (08P01)
-[{"id":1,"name":"T\u00e9a '; --","price":12.34,"sold":true,"note":null},{"id":2,"name":"b","price":2.5,"sold":true,"note":"cheap"},{"id":3,"name":"b","price":1,"sold":false,"note":"cheap"}]
+[{{"id":1,"name":"T\u00e9a '; --","price":12.34,"sold":true,"note":null}},{{"id":2,"name":"b","price":2.5,"sold":true,"note":"cheap"}},{{"id":3,"name":"b","price":1,"sold":false,"note":"cheap"}}]
 20000
 COPY from stdin failed: COPY is not supported (57014)
 COPY from stdin failed: COPY is not supported (57014)

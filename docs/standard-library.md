@@ -733,7 +733,7 @@ Fields can be Text, Int, Decimal, Bool, or a record such as `core.MaybeText`, wh
 
 ## Postgres
 
-Connects to a [PostgreSQL](https://www.postgresql.org) server over the network. The library is written in Nave and needs no PostgreSQL library. It needs the OpenSSL libraries of [HTTP](#libraries-and-certificates) and [Crypto](#crypto) for the login.
+Connects to a [PostgreSQL](https://www.postgresql.org) server over the network. The library is written in Nave and needs no PostgreSQL library. It is tested with PostgreSQL 18. It needs the OpenSSL libraries of [HTTP](#libraries-and-certificates) and [Crypto](#crypto) for the login.
 
 Values, rows and the units that read them are those of [SQLite](#sqlite), so `sqlite.TextOf(row, "name")` and `List[Item](rows)` work the same way. Write `$1`, `$2` and so on in the SQL for the values.
 
