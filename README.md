@@ -136,10 +136,10 @@ The [example backend](examples/backend) is a JSON API that keeps tasks in an [SQ
 nave context examples/modules/main.nave --unit Main --deps --source --compact
 ```
 
-To change one unit or record, ask for its edit context. It contains the source, the contracts it uses and the lines that use it. It works while the program has errors.
+To change units, records or fields, ask for their edit context. It contains the source, the contracts they use and the lines that use them. Lines that are alike in several files appear once. It works while the program has errors.
 
 ```sh
-nave context examples/std/report.nave --unit Row --edit
+nave context examples/modules/main.nave pricing.Total Item.price
 ```
 
 Models that do not know Nave can start from the compact [AI guide](docs/ai-guide.md), and add the [library page](docs/ai-libraries.md) for files, input, HTTP, SQLite, time, JSON and exact numbers.
@@ -271,6 +271,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Show a program's units by file in a short overview, and select a unit by its name alone.
 - [x] Load long JSON lists in linear time.
 - [x] Reuse the compiled program when `nave run` is repeated without changes.
+- [x] Show several units, records and fields in one edit context, with uses that are alike shown once.
 - [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications

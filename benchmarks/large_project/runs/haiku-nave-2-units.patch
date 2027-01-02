@@ -1,0 +1,1723 @@
+--- a/audits/unpaid.nave
++++ b/audits/unpaid.nave
+@@ -24,7 +24,7 @@
+     order: model.Order
+     customer: model.Customer
+     out Bool
+-    => selection.Sold(order) and order.paid < pricing.Gross(order)
++    => selection.Sold(order) and order.paid < pricing.OrderTotal(order, customer)
+ end
+ 
+ unit Note
+--- a/campaigns/blackweek.nave
++++ b/campaigns/blackweek.nave
+@@ -19,11 +19,12 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Bool
+     if find.ProductOf(data, line.product).category != "office"
+         => false
+     end
+-    => pricing.LineTotal(line, customer) >= 2000 and customer.group != "private"
++    => pricing.LineTotal(line, customer, day) >= 2000 and customer.group != "private"
+ end
+ 
+ unit Won
+@@ -33,8 +34,8 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var won = 0
+     for line in order.lines
+-        if Counts(data, line, customer)
+-            set won = won + pricing.LineTotal(line, customer)
++        if Counts(data, line, customer, order.day)
++            set won = won + pricing.LineTotal(line, customer, order.day)
+         end
+     end
+     => won
+--- a/campaigns/clearance.nave
++++ b/campaigns/clearance.nave
+@@ -19,11 +19,12 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Bool
+     if find.ProductOf(data, line.product).category != "tools"
+         => false
+     end
+-    => pricing.LineTotal(line, customer) >= 2500 and customer.group != "public"
++    => pricing.LineTotal(line, customer, day) >= 2500 and customer.group != "public"
+ end
+ 
+ unit Won
+@@ -33,8 +34,8 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var won = 0
+     for line in order.lines
+-        if Counts(data, line, customer)
+-            set won = won + pricing.LineTotal(line, customer)
++        if Counts(data, line, customer, order.day)
++            set won = won + pricing.LineTotal(line, customer, order.day)
+         end
+     end
+     => won
+--- a/campaigns/harvest.nave
++++ b/campaigns/harvest.nave
+@@ -19,11 +19,12 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Bool
+     if find.ProductOf(data, line.product).category != "toys"
+         => false
+     end
+-    => pricing.LineTotal(line, customer) >= 1000 and customer.group != "public"
++    => pricing.LineTotal(line, customer, day) >= 1000 and customer.group != "public"
+ end
+ 
+ unit Won
+@@ -33,8 +34,8 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var won = 0
+     for line in order.lines
+-        if Counts(data, line, customer)
+-            set won = won + pricing.LineTotal(line, customer)
++        if Counts(data, line, customer, order.day)
++            set won = won + pricing.LineTotal(line, customer, order.day)
+         end
+     end
+     => won
+--- a/campaigns/jubilee.nave
++++ b/campaigns/jubilee.nave
+@@ -19,11 +19,12 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Bool
+     if find.ProductOf(data, line.product).category != "garden"
+         => false
+     end
+-    => pricing.LineTotal(line, customer) >= 1500 and customer.group != "trade"
++    => pricing.LineTotal(line, customer, day) >= 1500 and customer.group != "trade"
+ end
+ 
+ unit Won
+@@ -33,8 +34,8 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var won = 0
+     for line in order.lines
+-        if Counts(data, line, customer)
+-            set won = won + pricing.LineTotal(line, customer)
++        if Counts(data, line, customer, order.day)
++            set won = won + pricing.LineTotal(line, customer, order.day)
+         end
+     end
+     => won
+--- a/campaigns/newsletter.nave
++++ b/campaigns/newsletter.nave
+@@ -20,8 +20,9 @@
+     line: model.Line
+     customer: model.Customer
+     cut: Int
++    day: Int
+     out Int
+-    => pricing.LineTotal(Changed(line, cut), customer) - pricing.LineTotal(line, customer)
++    => pricing.LineTotal(Changed(line, cut), customer, day) - pricing.LineTotal(line, customer, day)
+ end
+ 
+ unit GainOf
+@@ -29,12 +30,13 @@
+     lines: List[model.Line]
+     buyer: Int
+     cut: Int
++    day: Int
+     out Int
+     let customer = find.CustomerOf(data, buyer)
+     var gain = 0
+     for line in lines
+         if find.ProductOf(data, line.product).category == "garden"
+-            set gain = gain + Gain(line, customer, cut)
++            set gain = gain + Gain(line, customer, cut, day)
+         end
+     end
+     => gain
+@@ -52,7 +54,7 @@
+     var orders = 0
+     for order in data.orders
+         if selection.Sold(order) and dates.Between(order.day, first, last)
+-            let own = GainOf(data, order.lines, order.customer, cut)
++            let own = GainOf(data, order.lines, order.customer, cut, order.day)
+             if own != 0
+                 set orders = orders + 1
+                 set rows = append(rows, layout.Row("Order " + toText(order.id), layout.Money(own)))
+--- a/campaigns/opening.nave
++++ b/campaigns/opening.nave
+@@ -20,8 +20,9 @@
+     line: model.Line
+     customer: model.Customer
+     cut: Int
++    day: Int
+     out Int
+-    => pricing.LineTotal(Changed(line, cut), customer) - pricing.LineTotal(line, customer)
++    => pricing.LineTotal(Changed(line, cut), customer, day) - pricing.LineTotal(line, customer, day)
+ end
+ 
+ unit GainOf
+@@ -29,12 +30,13 @@
+     lines: List[model.Line]
+     buyer: Int
+     cut: Int
++    day: Int
+     out Int
+     let customer = find.CustomerOf(data, buyer)
+     var gain = 0
+     for line in lines
+         if find.ProductOf(data, line.product).category == "toys"
+-            set gain = gain + Gain(line, customer, cut)
++            set gain = gain + Gain(line, customer, cut, day)
+         end
+     end
+     => gain
+@@ -52,7 +54,7 @@
+     var orders = 0
+     for order in data.orders
+         if selection.Sold(order) and dates.Between(order.day, first, last)
+-            let own = GainOf(data, order.lines, order.customer, cut)
++            let own = GainOf(data, order.lines, order.customer, cut, order.day)
+             if own != 0
+                 set orders = orders + 1
+                 set rows = append(rows, layout.Row("Order " + toText(order.id), layout.Money(own)))
+--- a/campaigns/schoolstart.nave
++++ b/campaigns/schoolstart.nave
+@@ -20,8 +20,9 @@
+     line: model.Line
+     customer: model.Customer
+     cut: Int
++    day: Int
+     out Int
+-    => pricing.LineTotal(Changed(line, cut), customer) - pricing.LineTotal(line, customer)
++    => pricing.LineTotal(Changed(line, cut), customer, day) - pricing.LineTotal(line, customer, day)
+ end
+ 
+ unit GainOf
+@@ -29,12 +30,13 @@
+     lines: List[model.Line]
+     buyer: Int
+     cut: Int
++    day: Int
+     out Int
+     let customer = find.CustomerOf(data, buyer)
+     var gain = 0
+     for line in lines
+         if find.ProductOf(data, line.product).category == "kitchen"
+-            set gain = gain + Gain(line, customer, cut)
++            set gain = gain + Gain(line, customer, cut, day)
+         end
+     end
+     => gain
+@@ -52,7 +54,7 @@
+     var orders = 0
+     for order in data.orders
+         if selection.Sold(order) and dates.Between(order.day, first, last)
+-            let own = GainOf(data, order.lines, order.customer, cut)
++            let own = GainOf(data, order.lines, order.customer, cut, order.day)
+             if own != 0
+                 set orders = orders + 1
+                 set rows = append(rows, layout.Row("Order " + toText(order.id), layout.Money(own)))
+--- a/campaigns/spring.nave
++++ b/campaigns/spring.nave
+@@ -19,11 +19,12 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Bool
+     if find.ProductOf(data, line.product).category != "kitchen"
+         => false
+     end
+-    => pricing.LineTotal(line, customer) >= 500 and customer.group != "private"
++    => pricing.LineTotal(line, customer, day) >= 500 and customer.group != "private"
+ end
+ 
+ unit Won
+@@ -33,8 +34,8 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var won = 0
+     for line in order.lines
+-        if Counts(data, line, customer)
+-            set won = won + pricing.LineTotal(line, customer)
++        if Counts(data, line, customer, order.day)
++            set won = won + pricing.LineTotal(line, customer, order.day)
+         end
+     end
+     => won
+--- a/campaigns/summer.nave
++++ b/campaigns/summer.nave
+@@ -20,8 +20,9 @@
+     line: model.Line
+     customer: model.Customer
+     cut: Int
++    day: Int
+     out Int
+-    => pricing.LineTotal(Changed(line, cut), customer) - pricing.LineTotal(line, customer)
++    => pricing.LineTotal(Changed(line, cut), customer, day) - pricing.LineTotal(line, customer, day)
+ end
+ 
+ unit GainOf
+@@ -29,12 +30,13 @@
+     lines: List[model.Line]
+     buyer: Int
+     cut: Int
++    day: Int
+     out Int
+     let customer = find.CustomerOf(data, buyer)
+     var gain = 0
+     for line in lines
+         if find.ProductOf(data, line.product).category == "office"
+-            set gain = gain + Gain(line, customer, cut)
++            set gain = gain + Gain(line, customer, cut, day)
+         end
+     end
+     => gain
+@@ -52,7 +54,7 @@
+     var orders = 0
+     for order in data.orders
+         if selection.Sold(order) and dates.Between(order.day, first, last)
+-            let own = GainOf(data, order.lines, order.customer, cut)
++            let own = GainOf(data, order.lines, order.customer, cut, order.day)
+             if own != 0
+                 set orders = orders + 1
+                 set rows = append(rows, layout.Row("Order " + toText(order.id), layout.Money(own)))
+--- a/campaigns/winter.nave
++++ b/campaigns/winter.nave
+@@ -20,8 +20,9 @@
+     line: model.Line
+     customer: model.Customer
+     cut: Int
++    day: Int
+     out Int
+-    => pricing.LineTotal(Changed(line, cut), customer) - pricing.LineTotal(line, customer)
++    => pricing.LineTotal(Changed(line, cut), customer, day) - pricing.LineTotal(line, customer, day)
+ end
+ 
+ unit GainOf
+@@ -29,12 +30,13 @@
+     lines: List[model.Line]
+     buyer: Int
+     cut: Int
++    day: Int
+     out Int
+     let customer = find.CustomerOf(data, buyer)
+     var gain = 0
+     for line in lines
+         if find.ProductOf(data, line.product).category == "tools"
+-            set gain = gain + Gain(line, customer, cut)
++            set gain = gain + Gain(line, customer, cut, day)
+         end
+     end
+     => gain
+@@ -52,7 +54,7 @@
+     var orders = 0
+     for order in data.orders
+         if selection.Sold(order) and dates.Between(order.day, first, last)
+-            let own = GainOf(data, order.lines, order.customer, cut)
++            let own = GainOf(data, order.lines, order.customer, cut, order.day)
+             if own != 0
+                 set orders = orders + 1
+                 set rows = append(rows, layout.Row("Order " + toText(order.id), layout.Money(own)))
+--- a/carriers/alpina.nave
++++ b/carriers/alpina.nave
+@@ -2,6 +2,7 @@
+ import "../core/layout.nave" as layout
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
++import "../core/selection.nave" as selection
+ 
+ # Costs of parcels sent with Alpina, which charges by zone. The argument is a country, or empty for all.
+ 
+@@ -53,7 +54,7 @@
+         var parcels = 0
+         for order in data.orders
+             let country = find.CustomerOf(data, order.customer).country
+-            if order.carrier == "alpina" and order.status == "sent" and Zone(country) == zone
++            if order.carrier == "alpina" and selection.Shipped(order) and Zone(country) == zone
+                 if argument == "" or argument == country
+                     set parcels = parcels + ParcelsOf(data, order)
+                 end
+--- a/carriers/blueline.nave
++++ b/carriers/blueline.nave
+@@ -2,6 +2,7 @@
+ import "../core/layout.nave" as layout
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
++import "../core/selection.nave" as selection
+ 
+ # Costs of parcels sent with Blueline, which charges by zone. The argument is a country, or empty for all.
+ 
+@@ -53,7 +54,7 @@
+         var parcels = 0
+         for order in data.orders
+             let country = find.CustomerOf(data, order.customer).country
+-            if order.carrier == "blueline" and order.status == "sent" and Zone(country) == zone
++            if order.carrier == "blueline" and selection.Shipped(order) and Zone(country) == zone
+                 if argument == "" or argument == country
+                     set parcels = parcels + ParcelsOf(data, order)
+                 end
+--- a/carriers/donau.nave
++++ b/carriers/donau.nave
+@@ -2,6 +2,7 @@
+ import "../core/layout.nave" as layout
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
++import "../core/selection.nave" as selection
+ 
+ # Costs of parcels sent with Donau, which charges by zone. The argument is a country, or empty for all.
+ 
+@@ -53,7 +54,7 @@
+         var parcels = 0
+         for order in data.orders
+             let country = find.CustomerOf(data, order.customer).country
+-            if order.carrier == "donau" and order.status == "sent" and Zone(country) == zone
++            if order.carrier == "donau" and selection.Shipped(order) and Zone(country) == zone
+                 if argument == "" or argument == country
+                     set parcels = parcels + ParcelsOf(data, order)
+                 end
+--- a/carriers/nordpost.nave
++++ b/carriers/nordpost.nave
+@@ -30,7 +30,7 @@
+     => 1090 + numbers.Packs(weight - 10000, 1000) * 35
+ end
+ 
+-# Surcharges for other countries.
++# Surcharges for other countries. Parcels above 20 kg, box included, cost 450 more abroad.
+ unit Surcharge
+     country: Text
+     weight: Int
+@@ -40,6 +40,9 @@
+     else if country == "Germany"
+         => 250
+     end
++    if weight > 20000
++        => 700 + 450
++    end
+     => 700
+ end
+ 
+--- a/carriers/pelikan.nave
++++ b/carriers/pelikan.nave
+@@ -2,6 +2,7 @@
+ import "../core/layout.nave" as layout
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
++import "../core/selection.nave" as selection
+ 
+ # Costs of parcels sent with Pelikan, which charges by zone. The argument is a country, or empty for all.
+ 
+@@ -53,7 +54,7 @@
+         var parcels = 0
+         for order in data.orders
+             let country = find.CustomerOf(data, order.customer).country
+-            if order.carrier == "pelikan" and order.status == "sent" and Zone(country) == zone
++            if order.carrier == "pelikan" and selection.Shipped(order) and Zone(country) == zone
+                 if argument == "" or argument == country
+                     set parcels = parcels + ParcelsOf(data, order)
+                 end
+--- a/carriers/tandem.nave
++++ b/carriers/tandem.nave
+@@ -2,6 +2,7 @@
+ import "../core/layout.nave" as layout
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
++import "../core/selection.nave" as selection
+ 
+ # Costs of parcels sent with Tandem, which charges by zone. The argument is a country, or empty for all.
+ 
+@@ -53,7 +54,7 @@
+         var parcels = 0
+         for order in data.orders
+             let country = find.CustomerOf(data, order.customer).country
+-            if order.carrier == "tandem" and order.status == "sent" and Zone(country) == zone
++            if order.carrier == "tandem" and selection.Shipped(order) and Zone(country) == zone
+                 if argument == "" or argument == country
+                     set parcels = parcels + ParcelsOf(data, order)
+                 end
+--- a/categories/garden_commission.nave
++++ b/categories/garden_commission.nave
+@@ -12,8 +12,9 @@
+ unit Commission
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Int
+-    let amount = pricing.LineTotal(line, customer)
++    let amount = pricing.LineTotal(line, customer, day)
+     if line.count >= 5
+         => amount * 7 / 100
+     end
+@@ -37,10 +38,11 @@
+ unit Commissions
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Int
+     var sum = 0
+     for line in lines
+-        set sum = sum + Commission(line, customer)
++        set sum = sum + Commission(line, customer, day)
+     end
+     => sum
+ end
+@@ -59,10 +61,10 @@
+             let customer = find.CustomerOf(data, order.customer)
+             let lines = Matching(data, order)
+             for line in lines
+-                set sales = sales + pricing.LineTotal(line, customer)
++                set sales = sales + pricing.LineTotal(line, customer, order.day)
+             end
+             set count = count + size(lines)
+-            set commission = commission + Commissions(lines, customer)
++            set commission = commission + Commissions(lines, customer, order.day)
+         end
+     end
+     set rows = append(rows, layout.Row("Lines", toText(count)))
+--- a/categories/garden_private.nave
++++ b/categories/garden_private.nave
+@@ -19,7 +19,7 @@
+         if selection.Sold(order) and customer.group == "private"
+             for line in order.lines
+                 if line.product == product.id
+-                    set earned = earned + pricing.LineTotal(line, customer)
++                    set earned = earned + pricing.LineTotal(line, customer, order.day)
+                 end
+             end
+         end
+--- a/categories/kitchen_commission.nave
++++ b/categories/kitchen_commission.nave
+@@ -12,8 +12,9 @@
+ unit Commission
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Int
+-    let amount = pricing.LineTotal(line, customer)
++    let amount = pricing.LineTotal(line, customer, day)
+     if line.count >= 4
+         => amount * 8 / 100
+     end
+@@ -37,10 +38,11 @@
+ unit Commissions
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Int
+     var sum = 0
+     for line in lines
+-        set sum = sum + Commission(line, customer)
++        set sum = sum + Commission(line, customer, day)
+     end
+     => sum
+ end
+@@ -59,10 +61,10 @@
+             let customer = find.CustomerOf(data, order.customer)
+             let lines = Matching(data, order)
+             for line in lines
+-                set sales = sales + pricing.LineTotal(line, customer)
++                set sales = sales + pricing.LineTotal(line, customer, order.day)
+             end
+             set count = count + size(lines)
+-            set commission = commission + Commissions(lines, customer)
++            set commission = commission + Commissions(lines, customer, order.day)
+         end
+     end
+     set rows = append(rows, layout.Row("Lines", toText(count)))
+--- a/categories/kitchen_trade.nave
++++ b/categories/kitchen_trade.nave
+@@ -19,7 +19,7 @@
+         if selection.Sold(order) and customer.group == "trade"
+             for line in order.lines
+                 if line.product == product.id
+-                    set earned = earned + pricing.LineTotal(line, customer)
++                    set earned = earned + pricing.LineTotal(line, customer, order.day)
+                 end
+             end
+         end
+--- a/categories/office_commission.nave
++++ b/categories/office_commission.nave
+@@ -12,8 +12,9 @@
+ unit Commission
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Int
+-    let amount = pricing.LineTotal(line, customer)
++    let amount = pricing.LineTotal(line, customer, day)
+     if line.count >= 7
+         => amount * 9 / 100
+     end
+@@ -37,10 +38,11 @@
+ unit Commissions
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Int
+     var sum = 0
+     for line in lines
+-        set sum = sum + Commission(line, customer)
++        set sum = sum + Commission(line, customer, day)
+     end
+     => sum
+ end
+@@ -59,10 +61,10 @@
+             let customer = find.CustomerOf(data, order.customer)
+             let lines = Matching(data, order)
+             for line in lines
+-                set sales = sales + pricing.LineTotal(line, customer)
++                set sales = sales + pricing.LineTotal(line, customer, order.day)
+             end
+             set count = count + size(lines)
+-            set commission = commission + Commissions(lines, customer)
++            set commission = commission + Commissions(lines, customer, order.day)
+         end
+     end
+     set rows = append(rows, layout.Row("Lines", toText(count)))
+--- a/categories/office_trade.nave
++++ b/categories/office_trade.nave
+@@ -19,7 +19,7 @@
+         if selection.Sold(order) and customer.group == "trade"
+             for line in order.lines
+                 if line.product == product.id
+-                    set earned = earned + pricing.LineTotal(line, customer)
++                    set earned = earned + pricing.LineTotal(line, customer, order.day)
+                 end
+             end
+         end
+--- a/categories/tools_commission.nave
++++ b/categories/tools_commission.nave
+@@ -12,8 +12,9 @@
+ unit Commission
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Int
+-    let amount = pricing.LineTotal(line, customer)
++    let amount = pricing.LineTotal(line, customer, day)
+     if line.count >= 9
+         => amount * 6 / 100
+     end
+@@ -37,10 +38,11 @@
+ unit Commissions
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Int
+     var sum = 0
+     for line in lines
+-        set sum = sum + Commission(line, customer)
++        set sum = sum + Commission(line, customer, day)
+     end
+     => sum
+ end
+@@ -59,10 +61,10 @@
+             let customer = find.CustomerOf(data, order.customer)
+             let lines = Matching(data, order)
+             for line in lines
+-                set sales = sales + pricing.LineTotal(line, customer)
++                set sales = sales + pricing.LineTotal(line, customer, order.day)
+             end
+             set count = count + size(lines)
+-            set commission = commission + Commissions(lines, customer)
++            set commission = commission + Commissions(lines, customer, order.day)
+         end
+     end
+     set rows = append(rows, layout.Row("Lines", toText(count)))
+--- a/categories/tools_private.nave
++++ b/categories/tools_private.nave
+@@ -19,7 +19,7 @@
+         if selection.Sold(order) and customer.group == "private"
+             for line in order.lines
+                 if line.product == product.id
+-                    set earned = earned + pricing.LineTotal(line, customer)
++                    set earned = earned + pricing.LineTotal(line, customer, order.day)
+                 end
+             end
+         end
+--- a/categories/tools_public.nave
++++ b/categories/tools_public.nave
+@@ -19,7 +19,7 @@
+         if selection.Sold(order) and customer.group == "public"
+             for line in order.lines
+                 if line.product == product.id
+-                    set earned = earned + pricing.LineTotal(line, customer)
++                    set earned = earned + pricing.LineTotal(line, customer, order.day)
+                 end
+             end
+         end
+--- a/categories/toys_commission.nave
++++ b/categories/toys_commission.nave
+@@ -12,8 +12,9 @@
+ unit Commission
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Int
+-    let amount = pricing.LineTotal(line, customer)
++    let amount = pricing.LineTotal(line, customer, day)
+     if line.count >= 6
+         => amount * 10 / 100
+     end
+@@ -37,10 +38,11 @@
+ unit Commissions
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Int
+     var sum = 0
+     for line in lines
+-        set sum = sum + Commission(line, customer)
++        set sum = sum + Commission(line, customer, day)
+     end
+     => sum
+ end
+@@ -59,10 +61,10 @@
+             let customer = find.CustomerOf(data, order.customer)
+             let lines = Matching(data, order)
+             for line in lines
+-                set sales = sales + pricing.LineTotal(line, customer)
++                set sales = sales + pricing.LineTotal(line, customer, order.day)
+             end
+             set count = count + size(lines)
+-            set commission = commission + Commissions(lines, customer)
++            set commission = commission + Commissions(lines, customer, order.day)
+         end
+     end
+     set rows = append(rows, layout.Row("Lines", toText(count)))
+--- a/categories/toys_public.nave
++++ b/categories/toys_public.nave
+@@ -19,7 +19,7 @@
+         if selection.Sold(order) and customer.group == "public"
+             for line in order.lines
+                 if line.product == product.id
+-                    set earned = earned + pricing.LineTotal(line, customer)
++                    set earned = earned + pricing.LineTotal(line, customer, order.day)
+                 end
+             end
+         end
+--- a/core/find.nave
++++ b/core/find.nave
+@@ -10,7 +10,7 @@
+             => customer
+         end
+     end
+-    => model.Customer(0, "unknown", "private", "", "", 0, 0)
++    => model.Customer(0, "unknown", "private", "", "", 0, 0, -1)
+ end
+ 
+ # The product with this id, or one named unknown.
+--- a/core/load.nave
++++ b/core/load.nave
+@@ -1,5 +1,7 @@
++import "../std/core.nave" as core
+ import "../std/fs.nave" as fs
+ import "../std/json.nave" as json
++import "../std/time.nave" as time
+ import "dates.nave" as dates
+ import "model.nave" as model
+ 
+@@ -39,6 +41,34 @@
+     error: Text
+ end
+ 
++# The int at a path, or the fallback when the path is missing. A present value must be an int.
++unit OptionalInt
++    document: json.Document
++    path: Text
++    fallback: Int
++    out core.ResultInt
++    if not json.Find(document, path).present
++        => core.OkInt(fallback)
++    end
++    => json.IntAt(document, path)
++end
++
++# The day of a text such as "2026-06-30" at a path, or -1 when the path is missing.
++unit OptionalDay
++    document: json.Document
++    path: Text
++    out core.ResultInt
++    if not json.Find(document, path).present
++        => core.OkInt(-1)
++    end
++    let text = try json.TextAt(document, path)
++    let moment = time.ParseMoment(text)
++    if not moment.ok
++        => core.ErrInt(path + " is not a date")
++    end
++    => core.OkInt(moment.value / 86400000)
++end
++
+ # The paths of the items of a list in the document, such as orders.0. and orders.1.
+ unit Paths
+     document: json.Document
+@@ -66,7 +96,8 @@
+         let city = try json.TextAt(document, at + "city")
+         let discount = try json.IntAt(document, at + "discount")
+         let credit = try json.IntAt(document, at + "credit")
+-        set customers = append(customers, model.Customer(id, name, group, country, city, discount, credit))
++        let until = try OptionalDay(document, at + "discount_until")
++        set customers = append(customers, model.Customer(id, name, group, country, city, discount, credit, until))
+     end
+     => customers
+ end
+@@ -96,7 +127,8 @@
+         let place = try json.TextAt(document, at + "place")
+         let count = try json.IntAt(document, at + "count")
+         let minimum = try json.IntAt(document, at + "minimum")
+-        set stocks = append(stocks, model.Stock(product, place, count, minimum))
++        let reserved = try OptionalInt(document, at + "reserved", 0)
++        set stocks = append(stocks, model.Stock(product, place, count, minimum, reserved))
+     end
+     => stocks
+ end
+--- a/core/model.nave
++++ b/core/model.nave
+@@ -8,6 +8,7 @@
+     city: Text
+     discount: Int  # percent
+     credit: Int
++    discount_until: Int  # last day of the discount, or -1 when it never ends
+ end
+ 
+ export record Product
+@@ -24,6 +25,7 @@
+     place: Text
+     count: Int
+     minimum: Int
++    reserved: Int  # pieces promised to someone, not available
+ end
+ 
+ # price is the price of one piece when the order was made.
+@@ -37,7 +39,7 @@
+     id: Int
+     customer: Int
+     day: Int
+-    status: Text  # open, sent or cancelled
++    status: Text  # open, sent, returned or cancelled
+     carrier: Text
+     paid: Int
+     lines: List[Line]
+--- a/core/pricing.nave
++++ b/core/pricing.nave
+@@ -1,12 +1,18 @@
+ import "model.nave" as model
+ 
+-# What a customer pays for a line, after the discount of the customer.
++# What a customer pays for a line bought on day, after the discount of the customer. The discount
++# ends after its last day.
+ export unit LineTotal
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Int
+     let gross = line.count * line.price
+-    => gross - gross * customer.discount / 100
++    var percent = customer.discount
++    if customer.discount_until >= 0 and day > customer.discount_until
++        set percent = 0
++    end
++    => gross - gross * percent / 100
+ end
+ 
+ # What a customer pays for an order.
+@@ -16,7 +22,7 @@
+     out Int
+     var total = 0
+     for line in order.lines
+-        set total = total + LineTotal(line, customer)
++        set total = total + LineTotal(line, customer, order.day)
+     end
+     => total
+ end
+--- a/core/selection.nave
++++ b/core/selection.nave
+@@ -1,15 +1,15 @@
+ import "model.nave" as model
+ 
+-# Orders that count as sales.
++# Orders that count as sales. Cancelled and returned orders do not.
+ export unit Sold
+     order: model.Order
+     out Bool
+-    => order.status != "cancelled"
++    => order.status != "cancelled" and order.status != "returned"
+ end
+ 
+-# Orders that left the warehouse.
++# Orders that left the warehouse and must be paid to the carrier. Returned ones were sent too.
+ export unit Shipped
+     order: model.Order
+     out Bool
+-    => order.status == "sent"
++    => order.status == "sent" or order.status == "returned"
+ end
+--- a/main.nave
++++ b/main.nave
+@@ -10,6 +10,7 @@
+ import "sales/index.nave" as sales
+ import "segments/index.nave" as segments
+ import "suppliers/index.nave" as suppliers
++import "top/index.nave" as top
+ 
+ # nave run main.nave DATA COMMAND ARGUMENT
+ unit Main
+@@ -39,6 +40,8 @@
+         => audits.Run(data, command, argument)
+     else if text.StartsWith(command, "exports-")
+         => exports.Run(data, command, argument)
++    else if text.StartsWith(command, "top-")
++        => top.Run(data, command, argument)
+     end
+     => "unknown command " + command
+ end
+--- a/places/bregenz.nave
++++ b/places/bregenz.nave
+@@ -34,7 +34,7 @@
+ unit Low
+     stock: model.Stock
+     out Bool
+-    => stock.count < stock.minimum
++    => stock.count - stock.reserved < stock.minimum
+ end
+ 
+ # Shelves hold 325000 grams.
+--- a/places/graz.nave
++++ b/places/graz.nave
+@@ -34,7 +34,7 @@
+ unit Low
+     stock: model.Stock
+     out Bool
+-    => stock.count < stock.minimum
++    => stock.count - stock.reserved < stock.minimum
+ end
+ 
+ # Shelves hold 175000 grams.
+--- a/places/linz.nave
++++ b/places/linz.nave
+@@ -34,7 +34,7 @@
+ unit Low
+     stock: model.Stock
+     out Bool
+-    => stock.count < stock.minimum
++    => stock.count - stock.reserved < stock.minimum
+ end
+ 
+ # Shelves hold 200000 grams.
+--- a/places/salzburg.nave
++++ b/places/salzburg.nave
+@@ -34,7 +34,7 @@
+ unit Low
+     stock: model.Stock
+     out Bool
+-    => stock.count < stock.minimum
++    => stock.count - stock.reserved < stock.minimum
+ end
+ 
+ # Shelves hold 225000 grams.
+--- a/places/steyr.nave
++++ b/places/steyr.nave
+@@ -34,7 +34,7 @@
+ unit Low
+     stock: model.Stock
+     out Bool
+-    => stock.count < stock.minimum
++    => stock.count - stock.reserved < stock.minimum
+ end
+ 
+ # Shelves hold 275000 grams.
+--- a/places/vienna.nave
++++ b/places/vienna.nave
+@@ -34,7 +34,7 @@
+ unit Low
+     stock: model.Stock
+     out Bool
+-    => stock.count < stock.minimum
++    => stock.count - stock.reserved < stock.minimum
+ end
+ 
+ # Shelves hold 150000 grams.
+--- a/places/villach.nave
++++ b/places/villach.nave
+@@ -34,7 +34,7 @@
+ unit Low
+     stock: model.Stock
+     out Bool
+-    => stock.count < stock.minimum
++    => stock.count - stock.reserved < stock.minimum
+ end
+ 
+ # Shelves hold 300000 grams.
+--- a/places/wels.nave
++++ b/places/wels.nave
+@@ -34,7 +34,7 @@
+ unit Low
+     stock: model.Stock
+     out Bool
+-    => stock.count < stock.minimum
++    => stock.count - stock.reserved < stock.minimum
+ end
+ 
+ # Shelves hold 250000 grams.
+--- a/sales/austria.nave
++++ b/sales/austria.nave
+@@ -21,7 +21,7 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var net = 0
+     for line in order.lines
+-        set net = net + pricing.LineTotal(line, customer)
++        set net = net + pricing.LineTotal(line, customer, order.day)
+     end
+     => net
+ end
+--- a/sales/belgium.nave
++++ b/sales/belgium.nave
+@@ -4,12 +4,14 @@
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
+ import "../core/pricing.nave" as pricing
++import "../core/selection.nave" as selection
+ 
+ # Sales to customers in Belgium by product category. The argument is the first day to include, or empty.
+ 
+ record Sale
+     line: model.Line
+     buyer: model.Customer
++    day: Int
+ end
+ 
+ # All lines sold to this country since a day.
+@@ -20,9 +22,9 @@
+     var sales = List[Sale]()
+     for order in data.orders
+         let buyer = find.CustomerOf(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Belgium" and order.day >= first
++        if selection.Sold(order) and buyer.country == "Belgium" and order.day >= first
+             for line in order.lines
+-                set sales = append(sales, Sale(line, buyer))
++                set sales = append(sales, Sale(line, buyer, order.day))
+             end
+         end
+     end
+@@ -37,7 +39,7 @@
+     var amount = 0
+     for sale in sales
+         if find.ProductOf(data, sale.line.product).category == category
+-            set amount = amount + pricing.LineTotal(sale.line, sale.buyer)
++            set amount = amount + pricing.LineTotal(sale.line, sale.buyer, sale.day)
+         end
+     end
+     => amount
+--- a/sales/croatia.nave
++++ b/sales/croatia.nave
+@@ -4,12 +4,14 @@
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
+ import "../core/pricing.nave" as pricing
++import "../core/selection.nave" as selection
+ 
+ # Sales to customers in Croatia by product category. The argument is the first day to include, or empty.
+ 
+ record Sale
+     line: model.Line
+     buyer: model.Customer
++    day: Int
+ end
+ 
+ # All lines sold to this country since a day.
+@@ -20,9 +22,9 @@
+     var sales = List[Sale]()
+     for order in data.orders
+         let buyer = find.CustomerOf(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Croatia" and order.day >= first
++        if selection.Sold(order) and buyer.country == "Croatia" and order.day >= first
+             for line in order.lines
+-                set sales = append(sales, Sale(line, buyer))
++                set sales = append(sales, Sale(line, buyer, order.day))
+             end
+         end
+     end
+@@ -37,7 +39,7 @@
+     var amount = 0
+     for sale in sales
+         if find.ProductOf(data, sale.line.product).category == category
+-            set amount = amount + pricing.LineTotal(sale.line, sale.buyer)
++            set amount = amount + pricing.LineTotal(sale.line, sale.buyer, sale.day)
+         end
+     end
+     => amount
+--- a/sales/denmark.nave
++++ b/sales/denmark.nave
+@@ -21,7 +21,7 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var net = 0
+     for line in order.lines
+-        set net = net + pricing.LineTotal(line, customer)
++        set net = net + pricing.LineTotal(line, customer, order.day)
+     end
+     => net
+ end
+--- a/sales/finland.nave
++++ b/sales/finland.nave
+@@ -21,7 +21,7 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var net = 0
+     for line in order.lines
+-        set net = net + pricing.LineTotal(line, customer)
++        set net = net + pricing.LineTotal(line, customer, order.day)
+     end
+     => net
+ end
+--- a/sales/france.nave
++++ b/sales/france.nave
+@@ -21,7 +21,7 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var net = 0
+     for line in order.lines
+-        set net = net + pricing.LineTotal(line, customer)
++        set net = net + pricing.LineTotal(line, customer, order.day)
+     end
+     => net
+ end
+--- a/sales/germany.nave
++++ b/sales/germany.nave
+@@ -26,8 +26,9 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Amounts
+-    let net = pricing.LineTotal(line, customer)
++    let net = pricing.LineTotal(line, customer, day)
+     let rate = RateOf(find.ProductOf(data, line.product))
+     => Amounts(net, pricing.TaxOf(net, rate))
+ end
+@@ -36,11 +37,12 @@
+     data: model.Data
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Amounts
+     var net = 0
+     var tax = 0
+     for line in lines
+-        let amounts = LineAmounts(data, line, customer)
++        let amounts = LineAmounts(data, line, customer, day)
+         set net = net + amounts.net
+         set tax = tax + amounts.tax
+     end
+@@ -68,7 +70,7 @@
+             var count = 0
+             for order in data.orders
+                 if order.customer == customer.id and selection.Sold(order)
+-                    let sum = SumOf(data, order.lines, customer)
++                    let sum = SumOf(data, order.lines, customer, order.day)
+                     set own = Amounts(own.net + sum.net, own.tax + sum.tax)
+                     set count = count + 1
+                 end
+--- a/sales/greece.nave
++++ b/sales/greece.nave
+@@ -4,12 +4,14 @@
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
+ import "../core/pricing.nave" as pricing
++import "../core/selection.nave" as selection
+ 
+ # Sales to customers in Greece by product category. The argument is the first day to include, or empty.
+ 
+ record Sale
+     line: model.Line
+     buyer: model.Customer
++    day: Int
+ end
+ 
+ # All lines sold to this country since a day.
+@@ -20,9 +22,9 @@
+     var sales = List[Sale]()
+     for order in data.orders
+         let buyer = find.CustomerOf(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Greece" and order.day >= first
++        if selection.Sold(order) and buyer.country == "Greece" and order.day >= first
+             for line in order.lines
+-                set sales = append(sales, Sale(line, buyer))
++                set sales = append(sales, Sale(line, buyer, order.day))
+             end
+         end
+     end
+@@ -37,7 +39,7 @@
+     var amount = 0
+     for sale in sales
+         if find.ProductOf(data, sale.line.product).category == category
+-            set amount = amount + pricing.LineTotal(sale.line, sale.buyer)
++            set amount = amount + pricing.LineTotal(sale.line, sale.buyer, sale.day)
+         end
+     end
+     => amount
+--- a/sales/hungary.nave
++++ b/sales/hungary.nave
+@@ -26,8 +26,9 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Amounts
+-    let net = pricing.LineTotal(line, customer)
++    let net = pricing.LineTotal(line, customer, day)
+     let rate = RateOf(find.ProductOf(data, line.product))
+     => Amounts(net, pricing.TaxOf(net, rate))
+ end
+@@ -36,11 +37,12 @@
+     data: model.Data
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Amounts
+     var net = 0
+     var tax = 0
+     for line in lines
+-        let amounts = LineAmounts(data, line, customer)
++        let amounts = LineAmounts(data, line, customer, day)
+         set net = net + amounts.net
+         set tax = tax + amounts.tax
+     end
+@@ -68,7 +70,7 @@
+             var count = 0
+             for order in data.orders
+                 if order.customer == customer.id and selection.Sold(order)
+-                    let sum = SumOf(data, order.lines, customer)
++                    let sum = SumOf(data, order.lines, customer, order.day)
+                     set own = Amounts(own.net + sum.net, own.tax + sum.tax)
+                     set count = count + 1
+                 end
+--- a/sales/ireland.nave
++++ b/sales/ireland.nave
+@@ -21,7 +21,7 @@
+     let customer = find.CustomerOf(data, order.customer)
+     var net = 0
+     for line in order.lines
+-        set net = net + pricing.LineTotal(line, customer)
++        set net = net + pricing.LineTotal(line, customer, order.day)
+     end
+     => net
+ end
+--- a/sales/italy.nave
++++ b/sales/italy.nave
+@@ -4,12 +4,14 @@
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
+ import "../core/pricing.nave" as pricing
++import "../core/selection.nave" as selection
+ 
+ # Sales to customers in Italy by product category. The argument is the first day to include, or empty.
+ 
+ record Sale
+     line: model.Line
+     buyer: model.Customer
++    day: Int
+ end
+ 
+ # All lines sold to this country since a day.
+@@ -20,9 +22,9 @@
+     var sales = List[Sale]()
+     for order in data.orders
+         let buyer = find.CustomerOf(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Italy" and order.day >= first
++        if selection.Sold(order) and buyer.country == "Italy" and order.day >= first
+             for line in order.lines
+-                set sales = append(sales, Sale(line, buyer))
++                set sales = append(sales, Sale(line, buyer, order.day))
+             end
+         end
+     end
+@@ -37,7 +39,7 @@
+     var amount = 0
+     for sale in sales
+         if find.ProductOf(data, sale.line.product).category == category
+-            set amount = amount + pricing.LineTotal(sale.line, sale.buyer)
++            set amount = amount + pricing.LineTotal(sale.line, sale.buyer, sale.day)
+         end
+     end
+     => amount
+--- a/sales/norway.nave
++++ b/sales/norway.nave
+@@ -26,8 +26,9 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Amounts
+-    let net = pricing.LineTotal(line, customer)
++    let net = pricing.LineTotal(line, customer, day)
+     let rate = RateOf(find.ProductOf(data, line.product))
+     => Amounts(net, pricing.TaxOf(net, rate))
+ end
+@@ -36,11 +37,12 @@
+     data: model.Data
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Amounts
+     var net = 0
+     var tax = 0
+     for line in lines
+-        let amounts = LineAmounts(data, line, customer)
++        let amounts = LineAmounts(data, line, customer, day)
+         set net = net + amounts.net
+         set tax = tax + amounts.tax
+     end
+@@ -68,7 +70,7 @@
+             var count = 0
+             for order in data.orders
+                 if order.customer == customer.id and selection.Sold(order)
+-                    let sum = SumOf(data, order.lines, customer)
++                    let sum = SumOf(data, order.lines, customer, order.day)
+                     set own = Amounts(own.net + sum.net, own.tax + sum.tax)
+                     set count = count + 1
+                 end
+--- a/sales/poland.nave
++++ b/sales/poland.nave
+@@ -4,12 +4,14 @@
+ import "../core/model.nave" as model
+ import "../core/numbers.nave" as numbers
+ import "../core/pricing.nave" as pricing
++import "../core/selection.nave" as selection
+ 
+ # Sales to customers in Poland by product category. The argument is the first day to include, or empty.
+ 
+ record Sale
+     line: model.Line
+     buyer: model.Customer
++    day: Int
+ end
+ 
+ # All lines sold to this country since a day.
+@@ -20,9 +22,9 @@
+     var sales = List[Sale]()
+     for order in data.orders
+         let buyer = find.CustomerOf(data, order.customer)
+-        if order.status != "cancelled" and buyer.country == "Poland" and order.day >= first
++        if selection.Sold(order) and buyer.country == "Poland" and order.day >= first
+             for line in order.lines
+-                set sales = append(sales, Sale(line, buyer))
++                set sales = append(sales, Sale(line, buyer, order.day))
+             end
+         end
+     end
+@@ -37,7 +39,7 @@
+     var amount = 0
+     for sale in sales
+         if find.ProductOf(data, sale.line.product).category == category
+-            set amount = amount + pricing.LineTotal(sale.line, sale.buyer)
++            set amount = amount + pricing.LineTotal(sale.line, sale.buyer, sale.day)
+         end
+     end
+     => amount
+--- a/sales/portugal.nave
++++ b/sales/portugal.nave
+@@ -26,8 +26,9 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Amounts
+-    let net = pricing.LineTotal(line, customer)
++    let net = pricing.LineTotal(line, customer, day)
+     let rate = RateOf(find.ProductOf(data, line.product))
+     => Amounts(net, pricing.TaxOf(net, rate))
+ end
+@@ -36,11 +37,12 @@
+     data: model.Data
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Amounts
+     var net = 0
+     var tax = 0
+     for line in lines
+-        let amounts = LineAmounts(data, line, customer)
++        let amounts = LineAmounts(data, line, customer, day)
+         set net = net + amounts.net
+         set tax = tax + amounts.tax
+     end
+@@ -68,7 +70,7 @@
+             var count = 0
+             for order in data.orders
+                 if order.customer == customer.id and selection.Sold(order)
+-                    let sum = SumOf(data, order.lines, customer)
++                    let sum = SumOf(data, order.lines, customer, order.day)
+                     set own = Amounts(own.net + sum.net, own.tax + sum.tax)
+                     set count = count + 1
+                 end
+--- a/sales/spain.nave
++++ b/sales/spain.nave
+@@ -26,8 +26,9 @@
+     data: model.Data
+     line: model.Line
+     customer: model.Customer
++    day: Int
+     out Amounts
+-    let net = pricing.LineTotal(line, customer)
++    let net = pricing.LineTotal(line, customer, day)
+     let rate = RateOf(find.ProductOf(data, line.product))
+     => Amounts(net, pricing.TaxOf(net, rate))
+ end
+@@ -36,11 +37,12 @@
+     data: model.Data
+     lines: List[model.Line]
+     customer: model.Customer
++    day: Int
+     out Amounts
+     var net = 0
+     var tax = 0
+     for line in lines
+-        let amounts = LineAmounts(data, line, customer)
++        let amounts = LineAmounts(data, line, customer, day)
+         set net = net + amounts.net
+         set tax = tax + amounts.tax
+     end
+@@ -68,7 +70,7 @@
+             var count = 0
+             for order in data.orders
+                 if order.customer == customer.id and selection.Sold(order)
+-                    let sum = SumOf(data, order.lines, customer)
++                    let sum = SumOf(data, order.lines, customer, order.day)
+                     set own = Amounts(own.net + sum.net, own.tax + sum.tax)
+                     set count = count + 1
+                 end
+--- a/suppliers/adler.nave
++++ b/suppliers/adler.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 2 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 2 - available, pack)
+     if packs < 1
+         => 1 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 7 < stock.minimum * days
++    => (stock.count - stock.reserved) * 7 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/brunner.nave
++++ b/suppliers/brunner.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 3 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 3 - available, pack)
+     if packs < 2
+         => 2 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 8 < stock.minimum * days
++    => (stock.count - stock.reserved) * 8 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/castor.nave
++++ b/suppliers/castor.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 2 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 2 - available, pack)
+     if packs < 3
+         => 3 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 9 < stock.minimum * days
++    => (stock.count - stock.reserved) * 9 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/dorn.nave
++++ b/suppliers/dorn.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 3 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 3 - available, pack)
+     if packs < 1
+         => 1 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 10 < stock.minimum * days
++    => (stock.count - stock.reserved) * 10 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/eiger.nave
++++ b/suppliers/eiger.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 2 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 2 - available, pack)
+     if packs < 2
+         => 2 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 11 < stock.minimum * days
++    => (stock.count - stock.reserved) * 11 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/falk.nave
++++ b/suppliers/falk.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 3 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 3 - available, pack)
+     if packs < 3
+         => 3 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 12 < stock.minimum * days
++    => (stock.count - stock.reserved) * 12 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/gruber.nave
++++ b/suppliers/gruber.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 2 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 2 - available, pack)
+     if packs < 1
+         => 1 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 13 < stock.minimum * days
++    => (stock.count - stock.reserved) * 13 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/hofer.nave
++++ b/suppliers/hofer.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 3 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 3 - available, pack)
+     if packs < 2
+         => 2 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 14 < stock.minimum * days
++    => (stock.count - stock.reserved) * 14 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/iris.nave
++++ b/suppliers/iris.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 2 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 2 - available, pack)
+     if packs < 3
+         => 3 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 15 < stock.minimum * days
++    => (stock.count - stock.reserved) * 15 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/suppliers/jasper.nave
++++ b/suppliers/jasper.nave
+@@ -10,10 +10,11 @@
+     stock: model.Stock
+     pack: Int
+     out Int
+-    if stock.count >= stock.minimum
++    let available = stock.count - stock.reserved
++    if available >= stock.minimum
+         => 0
+     end
+-    let packs = numbers.Packs(stock.minimum * 3 - stock.count, pack)
++    let packs = numbers.Packs(stock.minimum * 3 - available, pack)
+     if packs < 1
+         => 1 * pack
+     end
+@@ -32,7 +33,7 @@
+     stock: model.Stock
+     days: Int
+     out Bool
+-    => stock.count * 16 < stock.minimum * days
++    => (stock.count - stock.reserved) * 16 < stock.minimum * days
+ end
+ 
+ export unit Report
+--- a/top/customers.nave
++++ b/top/customers.nave
+@@ -0,0 +1,56 @@
++import "../core/find.nave" as find
++import "../core/layout.nave" as layout
++import "../core/model.nave" as model
++import "../core/numbers.nave" as numbers
++import "../core/pricing.nave" as pricing
++import "../core/ranking.nave" as ranking
++import "../core/selection.nave" as selection
++
++# The customers with the highest sales. The argument is how many to list, or empty for 5.
++
++# What a customer paid for the orders that count, and whether there is one.
++unit SalesOf
++    data: model.Data
++    customer: model.Customer
++    out ranking.Entry
++    var amount = 0
++    for order in data.orders
++        if order.customer == customer.id and selection.Sold(order)
++            set amount = amount + pricing.OrderTotal(order, customer)
++        end
++    end
++    => ranking.Entry(customer.name, amount)
++end
++
++unit Counts
++    data: model.Data
++    customer: model.Customer
++    out Bool
++    for order in data.orders
++        if order.customer == customer.id and selection.Sold(order)
++            => true
++        end
++    end
++    => false
++end
++
++export unit Report
++    data: model.Data
++    argument: Text
++    out Text
++    let count = numbers.IntOr(argument, 5)
++    var entries = List[ranking.Entry]()
++    for customer in data.customers
++        if Counts(data, customer)
++            set entries = append(entries, SalesOf(data, customer))
++        end
++    end
++    var rows = [layout.Title("Top customers")]
++    var together = 0
++    for entry in ranking.Top(entries, count)
++        set rows = append(rows, layout.Row(entry.name, layout.Money(entry.amount)))
++        set together = together + entry.amount
++    end
++    set rows = append(rows, layout.Row("Together", layout.Money(together)))
++    => layout.Page(rows)
++end
+--- a/top/index.nave
++++ b/top/index.nave
+@@ -0,0 +1,14 @@
++import "customers.nave" as customers
++import "../core/model.nave" as model
++
++# The top commands.
++export unit Run
++    data: model.Data
++    command: Text
++    argument: Text
++    out Text
++    if command == "top-customers"
++        => customers.Report(data, argument)
++    end
++    => "unknown command " + command
++end
