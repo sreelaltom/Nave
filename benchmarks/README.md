@@ -419,7 +419,7 @@ The last task is the weak case. Each change of an older map copies it. When maps
 
 ### Speed of common tasks
 
-`python3 benchmarks/speed.py` compares thirteen small programs in Nave, C and Python 3.14, and checks that all give the same answer. Words choose tasks by title, as in `python3 benchmarks/speed.py maps JSON`. The figures are medians of 11 interleaved runs on one AMD Ryzen 7 5800H, in milliseconds, without the time that an empty program takes. That is 0.6 ms for Nave, 1.0 ms for C and 13 ms for Python. They are in [speed-results.json](speed-results.json).
+`python3 benchmarks/speed.py` compares thirteen small programs in Nave and other languages, and checks that all give the same answer. This section has Nave, C and Python 3.14, and the next one [six languages](#other-languages). Words choose tasks by title, as in `python3 benchmarks/speed.py maps JSON`. The figures are medians of 11 interleaved runs on one AMD Ryzen 7 5800H, in milliseconds, without the time that an empty program takes. That is 0.6 ms for Nave, 1.0 ms for C and 13 ms for Python. They are in [speed-results.json](speed-results.json).
 
 | Task | Nave before | Nave | Nave by C | C | Python | Python / Nave |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -448,6 +448,48 @@ Programs are not larger in proportion: Fibonacci went from 4.8 to 4.9 KB, a smal
 
 These are small programs on one machine, chosen to cover common work. They do not show how an application with files, networks or databases compares.
 
+### Other languages
+
+The same script runs the thirteen tasks in every language that is installed, and checks that the answers agree. These are medians of 5 interleaved runs on the same machine, in milliseconds, without the start of an empty program. The versions are GCC 15.2 with `-O2`, Go 1.26, Rust 1.93 with `opt-level=3`, Java 25 and Python 3.14. The results are in [language-results.json](language-results.json), and the programs in the `speed_` folders.
+
+| Task | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Calls: recursive Fibonacci of 32 | 10 | 3.8 | 3.6 | 3.2 | 9.8 | 5.6 | 8.9 | 253 |
+| Numbers: 10 million steps of a loop | 27 | 27 | 28 | 28 | 29 | 32 | 42 | 1,488 |
+| Decimals: a point moving 5 million steps | 21 | 20 | 20 | 21 | 21 | 20 | 44 | 582 |
+| Primes: test the numbers to 300,000 | 22 | 24 | 23 | 23 | 24 | 21 | 30 | 598 |
+| Lists: multiply two 160 by 160 matrices | 8.9 | 7.5 | 2.6 | 2.9 | 7.1 | 4.4 | 43 | 198 |
+| Records: make and add up 1 million | 22 | 14 | 16 | 31 | 60 | 17 | 74 | 589 |
+| Sorting: 300,000 numbers | 7.1 | 6.4 | 37 | 21 | 27 | 9.6 | 122 | 130 |
+| Text: make, join and split 1 million words | 48 | 45 | 127 | 146 | 129 | 117 | 222 | 249 |
+| Maps: count 1 million words | 87 | 74 | 101 | 92 | 110 | 117 | 153 | 406 |
+| Maps: fill and read 1 million numbers | 48 | 37 | 168 | 80 | 227 | 172 | 161 | 221 |
+| JSON: write 200,000 records | 46 | 41 | 76 | – | 105 | – | – | 248 |
+| JSON: read 50,000 records | 26 | 24 | 43 | – | 73 | – | – | 167 |
+| While: halve or triple, up to 300,000 | 78 | 38 | 37 | 36 | 58 | 31 | 68 | 2,222 |
+
+C++, Rust and Java have no JSON in their standard libraries, so those fields are empty.
+
+| Milliseconds | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Start of an empty program | 0.6 | 0.9 | 0.8 | 1.5 | 1.9 | 1.0 | 20 | 12 |
+| Build of an empty program | 2.2 | 346 | 37 | 269 | 132 | 185 | 412 | – |
+| Build of a task, median | 3.8 | 941 | 55 | 364 | 140 | 222 | 446 | – |
+
+| Eleven tasks without JSON | Nave | Nave by C | C | C++ | Go | Rust | Java | Python |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Run time in all, ms | 381 | 296 | 566 | 483 | 700 | 545 | 967 | 6,936 |
+| Source in all, bytes | 4,365 | same | 6,508 | 4,550 | 3,088 | 3,315 | 4,578 | 2,632 |
+
+- On numbers, decimals and primes, all compiled languages but Java take about the same time. Nave is ahead of all six others on sorting, texts, maps and JSON, for which its runtime is tuned. The others use their usual library types, and a faster map or sort exists for most of them.
+- Nave is slower on calls, matrices and the `while` task: 2.5 to 3.4 times as slow as the fastest. Go and Java are also faster on the last of them, Java is not on matrices, and both are about equal on calls.
+- Nave builds a task in 4 ms, compared with 55 ms for C and 140 to 450 ms for the others. Each program was changed before its build, so that no language could reuse one.
+- Java's times include the time that it needs to compile the busy parts while they run. A program that runs for longer would show Java in a better light.
+- Nave does not have the shortest source. Python needs 40 percent fewer bytes, Go 29 percent and Rust 24 percent. C++ and Java need about as many, and C half as many again, because it has no lists, maps or joined texts.
+- Nave's maps and lists take more memory than those of Go and Rust, such as 98 MB compared with 44 and 53 for a map of 1 million numbers. Java and Python take the most in most tasks.
+
+These are small programs that one AI model wrote, so a specialist in each language could improve them. They say nothing about large programs, threads or how well an AI edits each language. Bytes are not tokens. `--tokens` counts those of a model with tiktoken, which downloads a table on first use, and has not been run yet.
+
 ### Error messages
 
 `python3 benchmarks/error_messages.py` makes the same six mistakes in a small program in Nave, C and Python, and measures what each prints. `-v` shows the texts. The results are in [error-messages-results.json](error-messages-results.json).
@@ -461,7 +503,7 @@ These are small programs on one machine, chosen to cover common work. They do no
 | Number joined to a text | 151 bytes, right line | – | 315 bytes |
 | Changed a fixed value | 75 bytes, right line | 183 bytes | – |
 
-Over the five mistakes that both languages have, Nave prints 36 percent of the bytes of GCC and 30 percent of those of Python. In four of the six it also prints the whole right line, which the others never do. GCC and Python name the right word for a misspelled field or name. Nave finds all six before the program runs, Python when it reaches the line. Bytes are not tokens. Rust, TypeScript and Go, whose messages are often praised, were not installed and have not been compared.
+Over the five mistakes that both languages have, Nave prints 36 percent of the bytes of GCC and 30 percent of those of Python. In four of the six it also prints the whole right line, which the others never do. GCC and Python name the right word for a misspelled field or name. Nave finds all six before the program runs, Python when it reaches the line. Bytes are not tokens. The messages of Rust, TypeScript and Go, which are often praised, have not been compared.
 
 A check with two mistakes in the example backend takes 27 ms, compared with 14 ms for the earlier messages, because the corrected program is checked again. A check without mistakes took 16 ms and 15 ms before, which is within the noise.
 

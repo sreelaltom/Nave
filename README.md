@@ -166,7 +166,7 @@ The earlier Python implementation remains as a reference for the token benchmark
 
 ## Current scope
 
-The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project. In a [comparison of thirteen small tasks](benchmarks/README.md#speed-of-common-tasks) on one machine, Nave took a fourteenth to a fiftieth of Python's time on calls, loops, numbers, lists, records and sorting, and a quarter to a sixth on texts, maps and JSON. Recursive calls, matrices and very short loops take 2 to 3 times as long as in C.
+The compiler is a C++ bootstrap and is not self-hosted yet. The direct Linux x86-64 backend supports all current language features, including Text, records, lists, mutable locals and loops. It uses glibc for allocation, text operations and formatted output. Memory of values that are no longer used is freed while the program runs. Use `--backend native` to require direct compilation. See the [compiler guide](docs/compiler.md). Platform integrations and performance guarantees remain unestablished. The [v0.4 benchmark](benchmarks/v04-results.json) shows compact context savings on a synthetic project. In a [comparison of thirteen small tasks](benchmarks/README.md#speed-of-common-tasks) on one machine, Nave took a fourteenth to a fiftieth of Python's time on calls, loops, numbers, lists, records and sorting, and a quarter to a sixth on texts, maps and JSON. Recursive calls, matrices and very short loops take 2 to 3 times as long as in C. The same tasks in [C++, Go, Rust and Java](benchmarks/README.md#other-languages) give a similar picture: Nave is fastest on sorting, texts and maps and builds fastest, but Go and Rust programs are about a quarter shorter.
 
 ## Development roadmap
 
@@ -317,6 +317,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Change units and records by name with `nave edit`, as whole declarations or single lines.
 - [x] Write one unit for every type, as in `Contains(values: List[T], item: T)`.
 - [ ] Generic records.
+- [x] Compare the run time, build time, memory and source size of the thirteen tasks with [C++, Go, Rust and Java](benchmarks/README.md#other-languages).
 - [ ] Compare the speed of complete applications with other languages on several machines.
 - [ ] Test AI comprehension, edit success and context cost against established languages on larger projects, harder tasks and independent models.
 - [ ] Rewrite the compiler in Nave when the language can express it.
