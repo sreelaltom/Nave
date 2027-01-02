@@ -41,6 +41,7 @@ const vector<Operation> operations = {
     {"net_send_hex",{"Int","Text","Int"},"Bool","network"},
     {"net_close",{"Int"},"Bool","network"},
     {"net_secure",{"Int","Text","Int"},"Bool","network"},
+    {"http_secure",{"Int","Text","Text"},"Bool","network"},
     {"http_next",{"Int","Int"},"Int","network"},
     {"http_respond",{"Int","Text","Text"},"Bool","network"},
     {"http_receive",{"Int","Bool","Int","Int"},"Bool","network"},

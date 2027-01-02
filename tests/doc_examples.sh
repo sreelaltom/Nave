@@ -65,6 +65,8 @@ evaluate() {
     let row = rows.value[0]';;
         *request.value*) before='let server = http.Listen("127.0.0.1", 0)
     let request = http.Next(server.value)';;
+        *certificate*) before='let certificate = ""
+    let key = ""';;
         *server.value*) before='let server = http.Listen("127.0.0.1", 0)';;
         *listener.value*) before='let listener = net.Listen("127.0.0.1", 0)';;
         *connection.value*) before='let connection = net.Connect("127.0.0.1", 80)';;

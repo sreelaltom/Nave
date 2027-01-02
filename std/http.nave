@@ -52,6 +52,15 @@ unit End
     from "nave" call net_close
 end
 
+unit Encrypt
+    listener: Int
+    certificate: Text
+    key: Text
+    uses network
+    out Bool
+    from "nave" call http_secure
+end
+
 unit NextId
     listener: Int
     limit: Int
@@ -247,6 +256,25 @@ export unit Listen
     end
     let chosen = ListenPort(id)
     => ResultServer(true, Server(id, chosen, 1048576), "")
+end
+
+# Serves HTTPS. certificate and key are the contents of PEM files. The certificate comes first, then those that lead
+# to one that browsers know, as in the file fullchain.pem. The key must have no password.
+export unit ListenSecure
+    host: Text
+    port: Int
+    certificate: Text
+    key: Text
+    uses network
+    out ResultServer
+    let server = try Listen(host, port)
+    let ok = Encrypt(server.id, certificate, key)
+    if not ok
+        let problem = Problem()
+        do Close(server)
+        => fail problem
+    end
+    => server
 end
 
 # Without the scheme and host that a request for a proxy has.

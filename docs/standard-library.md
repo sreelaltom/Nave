@@ -339,6 +339,7 @@ A server waits for requests with `Next` and answers each one with `Respond`. Uni
 | Unit | Behavior | Example | Result |
 | --- | --- | --- | --- |
 | `Listen(host, port)` | Starts a server. Host `127.0.0.1` accepts only this computer and `0.0.0.0` accepts all. Port 0 lets the system choose | `http.Listen("127.0.0.1", 0)` | The server as a `ResultServer` |
+| `ListenSecure(host, port, certificate, key)` | The same for HTTPS. `certificate` and `key` are the contents of PEM files, see [HTTPS](#serve-https) | `http.ListenSecure("0.0.0.0", 443, certificate, key)` | The server as a `ResultServer` |
 | `Next(server)` | Waits for a complete request from any client. Fails only when the server cannot go on | `http.Next(server.value)` | The request as a `ResultRequest` |
 | `Respond(request, response)` | Sends the answer. Gives false when the client has gone or the request was answered before | `http.Respond(request.value, http.Reply(200, "hi"))` | Sends a response, then gives true |
 | `Close(server)` | Stops the server and closes its connections | `http.Close(server.value)` | Stops, then gives true |
@@ -409,11 +410,44 @@ What the library does by itself:
 - A slow client does not delay the others. A request that takes longer than 30 seconds to arrive gets 408, and connections that are idle for 60 seconds are closed. Up to 1,000 connections can be open, and the one that has been idle longest makes room for a new one. When all of them are in the middle of a request, new clients are turned away.
 - `Respond` answers 500 and gives false when a header has an invalid name or a line break in its value, so text from a client cannot add headers.
 
-For `https://`, the client uses OpenSSL. The computer that runs the program needs the library `libssl.so.3`, which is the package `libssl3` or `libssl3t64` on Debian and Ubuntu. Programs that only use `http://` do not need it. The server must use TLS 1.2 or 1.3 and have a valid certificate for its host from an authority that the computer trusts. This cannot be turned off. To trust another authority, such as one for tests, give its file when starting the program, as in `SSL_CERT_FILE=ca.pem ./program`. The error names the reason, for example `a.example:443: the certificate was refused: certificate has expired`. A response that was cut off is an error.
+### Serve HTTPS
 
-Limits:
+`ListenSecure` takes the contents of the certificate and key files, so reading them stays visible as `uses files`. Everything else is the same as with `Listen`.
 
-- A server has no HTTPS. Put one that handles it, such as nginx or Caddy, in front of a public one.
+```nave
+import "std/fs.nave" as fs
+import "std/http.nave" as http
+
+unit Serve
+    server: http.Server
+    uses network
+    out Text
+    let request = try http.Next(server) else error
+    do http.Respond(request, http.Reply(200, "Hello"))
+    => Serve(server)
+end
+
+unit Main
+    uses files, network
+    out Text
+    let certificate = try fs.Read("fullchain.pem") else error
+    let key = try fs.Read("privkey.pem") else error
+    let server = try http.ListenSecure("0.0.0.0", 443, certificate, key) else error
+    => Serve(server)
+end
+```
+
+The certificate comes first in its file, followed by those that lead to one that browsers know. Authorities such as Let's Encrypt give such a file with the name `fullchain.pem`. The key must have no password. For a test on your own computer, `openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -keyout privkey.pem -out fullchain.pem` makes both, and `curl --cacert fullchain.pem https://localhost` accepts them.
+
+Clients need TLS 1.2 or 1.3. A client that sends plain HTTP to this port, or a damaged message, only loses its own connection. Ports below 1024 need a permission from the system, for example `sudo setcap cap_net_bind_service=+ep ./program` on Linux.
+
+### Libraries and certificates
+
+For `https://`, the client and server use OpenSSL. The computer that runs the program needs the library `libssl.so.3`, which is the package `libssl3` or `libssl3t64` on Debian and Ubuntu. Programs that only use `http://` do not need it. A server that the client asks must use TLS 1.2 or 1.3 and have a valid certificate for its host from an authority that the computer trusts. This cannot be turned off. To trust another authority, such as one for tests, give its file when starting the program, as in `SSL_CERT_FILE=ca.pem ./program`. The error names the reason, for example `a.example:443: the certificate was refused: certificate has expired`. A response that was cut off is an error.
+
+### Limits
+
+- A server reads its certificate once, at the start. Start it again after the certificate was renewed.
 - The client does not follow redirects.
 - Bodies and headers are UTF-8 text without null characters. Images and other binary uploads get status 400, and a client gets an error for such a response.
 - Requests are answered one after another, so a long calculation delays all clients.

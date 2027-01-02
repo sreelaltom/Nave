@@ -31,6 +31,9 @@ typedef struct n_socket {
     size_t body, raw;       // Decoded size of the body, and where the unused bytes start.
     long long length;       // Of the body, or one of the values above.
     void *tls;              // The encrypted connection, or NULL.
+    void *context;          // What a listener encrypts its connections with, or NULL.
+    n_bytes wire;           // Encrypted bytes of a server connection that were not sent yet.
+    size_t wired;           // How many of them were sent.
 } n_socket;
 
 static long long n_now(n_ops *r) {
@@ -56,7 +59,7 @@ static n_socket *n_new_socket(n_ops *r, int fd, int state) {
     r->error = "too many open connections";
     return NULL;
 }
-// The part of OpenSSL that a client needs. It reads and writes memory, and the
+// The part of OpenSSL that clients and servers need. It reads and writes memory, and the
 // sockets stay with the functions below, so that timeouts work as without it.
 struct n_tls {
     void *context;
@@ -91,8 +94,19 @@ struct n_tls {
     void (*ERR_clear_error)(void);
     unsigned long (*ERR_peek_error)(void);
     const char *(*ERR_reason_error_string)(unsigned long);
+    const void *(*TLS_server_method)(void);
+    void (*SSL_set_accept_state)(void *);
+    uint64_t (*SSL_CTX_set_options)(void *, uint64_t);
+    int (*SSL_CTX_use_certificate)(void *, void *);
+    int (*SSL_CTX_use_PrivateKey)(void *, void *);
+    int (*SSL_CTX_check_private_key)(const void *);
+    void *(*BIO_new_mem_buf)(const void *, int);
+    void *(*PEM_read_bio_X509)(void *, void *, void *, void *);
+    void *(*PEM_read_bio_PrivateKey)(void *, void *, void *, void *);
+    void (*X509_free)(void *);
+    void (*EVP_PKEY_free)(void *);
 };
-enum { N_TLS_VERIFY = 1, N_TLS_NAME = 55, N_TLS_OLDEST = 123, N_TLS_1_2 = 0x0303 };
+enum { N_TLS_VERIFY = 1, N_TLS_MODE = 33, N_TLS_NAME = 55, N_TLS_CHAIN = 89, N_TLS_OLDEST = 123, N_TLS_1_2 = 0x0303, N_TLS_NO_RENEGOTIATION = 1 << 30, N_TLS_RELEASE = 16 };
 enum { N_TLS_WANT_READ = 2, N_TLS_ENDED = 6 };
 static int n_tls_load(n_ops *r) {
     if (r->tls) return 1;
@@ -111,6 +125,9 @@ static int n_tls_load(n_ops *r) {
     N_FIND_TLS(SSL_get_error) N_FIND_TLS(SSL_get_rbio) N_FIND_TLS(SSL_get_wbio) N_FIND_TLS(SSL_get_verify_result) N_FIND_TLS(BIO_s_mem)
     N_FIND_TLS(BIO_new) N_FIND_TLS(BIO_free) N_FIND_TLS(BIO_read) N_FIND_TLS(BIO_write) N_FIND_TLS(X509_VERIFY_PARAM_set1_ip_asc)
     N_FIND_TLS(X509_verify_cert_error_string) N_FIND_TLS(ERR_clear_error) N_FIND_TLS(ERR_peek_error) N_FIND_TLS(ERR_reason_error_string)
+    N_FIND_TLS(TLS_server_method) N_FIND_TLS(SSL_set_accept_state) N_FIND_TLS(SSL_CTX_set_options) N_FIND_TLS(SSL_CTX_use_certificate)
+    N_FIND_TLS(SSL_CTX_use_PrivateKey) N_FIND_TLS(SSL_CTX_check_private_key) N_FIND_TLS(BIO_new_mem_buf) N_FIND_TLS(PEM_read_bio_X509)
+    N_FIND_TLS(PEM_read_bio_PrivateKey) N_FIND_TLS(X509_free) N_FIND_TLS(EVP_PKEY_free)
     t->context = t->SSL_CTX_new(t->TLS_client_method());
     // Without all three, a connection could be read by others.
     if (!t->context || t->SSL_CTX_ctrl(t->context, N_TLS_OLDEST, N_TLS_1_2, NULL) != 1 || t->SSL_CTX_set_default_verify_paths(t->context) != 1) {
@@ -144,12 +161,14 @@ static void n_end_socket(n_ops *r, int i) {
         r->tls->ERR_clear_error();
         r->tls->SSL_shutdown(s->tls);
         int size = r->tls->BIO_read(r->tls->SSL_get_wbio(s->tls), last, sizeof(last));
-        if (size > 0) N_C(send)(s->fd, last, (size_t)size, MSG_NOSIGNAL);
+        if (size > 0 && s->wired == s->wire.size) N_C(send)(s->fd, last, (size_t)size, MSG_NOSIGNAL);
         r->tls->SSL_free(s->tls);
     }
+    if (s->context) r->tls->SSL_CTX_free(s->context);
     N_C(close)(s->fd);
     N_C(free)(s->in.data);
     N_C(free)(s->out.data);
+    N_C(free)(s->wire.data);
     N_C(free)(s);
     r->sockets[i] = NULL;
     while (r->socket_top && !r->sockets[r->socket_top - 1]) --r->socket_top;
@@ -208,6 +227,57 @@ static int n_tls_pull(n_ops *r, n_socket *s) {
     if (r->tls->BIO_write(r->tls->SSL_get_rbio(s->tls), part, (int)size) != size) n_stop(r, "allocation failed");
     return 1;
 }
+// Send what a server connection has encrypted, without waiting: 1 when all is sent, 0 when the
+// other side must read first, and -1 for an error.
+static int n_tls_move(n_ops *r, n_socket *s) {
+    void *from = r->tls->SSL_get_wbio(s->tls);
+    for (;;) {
+        n_room(r, &s->wire, 4096);
+        int size = r->tls->BIO_read(from, s->wire.data + s->wire.size, 4096);
+        if (size <= 0) break;
+        s->wire.size += (size_t)size;
+    }
+    while (s->wired < s->wire.size) {
+        ssize_t part = N_C(send)(s->fd, s->wire.data + s->wired, s->wire.size - s->wired, MSG_NOSIGNAL);
+        if (part > 0) { s->wired += (size_t)part; s->deadline = n_now(r) + N_REQUEST_TIME; }
+        else if (part < 0 && n_would_block(r)) return 0;
+        else if (!part || N_ERRNO != EINTR) { n_failed(r); return -1; }
+    }
+    s->wired = s->wire.size = 0;
+    if (s->wire.capacity > 4 * N_PART) { N_C(free)(s->wire.data); s->wire.data = NULL; s->wire.capacity = 0; }
+    return 1;
+}
+// The same for a server connection as n_tls_receive, which never waits. All that has arrived is read,
+// as the system does not tell about bytes that the library already has.
+static long long n_tls_take(n_ops *r, n_socket *s) {
+    long long taken = 0;
+    for (;;) {
+        n_room(r, &s->in, N_PART);
+        r->tls->ERR_clear_error();
+        int size = r->tls->SSL_read(s->tls, s->in.data + s->in.size, N_PART);
+        if (size > 0) { s->in.size += (size_t)size; taken += size; continue; }
+        int code = r->tls->SSL_get_error(s->tls, size);
+        if (code != N_TLS_ENDED && code != N_TLS_WANT_READ) n_tls_failed(r, s->tls);
+        // This also sends the handshake, and the reason for a failure.
+        if (n_tls_move(r, s) < 0) return -1;
+        if (taken) return taken;
+        if (code == N_TLS_ENDED) return 0;
+        if (code != N_TLS_WANT_READ) return -1;
+        int more = n_tls_pull(r, s);
+        if (more < 0) return more;
+    }
+}
+// Send bytes of a server connection without waiting, or keep them. Gives what n_tls_move gives.
+static int n_tls_put(n_ops *r, n_socket *s, const char *data, size_t size) {
+    while (size) {
+        int part = size < N_PART ? (int)size : N_PART;
+        r->tls->ERR_clear_error();
+        if (r->tls->SSL_write(s->tls, data, part) != part) { n_tls_failed(r, s->tls); return -1; }
+        data += part;
+        size -= (size_t)part;
+    }
+    return n_tls_move(r, s);
+}
 static long long n_tls_receive(n_ops *r, n_socket *s) {
     for (;;) {
         r->tls->ERR_clear_error();
@@ -241,7 +311,7 @@ static int n_tls_run(n_ops *r, n_socket *s, const char *data, int size, long lon
 // Bytes received, 0 at the end, -1 for an error and -2 when nothing has arrived.
 static long long n_receive(n_ops *r, n_socket *s) {
     n_room(r, &s->in, N_PART);
-    if (s->tls) return n_tls_receive(r, s);
+    if (s->tls) return s->server ? n_tls_take(r, s) : n_tls_receive(r, s);
     ssize_t size;
     do size = N_C(recv)(s->fd, s->in.data + s->in.size, s->in.capacity - s->in.size, 0); while (size < 0 && N_ERRNO == EINTR);
     if (size < 0) { if (n_would_block(r)) return -2; n_failed(r); return -1; }
@@ -456,6 +526,43 @@ N_OP(int) n_op_net_secure(n_ops *r, long long id, const char *host, long long ti
     s->tls = tls;
     return n_tls_run(r, s, NULL, 0, deadline);
 }
+// Encrypt the connections that a listener will accept. The certificate is that of the server, followed by
+// those that lead to one that clients know, and both texts have the PEM form.
+N_OP(int) n_op_http_secure(n_ops *r, long long id, const char *certificate, const char *key) {
+    n_socket *s = n_socket_at(r, id, N_LISTENS);
+    if (!s) return 0;
+    if (s->context) { r->error = "the server is encrypted already"; return 0; }
+    if (!n_tls_load(r)) return 0;
+    struct n_tls *t = r->tls;
+    t->ERR_clear_error();
+    void *context = t->SSL_CTX_new(t->TLS_server_method());
+    if (!context) return n_tls_failed(r, NULL);
+    t->SSL_CTX_set_options(context, N_TLS_NO_RENEGOTIATION);
+    t->SSL_CTX_ctrl(context, N_TLS_MODE, N_TLS_RELEASE, NULL);  // Idle connections keep no buffers.
+    int ok = t->SSL_CTX_ctrl(context, N_TLS_OLDEST, N_TLS_1_2, NULL) == 1, count = 0;
+    void *from = t->BIO_new_mem_buf(certificate, -1), *item;
+    if (!from) n_stop(r, "allocation failed");
+    // An empty password instead of NULL, so that the library does not ask for one.
+    while (ok && (item = t->PEM_read_bio_X509(from, NULL, NULL, (void *)""))) {
+        ok = count++ ? t->SSL_CTX_ctrl(context, N_TLS_CHAIN, 1, item) == 1 : t->SSL_CTX_use_certificate(context, item) == 1;
+        t->X509_free(item);
+    }
+    t->BIO_free(from);
+    if (ok && !count) { t->SSL_CTX_free(context); r->error = "the certificate is not a PEM certificate"; return 0; }
+    if (ok) {
+        t->ERR_clear_error();
+        from = t->BIO_new_mem_buf(key, -1);
+        if (!from) n_stop(r, "allocation failed");
+        item = t->PEM_read_bio_PrivateKey(from, NULL, NULL, (void *)"");
+        t->BIO_free(from);
+        if (!item) { t->SSL_CTX_free(context); r->error = "the key is not a PEM private key without a password"; return 0; }
+        ok = t->SSL_CTX_use_PrivateKey(context, item) == 1 && t->SSL_CTX_check_private_key(context) == 1;
+        t->EVP_PKEY_free(item);
+    }
+    if (!ok) { n_tls_failed(r, NULL); t->SSL_CTX_free(context); return 0; }
+    s->context = context;
+    return 1;
+}
 N_OP(int) n_op_net_send(n_ops *r, long long id, const char *text, long long timeout) {
     return n_send(r, id, text, N_C(strlen)(text), timeout);
 }
@@ -658,6 +765,17 @@ static void n_reset(n_ops *r, n_socket *s) {
 // Send what can be sent now. Returns 0 if the connection was closed.
 static int n_flush(n_ops *r, int i) {
     n_socket *s = r->sockets[i];
+    if (s->tls) {
+        int done = n_tls_put(r, s, s->out.data, s->out.size);
+        s->out.size = 0;
+        if (done > 0 && s->closing) {
+            r->tls->ERR_clear_error();
+            r->tls->SSL_shutdown(s->tls);
+            done = n_tls_move(r, s);
+        }
+        if (!done) return 1;
+        if (done < 0) { n_end_socket(r, i); return 0; }
+    }
     while (s->sent < s->out.size) {
         ssize_t part = N_C(send)(s->fd, s->out.data + s->sent, s->out.size - s->sent, MSG_NOSIGNAL);
         if (part > 0) { s->sent += (size_t)part; s->deadline = n_now(r) + N_REQUEST_TIME; }
@@ -708,7 +826,9 @@ static int n_advance(n_ops *r, int i, long long limit) {
     if (status == 1) s->state = N_READY;
     if (!status && s->head && s->asked) {
         s->asked = 0;
-        N_C(send)(s->fd, "HTTP/1.1 100 Continue\r\n\r\n", 25, MSG_NOSIGNAL);
+        const char *go = "HTTP/1.1 100 Continue\r\n\r\n";
+        if (s->tls) n_tls_put(r, s, go, 25);
+        else N_C(send)(s->fd, go, 25, MSG_NOSIGNAL);
     }
     return status == 1;
 }
@@ -722,6 +842,16 @@ static int n_evict(n_ops *r) {
     }
     if (oldest >= 0) n_end_socket(r, oldest);
     return oldest >= 0;
+}
+// Make the encrypted side of a new server connection. The handshake runs while it is read.
+static void n_tls_start(n_ops *r, n_socket *s, void *context) {
+    struct n_tls *t = r->tls;
+    t->ERR_clear_error();
+    void *tls = t->SSL_new(context), *in = t->BIO_new(t->BIO_s_mem()), *out = t->BIO_new(t->BIO_s_mem());
+    if (!tls || !in || !out) n_stop(r, "allocation failed");
+    t->SSL_set_bio(tls, in, out);
+    t->SSL_set_accept_state(tls);
+    s->tls = tls;
 }
 static void n_accept_all(n_ops *r, int server) {
     n_socket *listener = r->sockets[server];
@@ -744,6 +874,7 @@ static void n_accept_all(n_ops *r, int server) {
         if (!s) return;
         s->server = server + 1;
         s->deadline = n_now(r) + N_IDLE_TIME;
+        if (listener->context) n_tls_start(r, s, listener->context);
     }
 }
 // Serve the connections of a listener until one holds a complete request.
@@ -775,6 +906,7 @@ N_OP(long long) n_op_http_next(n_ops *r, long long id, long long limit) {
             } else {
                 if (s->deadline < deadline) deadline = s->deadline;
                 if (s->state == N_WRITING) events = POLLOUT;
+                else if (s->wired < s->wire.size) events |= POLLOUT;
             }
             items[count].fd = s->fd;
             items[count].events = events;
@@ -791,6 +923,7 @@ N_OP(long long) n_op_http_next(n_ops *r, long long id, long long limit) {
             if (i == server) { if (found > 0 && items[k].revents) n_accept_all(r, server); continue; }
             if (found > 0 && items[k].revents) {
                 if (s->state == N_WRITING) { n_flush(r, i); continue; }
+                if (items[k].revents & POLLOUT && s->wired < s->wire.size && n_tls_move(r, s) < 0) { n_end_socket(r, i); continue; }
                 int fresh = !s->in.size;
                 long long size = n_receive(r, s);
                 if (!size || size == -1) { n_end_socket(r, i); continue; }
