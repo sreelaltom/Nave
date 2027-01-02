@@ -194,4 +194,4 @@ See the [measurements](../benchmarks/README.md#speed-of-common-tasks). `tests/te
 | A runtime operation | The table in `src/operations.hpp` and [interoperability.md](interoperability.md#runtime-operations) |
 | Generated code | `src/native_units.hpp` and `src/native_x64.hpp`, and the C generator in `src/main.cpp`. Both must give the same results |
 
-Write tests for both backends. [AGENTS.md](../AGENTS.md) describes how changes are branched, tested and merged, and the [roadmap](../README.md#development-roadmap) what is planned.
+Write tests for both backends. [Contribute to Nave](../CONTRIBUTING.md) explains how to send a change. [AGENTS.md](../AGENTS.md) describes how changes are branched, tested and merged, and the [roadmap](../README.md#development-roadmap) what is planned.
