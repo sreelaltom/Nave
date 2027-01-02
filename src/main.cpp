@@ -84,7 +84,7 @@ bool identifier(const string &s) {
     return std::all_of(s.begin(), s.end(), ident_char);
 }
 const std::set<string> reserved = {"unit","out","end","let","if","else","uses","try","fail",
-                                  "true","false","not","and","or","record","for","in","var","set","Int","Decimal","Bool","Text","List","size","joinText","splitText","append","toText","toInt","toJson","import","export","as"};
+                                  "true","false","not","and","or","record","for","in","var","set","Int","Decimal","Bool","Text","List","Map","size","joinText","splitText","append","toText","toInt","toJson","import","export","as"};
 void name_check(const string &s, int line) {
     if (!identifier(s) || reserved.count(s)) fail(line, "invalid or reserved name " + s);
 }
@@ -97,12 +97,12 @@ string other_name(const string &name) {
         {"range","import std/collections.nave for RangeInt(start, stop)"},
         {"int","use toInt for a Decimal, or ParseInt from std/text.nave for a Text"},
         {"parseInt","use ParseInt from std/text.nave"},{"float","use ParseDecimal from std/text.nave"},
-        {"Map","there is no map, use a list of records"},{"True","use true"},{"False","use false"},
+        {"Map","use Map[Text, Int]() with the types of the keys and values"},{"True","use true"},{"False","use false"},
         {"abs","import std/math.nave for AbsInt or AbsDecimal"},{"split","use splitText"},{"join","use joinText"},{"push","use append"},
         {"match","there is no match, use if and else if"},{"switch","there is no switch, use if and else if"},
         {"if","there is no if inside an expression, use an if block"},{"lambda","there are no lambdas, write a unit"}};
     static const std::map<string,string> same = {{"nil","null"},{"None","null"},{"undefined","null"},{"NULL","null"},{"println","print"},
-        {"Dict","Map"},{"dict","Map"},{"Integer","Int"},{"integer","Int"},{"double","Decimal"},{"Double","Decimal"},{"Float","Decimal"},
+        {"Dict","Map"},{"dict","Map"},{"HashMap","Map"},{"map","Map"},{"Integer","Int"},{"integer","Int"},{"double","Decimal"},{"Double","Decimal"},{"Float","Decimal"},
         {"bool","Bool"},{"boolean","Bool"},{"Boolean","Bool"},{"text","Text"},{"list","List"}};
     auto direct = names.find(name);
     if (direct != names.end()) return direct->second;
@@ -115,7 +115,17 @@ string with_hint(const string &message, const string &hint) { return hint.empty(
 bool primitive(const string &s) { return s == "Int" || s == "Decimal" || s == "Bool" || s == "Text"; }
 bool list_type(const string &s) { return s.size() > 6 && s.rfind("List[",0) == 0 && s.back() == ']'; }
 string element_type(const string &s) { return s.substr(5,s.size()-6); }
+// Always written as Map[Key, Value], with Int or Text for Key.
+bool map_type(const string &s) { return s.size() > 6 && s.rfind("Map[",0) == 0 && s.back() == ']' && s.find(", ") != string::npos; }
+string key_type(const string &s) { return s.substr(4,s.find(", ")-4); }
+string value_type(const string &s) { auto at = s.find(", ") + 2; return s.substr(at,s.size()-at-1); }
+// The type inside all lists and maps around it.
+string inner_type(string s) {
+    while (list_type(s) || map_type(s)) s = list_type(s) ? element_type(s) : value_type(s);
+    return s;
+}
 string mangle(const string &s) {
+    if (map_type(s)) return (key_type(s) == "Text" ? "t_" : "i_") + mangle(value_type(s));
     if (list_type(s)) return "l_" + mangle(element_type(s));
     return (primitive(s) ? "p_" : "r_") + s;
 }
@@ -124,6 +134,7 @@ string ctype(const string &s) {
     if (s == "Decimal") return "double";
     if (s == "Bool") return "int";
     if (s == "Text") return "const char *";
+    if (map_type(s)) return "n_map";
     if (list_type(s)) return "n_list_" + mangle(element_type(s));
     return "n_rec_" + s;
 }
@@ -319,7 +330,7 @@ struct Program {
         if (rest.empty()) name_check(name,line);
         else if (word == "for" && rest[0] == ',') fail(line,"for takes one name, use RangeInt from std/collections.nave for positions");
         else if (word != "set" && rest[0] == ':') fail(line,"types are inferred, so leave out " + rest);
-        else if (word == "set" && rest[0] == '[') fail(line,"a list element cannot be changed, build a new list with append");
+        else if (word == "set" && rest[0] == '[') fail(line,"an element cannot be changed, use set " + name + " = put(" + name + ", key, value) for a map, or build a new list with append");
         else if (word == "set" && rest[0] == '.') {
             string field = trim(rest.substr(1));
             fail(line,"a field cannot be changed, copy the record instead: set " + name + " = " + (identifier(field) ? "RecordName(" + name + ", " + field + ": ...)" : "RecordName(" + name + ", field: ...)"));
@@ -427,6 +438,7 @@ struct Program {
     }
     bool known_type(const string &t) const {
         if (primitive(t) || records.count(t)) return true;
+        if (map_type(t)) return (key_type(t) == "Int" || key_type(t) == "Text") && known_type(value_type(t));
         return list_type(t) && known_type(element_type(t));
     }
     // A record can hold a list of its own type, which may be empty, but not itself.
@@ -450,7 +462,11 @@ struct Program {
         if (std::count(t.begin(),t.end(),'[') > 50) fail(line,"this type is nested too deeply");
         if (!known_type(t)) {
             string name = t;
-            while (list_type(name)) name = element_type(name);
+            while (list_type(name) || map_type(name)) {
+                if (map_type(name) && key_type(name) != "Int" && key_type(name) != "Text" && known_type(value_type(name)))
+                    fail(line,"the keys of a map are Int or Text, not " + key_type(name));
+                name = list_type(name) ? element_type(name) : value_type(name);
+            }
             string hint = name == "int" ? "use Int" : name == "float" ? "use Decimal" : name == "str" ? "use Text" : other_name(name);
             if (!name.empty() && (name.back() == ',' || name.back() == ';')) hint = string("leave out the ") + (name.back() == ',' ? "comma" : "semicolon");
             else if (!name.empty() && name.back() == '?') hint = "use a record with present and value, such as core.MaybeInt";
@@ -765,6 +781,12 @@ struct Program {
             body = {{"var","parts","List[Text]()",line,{},{}},
                     {"for","item","value",line,{{"set","parts","append(parts, toJson(item))",line,{},{}}},{}},
                     give("\"[\" + joinText(parts, \",\") + \"]\"")};
+        } else if (map_type(type)) {
+            // JSON has Text keys only.
+            string key = key_type(type) == "Text" ? "key" : "toText(key)";
+            body = {{"var","parts","List[Text]()",line,{},{}},
+                    {"for","key","keys(value)",line,{{"set","parts","append(parts, toJson(" + key + ") + \":\" + toJson(value[key]))",line,{},{}}},{}},
+                    give("\"{\" + joinText(parts, \",\") + \"}\"")};
         } else {
             const Record &r = records.at(type);
             if (r.fields.size() == 1 && r.fields[0] == std::make_pair(string("json"),string("Text"))) body = {give("value.json")};
@@ -791,6 +813,7 @@ struct Program {
 };
 void track_type(Unit &u, const string &t, const Program &p) {
     if (list_type(t)) track_type(u,element_type(t),p);
+    else if (map_type(t)) track_type(u,value_type(t),p);
     else if (p.records.count(t)) u.type_deps.insert(t);
 }
 struct Op { string kind, arg; size_t count = 0; };
@@ -869,7 +892,7 @@ string empty_value(const string &type, const Program &p) {
     if (type == "Text") return "\"\"";
     if (type == "Bool") return "false";
     if (primitive(type)) return "0";
-    if (list_type(type)) return type + "()";
+    if (list_type(type) || map_type(type)) return type + "()";
     string values;
     for (const auto &field : p.records.at(type).fields)
         values += (values.empty() ? "" : ", ") + empty_value(field.second,p);
@@ -927,7 +950,7 @@ struct Expression {
                 if (i < s.size() && s[i] == '=' && string("<>!=").find(c) != string::npos) ++i;
             } else {
                 static const std::map<char,string> hints = {{'&',"use and"},{'|',"use or"},{'\'',"a Text needs double quotes"},
-                    {'`',"a Text needs double quotes"},{';',"a statement ends with its line"},{'{',"create a record with Name(field: value)"},
+                    {'`',"a Text needs double quotes"},{';',"a statement ends with its line"},{'{',"create a record with Name(field: value) or a map with Map[Text, Int](\"a\": 1)"},
                     {'}',"blocks close with end"},{'?',"use an if block"},{'$',"join texts with +"},{'^',"use PowInt from std/math.nave for powers"}};
                 auto hint = hints.find(c);
                 fail(line,with_hint(static_cast<unsigned char>(c) < 128 ? string("unexpected character ") + c : "unexpected character outside a Text",hint == hints.end() ? "" : hint->second));
@@ -952,8 +975,75 @@ struct Expression {
             t += "[" + type_name(nested + 1) + "]";
             expect("]");
         }
+        if (t == "Map") {
+            expect("[");
+            string key = type_name(nested + 1);
+            expect(",");
+            if (key != "Int" && key != "Text") fail(line,"the keys of a map are Int or Text, not " + key);
+            t += "[" + key + ", " + type_name(nested + 1) + "]";
+            expect("]");
+        }
         if (!program.known_type(t)) fail(line,"unknown type " + t);
         return t;
+    }
+    // Operations on maps. Units of the program with these names come first.
+    Value map_call(const string &name) {
+        vector<Value> args;
+        if (!take(")")) {
+            do { args.push_back(compare()); } while (take(","));
+            expect(")");
+        }
+        static const std::map<string,string> forms = {{"put","put(map, key, value)"},{"get","get(map, key, fallback)"},
+            {"has","has(map, key)"},{"remove","remove(map, key)"},{"keys","keys(map)"}};
+        const string &form = forms.at(name);
+        if (args.size() != static_cast<size_t>(std::count(form.begin(),form.end(),',')) + 1 || !map_type(args[0].type))
+            fail(line,name + " is used as " + form + (args.empty() || map_type(args[0].type) ? "" : ", got " + args[0].type + " as map"));
+        if (name == "put") return map_put(args[0],args[1],args[2]);
+        const string type = args[0].type, tag = mangle(type), kind = map_kind(type);
+        program.used_types.insert(type);
+        unit.needs_runtime = true;
+        if (name == "keys") {
+            program.used_types.insert("List[" + key_type(type) + "]");
+            return {"List[" + key_type(type) + "]","n_keys_" + tag + "(" + args[0].code + ")",post_ir(args[0],"map-keys",kind)};
+        }
+        check_key(type,args[1]);
+        string code = "_" + tag + "(" + args[0].code + ", " + key_code(args[1]);
+        auto ir = raw_ir(args[0],args[1],"");
+        if (!ir.empty()) ir.pop_back();
+        if (name == "get") {
+            Value otherwise = map_value(type,args[2]);
+            auto part = convert_ir(otherwise,value_type(type));
+            if (ir.empty() || part.empty()) ir.clear();
+            else { ir.insert(ir.end(),part.begin(),part.end()); ir.push_back({"map-get",kind}); }
+            return {value_type(type),"n_get" + code + ", " + otherwise.code + ")",ir};
+        }
+        if (!ir.empty()) ir.push_back({"map-" + name,kind});
+        return {name == "has" ? "Bool" : type,"n_" + name + code + ")",ir};
+    }
+    static string map_kind(const string &type) { return key_type(type) == "Text" ? "1" : "0"; }
+    static string key_code(const Value &key) { return key.type == "Text" ? "(long long)(intptr_t)(" + key.code + ")" : key.code; }
+    void check_key(const string &type, const Value &key) {
+        if (key.type != key_type(type)) fail(line,"the keys of this map are " + key_type(type) + ", got " + key.type);
+    }
+    Value map_value(const string &type, const Value &given) {
+        Value value = convert(given,value_type(type));
+        if (!compatible(value.type,value_type(type))) fail(line,"the values of this map are " + value_type(type) + ", got " + value.type);
+        return value;
+    }
+    Value map_put(const Value &map, const Value &key, const Value &given) {
+        const string type = map.type;
+        check_key(type,key);
+        Value value = map_value(type,given);
+        program.used_types.insert(type);
+        unit.needs_runtime = true;
+        auto ir = raw_ir(map,key,""), part = convert_ir(value,value_type(type));
+        if (ir.empty() || part.empty()) ir.clear();
+        else {
+            ir.pop_back();
+            ir.insert(ir.end(),part.begin(),part.end());
+            ir.push_back({"map-put",map_kind(type)});
+        }
+        return {type,"n_put_" + mangle(type) + "(" + map.code + ", " + key_code(key) + ", " + value.code + ")",ir};
     }
     Value make_list(const string &type, const vector<Value> &items) {
         program.used_types.insert(type);
@@ -1161,8 +1251,7 @@ struct Expression {
         unit.needs_runtime = true;
         if (v.type == "Int" || v.type == "Bool")
             return {"Text","n_text_" + v.type + "(" + v.code + ")",post_ir(v,"to-text",v.type)};
-        string type = v.type;
-        while (list_type(type)) type = element_type(type);
+        string type = inner_type(v.type);
         track_type(unit,v.type,program);
         // The JSON shows every field, so the line reads them all.
         vector<string> shown{type};
@@ -1173,8 +1262,7 @@ struct Expression {
             program.field_lines[shown[i]].insert(line);
             for (const auto &field : record->second.fields) {
                 program.field_lines[shown[i] + "." + field.first].insert(line);
-                string inner = field.second;
-                while (list_type(inner)) inner = element_type(inner);
+                string inner = inner_type(field.second);
                 if (std::find(shown.begin(),shown.end(),inner) == shown.end()) shown.push_back(inner);
             }
         }
@@ -1254,8 +1342,9 @@ struct Expression {
                 auto record = program.records.find(v.type);
                 if (record == program.records.end()) {
                     static const std::set<string> sizes = {"size","length","len","count"};
-                    bool measured = sizes.count(field) && (v.type == "Text" || list_type(v.type));
-                    fail(line,measured ? "use size(value) for the length of a Text or List" : v.type + " has no fields or methods, call a unit such as Name(value)");
+                    bool measured = sizes.count(field) && (v.type == "Text" || list_type(v.type) || map_type(v.type));
+                    if (map_type(v.type) && !measured) fail(line,"a map has no fields or methods, use put, get, has, remove, keys or size");
+                    fail(line,measured ? "use size(value) for the length of a Text, List or Map" : v.type + " has no fields or methods, call a unit such as Name(value)");
                 }
                 if (record->second.broken) give_up(line);
                 program.field_lines[v.type].insert(line);
@@ -1276,9 +1365,19 @@ struct Expression {
                 }
             } else if (take("[")) {
                 Value index = compare();
+                if (map_type(v.type) && peek() == "]") {
+                    take("]");
+                    check_key(v.type,index);
+                    program.used_types.insert(v.type);
+                    unit.needs_runtime = true;
+                    auto ir = raw_ir(v,index,"map-at");
+                    if (!ir.empty()) { ir.back().arg = map_kind(v.type); ir.back().count = static_cast<size_t>(line); }
+                    v = {value_type(v.type),"n_at_" + mangle(v.type) + "(" + v.code + ", " + key_code(index) + ", " + c_text(source_location(line)) + ")",ir};
+                    continue;
+                }
                 if (peek() == ":") fail(line,"there are no slices, use SliceInt or SliceText from std/collections.nave, or Slice from std/text.nave");
                 expect("]");
-                if (!list_type(v.type) || index.type != "Int") fail(line,"indexing requires a List and Int");
+                if (!list_type(v.type) || index.type != "Int") fail(line,"indexing requires a List and Int, or a Map and one of its keys");
                 program.used_types.insert(v.type);
                 auto ir = raw_ir(v,index,"index");
                 if (!ir.empty()) ir.back().count = static_cast<size_t>(line);
@@ -1348,6 +1447,23 @@ struct Expression {
             for (auto &item : items) item = convert(item,elem);
             return make_list(type,items);
         }
+        if (t == "Map") {
+            --pos;
+            string type = type_name();
+            expect("(");
+            program.used_types.insert(type);
+            track_type(unit,type,program);
+            unit.needs_runtime = true;
+            Value map{type,"(n_map){0}",{{"map-new",""}}};
+            if (take(")")) return map;
+            do {
+                Value key = compare();
+                if (!take(":")) fail(line,"write each entry as key: value, as in Map[Text, Int](\"a\": 1)");
+                map = map_put(map,key,compare());
+            } while (take(","));
+            expect(")");
+            return map;
+        }
         if (t == "true" || t == "false") return {"Bool",t == "true" ? "1" : "0",{{"const",t == "true" ? "1" : "0"}}};
         if (identifier(t)) {
             if (take("(")) {
@@ -1370,9 +1486,12 @@ struct Expression {
                     expect(")");
                     unit.needs_runtime = true;
                     if (value.type == "Text") return {"Int","n_text_size(" + value.code + ")",post_ir(value,"size",value.type)};
+                    if (map_type(value.type)) return {"Int","(" + value.code + ").length",post_ir(value,"size",value.type)};
                     if (list_type(value.type)) return {"Int","(" + value.code + ").len",post_ir(value,"size",value.type)};
-                    fail(line,"size requires Text or List");
+                    fail(line,"size requires Text, List or Map");
                 }
+                static const std::set<string> map_calls = {"put","get","has","remove","keys"};
+                if (map_calls.count(t) && !program.units.count(t) && !program.records.count(t)) return map_call(t);
                 auto rec = program.records.find(t);
                 if (rec != program.records.end()) return construct(rec->second);
                 auto it = program.units.find(t);
@@ -1425,7 +1544,7 @@ struct Expression {
             if (it->second.empty()) give_up(line); // Its own line has a mistake.
             vector<Op> ir;
             ir.push_back({"load",t});
-            return {it->second,"n_" + t,std::move(ir)};
+            return {it->second,"v_" + t,std::move(ir)};
         }
         if (std::isdigit(static_cast<unsigned char>(t[0])) || t[0] == '.') {
             if (t.find_first_of(".eE") != string::npos) {
@@ -1578,6 +1697,7 @@ struct Expression {
         if (t == "=") return "compare with ==";
         if (t == "!") return "use not";
         if (t == ":" && last) return "a block starts without a colon";
+        if (t == "in") return "use has(map, key) for a map, or ContainsInt or ContainsText from std/collections.nave";
         if (t == "then") return "a block starts without then";
         if (t == ">" && pos && tokens[pos-1].text == "=") return "there are no lambdas, write a unit";
         if (t == "if") return other_name("if");
@@ -1683,12 +1803,12 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
                 env[s.name] = v.type;
                 if (s.kind == "var") mutable_vars.insert(s.name);
-                code += pad + ctype(v.type) + " n_" + s.name + " = " + v.code + ";\n";
+                code += pad + ctype(v.type) + " v_" + s.name + " = " + v.code + ";\n";
             } else if (s.kind == "set") {
                 if (!mutable_vars.count(s.name)) fail(s.line,"cannot set immutable or unknown value " + s.name);
                 if (env.at(s.name).empty()) give_up(s.line);
                 if (!compatible(v.type,env.at(s.name))) fail(s.line,"cannot assign " + v.type + " to " + env.at(s.name));
-                code += pad + "n_" + s.name + " = " + v.code + ";\n";
+                code += pad + "v_" + s.name + " = " + v.code + ";\n";
             } else if (s.kind == "do") {
                 if (!expression.effects) fail(s.line,"do needs a call that uses a capability, this expression has no effect");
                 auto record = p.records.find(v.type);
@@ -1705,14 +1825,14 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                     for (size_t i = 0; i < u.inputs.size(); ++i) {
                         string id = std::to_string(p.temp_id++);
                         values += ctype(u.inputs[i].second) + " g_next_" + id + " = " + v.inputs[i] + "; ";
-                        copies += "n_" + u.inputs[i].first + " = g_next_" + id + "; ";
+                        copies += "v_" + u.inputs[i].first + " = g_next_" + id + "; ";
                     }
                     code += pad + "{ " + values + copies + "goto g_again; }\n";
                     u.repeats = true;
                 } else code += pad + "return " + v.code + ";\n";
                 returned = true;
             } else if (s.kind == "for") {
-                if (!list_type(v.type)) fail(s.line,"for requires a List");
+                if (!list_type(v.type)) fail(s.line,map_type(v.type) ? "for requires a List, use keys(map)" : "for requires a List");
                 if (env.count(s.name)) fail(s.line,"duplicate value " + s.name);
                 string elem = element_type(v.type), id = std::to_string(p.temp_id++);
                 string collection = "g_tmp_list_" + id, index = "g_tmp_index_" + id;
@@ -1722,7 +1842,7 @@ string compile_block(vector<Stmt> &body, Env env, Unit &u, Program &p,
                 string loop = compile_block(s.yes,inner,u,p,ignored,depth+2,mutable_vars);
                 code += pad + "{\n" + pad + "    " + ctype(v.type) + " " + collection + " = " + v.code + ";\n";
                 code += pad + "    for (long long " + index + " = 0; " + index + " < " + collection + ".len; ++" + index + ") {\n";
-                code += pad + "        " + ctype(elem) + " n_" + s.name + " = n_at_" + mangle(v.type) + "(" + collection + ", " + index + ");\n";
+                code += pad + "        " + ctype(elem) + " v_" + s.name + " = n_at_" + mangle(v.type) + "(" + collection + ", " + index + ");\n";
                 code += loop + pad + "    }\n" + pad + "}\n";
             } else {
                 if (v.type != "Bool") fail(s.line,"if requires Bool");
@@ -1787,7 +1907,7 @@ string external_code(const Unit &u, const string &signature) {
     string types, args;
     for (const auto &input : u.inputs) {
         types += (types.empty() ? "" : ", ") + ctype(input.second);
-        args += ", n_" + input.first;
+        args += ", v_" + input.first;
     }
     if (u.code.kind.empty())
         return signature + " {\n    return n_op_" + u.code.symbol + "(&n_runtime" + args + ");\n}\n\n";
@@ -1819,7 +1939,7 @@ string compile(Program &p) {
         Env env;
         for (const auto &input : u.inputs) {
             if (!params.empty()) params += ", ";
-            params += ctype(input.second) + " n_" + input.first;
+            params += ctype(input.second) + " v_" + input.first;
             env[input.first] = input.second;
         }
         if (params.empty()) params = "void";
@@ -1945,8 +2065,7 @@ void context(const Program &p, string name, bool deps, bool source, bool json, b
         }
         for (size_t i = 0; i < records.size(); ++i) {
             for (const auto &field : p.records.at(records[i]).fields) {
-                string t = field.second;
-                while (list_type(t)) t = element_type(t);
+                string t = inner_type(field.second);
                 if (p.records.count(t) && seen_records.insert(t).second) records.push_back(t);
             }
         }
@@ -2202,7 +2321,7 @@ void edit_context(const Program &p, const Focus &focus, bool json, Around around
     std::set<string> seen = shown.types;
     seen.insert(name);
     auto add_type = [&](string type) {
-        while (list_type(type)) type = element_type(type);
+        type = inner_type(type);
         if (p.records.count(type) && seen.insert(type).second) records.push_back(type);
     };
     if (unit) {

@@ -156,6 +156,26 @@ end
 5050
 ```
 
+## Maps
+
+A map finds a value by its key. Write the types of the keys and the values. Keys are `Text` or `Int`.
+
+```nave
+unit Main
+    out Text
+    var stock = Map[Text, Int]("tea": 5, "jam": 2)
+    set stock = put(stock, "tea", stock["tea"] - 1)
+    set stock = put(stock, "rice", 8)
+    => toJson(stock) + " " + toText(get(stock, "salt", 0))
+end
+```
+
+```output
+{"tea":4,"jam":2,"rice":8} 0
+```
+
+`stock["salt"]` would stop the program, because there is no such key. `get` gives its last input instead. Use `keys(stock)` to go through a map. The [language reference](language.md#maps) lists all operations.
+
 ## Records
 
 A record groups named fields. Create one by giving its fields in order, or by name.
@@ -288,7 +308,7 @@ When something is wrong, the message gives the file and line, such as `hello.nav
 
 ## What Nave cannot do yet
 
-Programs cannot open windows, use HTTPS or start other programs, unless they call a C library through an [external unit](interoperability.md). There are no generic types, and library units exist separately for `Int` and `Text`. There are no maps, so look values up in a list of records or in an [SQLite](standard-library.md#sqlite) database. Records and lists cannot be compared with `==`. The [roadmap](../README.md#development-roadmap) lists what is planned.
+Programs cannot open windows, use HTTPS or start other programs, unless they call a C library through an [external unit](interoperability.md). There are no generic types, and library units exist separately for `Int` and `Text`. Records, lists and maps cannot be compared with `==`. The [roadmap](../README.md#development-roadmap) lists what is planned.
 
 ## Next steps
 

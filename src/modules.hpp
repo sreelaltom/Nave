@@ -180,6 +180,11 @@ struct Modules {
     }
     string type_name(size_t id, const string &type, int line) const {
         if (list_type(type)) return "List[" + type_name(id,element_type(type),line) + "]";
+        if (type.rfind("Map[",0) == 0 && type.back() == ']') {
+            auto comma = type.find(',');
+            if (comma == string::npos) fail(line,"a map needs the types of its keys and values, as in Map[Text, Int]");
+            return "Map[" + type_name(id,trim(type.substr(4,comma-4)),line) + ", " + type_name(id,trim(type.substr(comma+1,type.size()-comma-2)),line) + "]";
+        }
         return resolve_or_keep(id,type,line);
     }
     // Rewrite type and call names only. Field names and quoted strings remain unchanged.
@@ -205,15 +210,15 @@ struct Modules {
                     while (i < text.size() && ident_char(text[i])) ++i;
                     if (member == i) fail(line,"expected imported name");
                     out += resolve_or_keep(id,name + "." + text.substr(member,i-member),line);
-                } else if (!after_dot && name == "List" && i < text.size() && text[i] == '[') {
+                } else if (!after_dot && (name == "List" || name == "Map") && i < text.size() && text[i] == '[') {
                     size_t start_type = i+1, depth = 1; ++i;
                     while (i < text.size() && depth) {
                         if (text[i] == '[') ++depth;
                         if (text[i] == ']') --depth;
                         if (depth) ++i;
                     }
-                    if (depth) fail(line,"unterminated list type");
-                    out += "List[" + type_name(id,trim(text.substr(start_type,i-start_type)),line) + "]";
+                    if (depth) fail(line,"unterminated " + name + " type");
+                    out += type_name(id,name + "[" + trim(text.substr(start_type,i-start_type)) + "]",line);
                     ++i;
                 } else {
                     size_t next = i;
@@ -278,6 +283,7 @@ struct Modules {
     }
     string display_type(const string &type) const {
         if (list_type(type)) return "List[" + display_type(element_type(type)) + "]";
+        if (map_type(type)) return "Map[" + key_type(type) + ", " + display_type(value_type(type)) + "]";
         return display_name(type);
     }
     // Name a declaration the way code in module id would write it. Declarations
@@ -293,6 +299,7 @@ struct Modules {
     }
     string local_type(size_t id, const string &type) const {
         if (list_type(type)) return "List[" + local_type(id,element_type(type)) + "]";
+        if (map_type(type)) return "Map[" + key_type(type) + ", " + local_type(id,value_type(type)) + "]";
         return local_name(id,type);
     }
     // Find a declaration for editing. Private ones can be selected too, because

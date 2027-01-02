@@ -217,16 +217,16 @@ let x = true && false|unexpected character &, use and
 let x = !true|unexpected token !, use not
 let x = 1 !== 2|unexpected token =, use !=
 let x = 'a'|unexpected character ', a Text needs double quotes
-let x = P{a: 1}|unexpected character {, create a record with Name(field: value)
+let x = P{a: 1}|unexpected character {, create a record with Name(field: value) or a map with Map[Text, Int]("a": 1)
 let x = null|unknown value null, there is no null, use a record with present and value, such as core.MaybeInt
-let x = l.size|use size(value) for the length of a Text or List
+let x = l.size|use size(value) for the length of a Text, List or Map
 let x = 2 ** 3|unexpected token *, use PowInt from std/math.nave for powers
 let x = 5 // 2|unexpected token /, / between Ints already gives an Int
 let x = l[0:1]|there are no slices, use SliceInt or SliceText from std/collections.nave, or Slice from std/text.nave
 let x = 1 < 2 < 3|unexpected token <, comparisons do not chain, join two with and
 let x = l == l|cannot compare List[Int] and List[Int], compare their fields or elements
 let x = 1 +|expected expression after +, a statement must fit on one line
-set l[0] = 2|a list element cannot be changed, build a new list with append
+set l[0] = 2|an element cannot be changed, use set l = put(l, key, value) for a map, or build a new list with append
 set p.a = 2|a field cannot be changed, copy the record instead: set p = RecordName(p, a: ...)
 // note|a comment starts with #
 P

@@ -379,6 +379,20 @@ Decimals were written with 17 digits, so 33.1 appeared as `33.100000000000001` i
 
 Values that need 16 or 17 digits take about 2.7 times as long, because shorter texts are tried first. Checking the example backend took 14.3 ms, compared with 14.4 ms before, and checking the 119 files of the large project 58.9 ms, compared with 57.6 ms. The compiler file grew by 7 percent, and the AI guide from 10.9 to 11.1 KB. Whether reporting all mistakes at once and the new hints save tokens has not been measured with models.
 
+### Maps
+
+`python3 benchmarks/maps.py` compares maps with Python 3.14 dictionaries. The figures are medians of 15 interleaved runs on one machine, including process startup, which is about 1 ms for Nave and 10 ms for Python.
+
+| Task | Direct | C | Python |
+| --- | --- | --- | --- |
+| Count 1,000,000 words, 50,000 distinct | 278 ms | 268 ms | 517 ms |
+| Add 1,000,000 Int keys and read them | 322 ms | 209 ms | 325 ms |
+| Find 20,000 names among 2,000 | 3.6 ms | 2.9 ms | 15 ms |
+| The same with a list of records | 102 ms | 64 ms | not measured |
+| Change one map of 10,000 entries 1,000 times, each time from the original | 241 ms | 191 ms | 52 ms |
+
+The last task is the weak case. Each change of an older map copies it, and a copy is slower than `dict(original)` in Python. Counting words used 52 MB, compared with 14 MB in Python, because replaced entries stay until the table is full and freed tables wait for a collection. A program that prints a text grew from 34 to 38 KB, as each program contains the map routines. The AI guide grew from 11.1 to 11.5 KB. Whether maps save tokens or mistakes has not been measured with models.
+
 ### Code placement
 
 On one AMD Ryzen 7 5800H, shifting otherwise identical native code by nine different offsets changed the median time of recursive `fib(31)` and a self-tail-call loop by about 2 ms, or 15 to 20 percent. With each unit aligned to 64 bytes, the spread fell to 0.44 ms and 0.28 ms. Alignment to 16 or 32 bytes was less consistent. These are medians of 58 interleaved runs of two small workloads on one machine, including process startup. Treat small timing differences between compiler versions with caution.

@@ -55,7 +55,7 @@ unit Main
 end
 ```
 
-Nave supports Int, Decimal, Bool, Text, typed lists, records, unit calls, conditionals and iteration. Use `var` and `set` for mutable local values, and copy a record with changes as in `User(user, age: 25)`. `try` takes the value of a call that can fail, or returns the failure. See the [language reference](docs/language.md) for syntax and semantics.
+Nave supports Int, Decimal, Bool, Text, typed lists and maps, records, unit calls, conditionals and iteration. Use `var` and `set` for mutable local values, and copy a record with changes as in `User(user, age: 25)`. `try` takes the value of a call that can fail, or returns the failure. See the [language reference](docs/language.md) for syntax and semantics.
 
 Decimal uses binary floating point and is unsuitable for exact financial calculations. Use [std.exact](docs/standard-library.md#exact) for exact base-10 numbers such as amounts of money.
 
@@ -277,6 +277,7 @@ The proposed library names below describe the intended Nave ecosystem. Names and
 - [x] Find the standard library from any folder, and install the compiler with `make install`.
 - [x] Write Decimals with the fewest digits that read back as the same number.
 - [x] Compare random programs on both backends with Python in the test suite.
+- [x] Add typed maps with Int or Text keys, and compare their speed with Python.
 - [ ] Add HTTPS, binary bodies and a way to finish cleanly when a server is stopped.
 
 ### v0.7 — Web applications
