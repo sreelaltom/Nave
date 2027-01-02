@@ -22,6 +22,33 @@ struct Change {
     bool sure;
     size_t steps;
 };
+// Write a file. Line ends and a byte order mark stay as they were.
+void write_source(const string &file, string text, const string &shown) {
+    std::ifstream input(file,std::ios::binary);
+    std::stringstream old;
+    old << input.rdbuf();
+    const string before = old.str();
+    input.close();
+    if (before.find("\r\n") != string::npos) {
+        string converted;
+        for (char c : text) converted += c == '\n' ? string("\r\n") : string(1,c);
+        text = converted;
+    }
+    if (before.rfind("\xef\xbb\xbf",0) == 0 && text.rfind("\xef\xbb\xbf",0) != 0) text = "\xef\xbb\xbf" + text;
+    std::ofstream output(file,std::ios::binary | std::ios::trunc);
+    output << text;
+    if (!output.flush()) throw Error("cannot write " + shown);
+}
+// Forget the program that was read last.
+void forget() {
+    locations.clear();
+    read_lines.clear();
+    problems.clear();
+    fixes.clear();
+    skipped.clear();
+    statements.clear();
+    checked.clear();
+}
 struct Corrections {
     string path;
     vector<string> also;
@@ -141,13 +168,7 @@ struct Corrections {
         changed_files.clear();
         for (const auto &change : changes) origins[change.first.file];
         for (auto &file : origins) changed_files[file.first] = text_of(file.first,&file.second);
-        locations.clear();
-        read_lines.clear();
-        problems.clear();
-        fixes.clear();
-        skipped.clear();
-        statements.clear();
-        checked.clear();
+        forget();
         try {
             Program program(path,also);
             compile(program);
@@ -207,24 +228,12 @@ struct Corrections {
         if (count > limit) result += std::to_string(count-limit) + " more\n";
         return result;
     }
-    // Write the changed files. Line ends and a byte order mark stay as they were.
+    // Write the changed files.
     void apply() const {
         std::set<string> touched;
         for (const auto &change : changes) touched.insert(change.first.file);
         for (const auto &file : touched) {
-            std::ifstream input(file,std::ios::binary);
-            std::stringstream old;
-            old << input.rdbuf();
-            string text = text_of(file), before = old.str();
-            if (before.find("\r\n") != string::npos) {
-                string converted;
-                for (char c : text) converted += c == '\n' ? string("\r\n") : string(1,c);
-                text = converted;
-            }
-            if (before.rfind("\xef\xbb\xbf",0) == 0) text = "\xef\xbb\xbf" + text;
-            std::ofstream output(file,std::ios::binary | std::ios::trunc);
-            output << text;
-            if (!output.flush()) throw Error("cannot write " + shown.at(file));
+            write_source(file,text_of(file),shown.at(file));
         }
     }
 };

@@ -78,13 +78,42 @@ nave context app/main.nave prices.Total --also tools/report.nave
 
 The search covers the directory that holds all files of the program and everything below it, except hidden directories. It stops after 5,000 entries and then says that it is incomplete.
 
+## Edits by name
+
+`nave edit FILE` reads declarations from standard input, puts each in the place of the one with the same name, and checks the program that starts at `FILE`. The file of a declaration does not have to be known or opened.
+
+```sh
+nave edit main.nave <<'E'
+import "std/math.nave" as math
+unit pricing.Total
+    item: Item
+    count: Int
+    out Int
+    => math.MaxInt(item.price * count, 1)
+end
+unit Main
+-    => Total(item, 2)
++    => Total(item, 3)
+E
+```
+
+- A whole declaration replaces the old one. It stays exported, and the comment above it stays when the new text has none.
+- After the first line of a declaration, `-` takes out a line, `+` puts one in, and a space keeps it. Lines are compared without the space around them. A line that stands there more than once needs the line before it. This is the form in which mistakes are shown, so a shown correction can be used as it is.
+- A declaration with a new name is added after the one before it in the text, or at the end of the entry file, with a message such as `added Shipping to main.nave`. Write `unit pricing.nave::Shipping` to choose the file.
+- `import` lines are added to the file of the declaration after them, unless they are there already.
+- `delete Total` removes a declaration and the comment above it.
+- A name in several files needs its file, as in `unit pricing.Total` or `unit shop/pricing.nave::Total`. Library files cannot be changed.
+- If `FILE` does not exist, it is written with the text.
+
+When a part of the text does not fit, the message says why and nothing is written. Otherwise the files are written, also when the program now has mistakes, and these are shown as `nave check` shows them. They can be in units that the change did not touch, such as callers after a new input. `--fix` writes the corrections that were found.
+
 ## Editing workflow
 
 1. Retrieve the edit context of all units, records and fields that change, in one command.
 2. Read the source of a used unit when its contract and comments are not enough.
-3. Edit the smallest relevant unit. Preserve its contract unless the task requires a change.
-4. Run `nave check FILE`. It shows every line with an error, and a [correction](language.md#error-messages) where it found one. Add `--fix` to have these written, then change the lines that are left.
-5. Run relevant examples or tests. When a contract or record changes, update the lines listed in its context.
+3. Change units with [`nave edit`](#edits-by-name). Edit the smallest relevant unit. Preserve its contract unless the task requires a change.
+4. Look at what it shows: every line with an error in the whole program, and a [correction](language.md#error-messages) where it found one. Add `--fix` to have these written, then change the lines that are left. After changes with other tools, run `nave check FILE`.
+5. Run relevant examples or tests. When a record or the meaning of a unit changes, also look at the lines listed in its context, as these may still pass the check.
 6. Refresh context after editing.
 
 Context follows imports across files, as described below. Automatic behavioral summaries remain planned. The [v0.3 benchmark](../benchmarks/README.md) measures context size and provides tasks for evaluating candidate edits.
