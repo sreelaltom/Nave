@@ -1,0 +1,229 @@
+# Splits a line of source into tokens.
+import "std/text.nave" as text
+
+# kind is name, number, text, sign, bad or end. at counts from the start of the trimmed line, and after is the character that follows, or "".
+# full is the name that the whole program uses for a declaration, and declared is true when there is one.
+# In a bad token, full is the message about it.
+export record Token
+    kind: Text
+    text: Text
+    at: Int
+    after: Text
+    full: Text
+    declared: Bool
+end
+
+# A line without the space around it and without its comment. Its last token has the kind end.
+# bad is true when one of them is.
+export record Line
+    code: Text
+    tokens: List[Token]
+    bad: Bool
+end
+
+export unit IsLetter
+    character: Text
+    out Bool
+    => character >= "a" and character <= "z" or character >= "A" and character <= "Z" or character == "_"
+end
+
+export unit IsDigit
+    character: Text
+    out Bool
+    => character >= "0" and character <= "9" and size(character) == 1
+end
+
+export unit IsName
+    word: Text
+    out Bool
+    if word == "" or IsDigit(text.Slice(word, 0, 1))
+        => false
+    end
+    for character in splitText(word, "")
+        if not (IsLetter(character) or IsDigit(character))
+            => false
+        end
+    end
+    => true
+end
+
+# Words with a meaning of their own, which cannot be names.
+export unit IsReserved
+    word: Text
+    out Bool
+    => text.Contains(" unit out end let if else uses try fail true false not and or record for while in var set Int Decimal Bool Text List Map size joinText splitText append toText toInt toJson import export as ", " " + word + " ")
+end
+
+unit IsSpace
+    character: Text
+    out Bool
+    => character == " " or character == "\t" or character == "\r" or character == "\n"
+end
+
+# The place after the letters, digits and _ from at on.
+unit NameEnd
+    characters: List[Text]
+    at: Int
+    out Int
+    var next = at
+    while next < size(characters) and (IsLetter(characters[next]) or IsDigit(characters[next]))
+        set next = next + 1
+    end
+    => next
+end
+
+unit DigitsEnd
+    characters: List[Text]
+    at: Int
+    out Int
+    var next = at
+    while next < size(characters) and IsDigit(characters[next])
+        set next = next + 1
+    end
+    => next
+end
+
+# The place after a text that starts at a quote, or -1 when it has no end.
+unit QuoteEnd
+    characters: List[Text]
+    at: Int
+    out Int
+    var next = at + 1
+    while next < size(characters)
+        if characters[next] == "\\"
+            set next = next + 2
+        else if characters[next] == "\""
+            => next + 1
+        else
+            set next = next + 1
+        end
+    end
+    => 0 - 1
+end
+
+# The place after a number, or -1 when the digits of its exponent are missing.
+unit NumberEnd
+    characters: List[Text]
+    at: Int
+    out Int
+    var next = DigitsEnd(characters, at)
+    if next < size(characters) and characters[next] == "."
+        set next = DigitsEnd(characters, next + 1)
+    end
+    if next < size(characters) and (characters[next] == "e" or characters[next] == "E")
+        set next = next + 1
+        if next < size(characters) and (characters[next] == "+" or characters[next] == "-")
+            set next = next + 1
+        end
+        let stop = DigitsEnd(characters, next)
+        if stop == next
+            => 0 - 1
+        end
+        => stop
+    end
+    => next
+end
+
+# What to write instead of a character that other languages use.
+unit CharacterHint
+    character: Text
+    out Text
+    if character == "&"
+        => ", use and"
+    else if character == "|"
+        => ", use or"
+    else if character == "'" or character == "`"
+        => ", a Text needs double quotes"
+    else if character == ";"
+        => ", a statement ends with its line"
+    else if character == "{"
+        => ", create a record with Name(field: value) or a map with Map[Text, Int](\"a\": 1)"
+    else if character == "}"
+        => ", blocks close with end"
+    else if character == "?"
+        => ", use an if block"
+    else if character == "$"
+        => ", join texts with +"
+    else if character == "^"
+        => ", use PowInt from std/math.nave for powers"
+    end
+    => ""
+end
+
+unit CharacterProblem
+    character: Text
+    out Text
+    if character > "~"
+        => "unexpected character outside a Text"
+    end
+    => "unexpected character " + character + CharacterHint(character)
+end
+
+export unit ReadLine
+    source: Text
+    out Line
+    let code = text.Trim(source)
+    let characters = splitText(code, "")
+    var tokens = List[Token]()
+    var bad = false
+    var at = 0
+    var stop = 0
+    var ends = size(code)
+    while at < ends
+        let character = characters[at]
+        var kind = "sign"
+        var wrong = ""
+        set stop = at + 1
+        if IsLetter(character)
+            set kind = "name"
+            set stop = NameEnd(characters, stop)
+        else if IsSpace(character)
+            set kind = ""
+        else if character == "\""
+            set kind = "text"
+            set stop = QuoteEnd(characters, at)
+            if stop < 0
+                set stop = ends
+                set wrong = "unterminated text literal"
+            end
+        else if character == "#"
+            set kind = ""
+            set ends = at
+        else if IsDigit(character) or character == "." and stop < ends and IsDigit(characters[stop])
+            set kind = "number"
+            set stop = NumberEnd(characters, at)
+            if stop < 0
+                set stop = NameEnd(characters, at)
+                set wrong = "invalid exponent"
+            end
+        else if character == "<" or character == ">" or character == "!" or character == "="
+            if stop < ends and characters[stop] == "="
+                set stop = stop + 1
+            end
+        else if not text.Contains("+-*/%(),:[].", character)
+            set wrong = CharacterProblem(character)
+        end
+        if kind != ""
+            var word = character
+            if stop > at + 1
+                set word = text.Slice(code, at, stop - at)
+            end
+            if wrong != ""
+                set kind = "bad"
+                set bad = true
+            else
+                set wrong = word
+            end
+            var after = ""
+            if stop < ends
+                set after = characters[stop]
+            end
+            set tokens = append(tokens, Token(kind, word, at, after, wrong, false))
+        end
+        set at = stop
+    end
+    if ends == size(code)
+        => Line(code, append(tokens, Token("end", "", ends, "", "", false)), bad)
+    end
+    => Line(text.Trim(text.Slice(code, 0, ends)), append(tokens, Token("end", "", ends, "", "", false)), bad)
+end
