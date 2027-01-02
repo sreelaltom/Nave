@@ -1,13 +1,16 @@
-"""Compare the time of common tasks in Nave, Python and C.
+"""Compare Nave with Python, C, C++, Go, Rust and Java on common tasks.
 
-Run python3 benchmarks/speed.py after make. Words choose tasks by title. The C programs in
-speed_c are written as one usually would, with the standard library. All programs do the same work and
-must give the same answer. The time of an empty program is subtracted, so the figures
-compare the work and not the start of each language. --json prints the results as JSON.
+Run python3 benchmarks/speed.py after make. Words choose tasks by title. Languages that are not installed are
+left out. The programs in the speed_ folders are written as one usually would, with the standard library. All
+programs do the same work and must give the same answer. The time of an empty program is subtracted, so the
+figures compare the work and not the start of each language, which is shown apart. --json prints the results
+as JSON, and --tokens counts the model tokens of each program with tiktoken. ROUNDS sets how often each
+program runs.
 """
 import json
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import sys
@@ -389,49 +392,119 @@ def main(limit):
 print(main(300000))
 """),
 }
-# The C program of each task in order.
-HAND_WRITTEN = ["calls", "numbers", "decimals", "primes", "lists", "records", "sorting", "text", "words", "squares", "write", "read", "steps"]
-EMPTY = ("\nunit Main\n    out Int\n    => 1\nend\n", "print(1)\n")
+# The name of the program of each task in the speed_ folders, in order.
+NAMES = ["calls", "numbers", "decimals", "primes", "lists", "records", "sorting", "text", "words", "squares", "write", "read", "steps"]
+EMPTY = {
+    "nave": "\nunit Main\n    out Int\n    => 1\nend\n",
+    "py": "print(1)\n",
+    "c": '#include <stdio.h>\nint main(void) { puts("1"); }\n',
+    "cpp": '#include <iostream>\nint main() { std::cout << "1\\n"; }\n',
+    "go": 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println(1)\n}\n',
+    "rs": 'fn main() {\n    println!("1");\n}\n',
+    "java": "class Main {\n    public static void main(String[] args) {\n        System.out.println(1);\n    }\n}\n",
+}
+NAVE = str(os.environ.get("NAVE", root / "build/nave"))
+# The file ending, the tool that must be installed, how to build and how to run. {} is the path without the ending.
+LANGUAGES = {
+    "Nave": ("nave", NAVE, [NAVE, "build", "{}.nave", "-o", "{}.native", "--backend", "native"], ["{}.native"]),
+    "Nave by C": ("nave", "cc", [NAVE, "build", "{}.nave", "-o", "{}.byc", "--backend", "c"], ["{}.byc"]),
+    "C": ("c", "cc", ["cc", "-O2", "-w", "{}.c", "-o", "{}.fromc"], ["{}.fromc"]),
+    "C++": ("cpp", "c++", ["c++", "-O2", "-w", "{}.cpp", "-o", "{}.fromcpp"], ["{}.fromcpp"]),
+    "Go": ("go", "go", ["go", "build", "-o", "{}.fromgo", "{}.go"], ["{}.fromgo"]),
+    "Rust": ("rs", "rustc", ["rustc", "--edition", "2021", "-C", "opt-level=3", "{}.rs", "-o", "{}.fromrust"], ["{}.fromrust"]),
+    "Java": ("java", "javac", ["javac", "-d", "{}.classes", "{}.java"], ["java", "-cp", "{}.classes", "Main"]),
+    "Python": ("py", "python3", None, ["python3", "{}.py"]),
+}
+FOLDERS = {"c": "speed_c", "cpp": "speed_cpp", "go": "speed_go", "rs": "speed_rust", "java": "speed_java"}
+
+
+def source_of(title, ending):
+    """The program of a task, or None when the standard library of the language lacks what it needs."""
+    if title == "empty":
+        return EMPTY[ending]
+    nave, python = TASKS[title]
+    if ending == "nave":
+        return "".join(line + "\n" for line in IMPORTS.splitlines() if f"{line.split()[-1]}." in nave) + nave
+    if ending == "py":
+        return python
+    path = root / "benchmarks" / FOLDERS[ending] / f"{NAMES[list(TASKS).index(title)]}.{ending}"
+    return path.read_text() if path.exists() else None
+
+
+def token_counter():
+    """Counts model tokens. The first use downloads the table of o200k_base."""
+    import tiktoken
+    encoding = tiktoken.get_encoding("o200k_base")
+    return lambda text: len(encoding.encode(text.strip()))
+
+
+def measure(tasks, languages, rounds):
+    """Gives the run times, build times and peak memory of each title and language."""
+    times, builds, memory, answers, commands = {}, {}, {}, {}, {}
+    with tempfile.TemporaryDirectory() as name:
+        for number, title in enumerate(tasks):
+            for language in languages:
+                ending, _, build, run = LANGUAGES[language]
+                source = source_of(title, ending)
+                if source is None:
+                    continue
+                base = f"{name}/p{number}"
+                Path(f"{base}.{ending}").write_text(source)
+                job = title, language
+                # A new comment each time, because Go and Nave keep what they built before.
+                for turn in range((3 if title == "empty" else 1) if build else 0):
+                    Path(f"{base}.{ending}").write_text(f"{source}\n{'#' if ending == 'nave' else '//'} {time.time_ns()}\n")
+                    start = time.perf_counter()
+                    subprocess.run([part.replace("{}", base) for part in build], check=True)
+                    builds.setdefault(job, []).append((time.perf_counter() - start) * 1000)
+                commands[job] = [part.replace("{}", base) for part in run]
+        for _ in range(rounds):
+            for job, command in commands.items():
+                start = time.perf_counter()
+                done = subprocess.run(command, capture_output=True, text=True, check=True)
+                times.setdefault(job, []).append((time.perf_counter() - start) * 1000)
+                if answers.setdefault(job[0], done.stdout) != done.stdout:
+                    raise SystemExit(f"{job} gave {done.stdout}, not {answers[job[0]]}")
+        if shutil.which("/usr/bin/time"):
+            for job, command in commands.items():
+                done = subprocess.run(["/usr/bin/time", "-f", "%M", *command], capture_output=True, text=True, check=True)
+                memory[job] = round(int(done.stderr.split()[-1]) / 1024, 1)
+    middle = lambda found: {job: statistics.median(values) for job, values in found.items()}
+    return middle(times), middle(builds), memory
+
+
+def show(title, languages, rows, places=0):
+    print(f"\n{title:44}" + "".join(f"{language:>11}" for language in languages))
+    for name, row in rows.items():
+        print(f"{name:44}" + "".join(f"{row[language]:11.{places}f}" if language in row else f"{'-':>11}" for language in languages))
 
 
 def main():
     chosen = [word for word in sys.argv[1:] if not word.startswith("--")]
-    tasks = {title: task for title, task in TASKS.items() if not chosen or any(word in title for word in chosen)}
-    compiler = Path(os.environ.get("NAVE", root / "build/nave"))
-    with tempfile.TemporaryDirectory() as name:
-        directory, jobs = Path(name), {}
-        for number, (title, (source, python)) in enumerate({"empty": EMPTY, **tasks}.items()):
-            path = directory / f"{number}.nave"
-            path.write_text("".join(line + "\n" for line in IMPORTS.splitlines() if f"{line.split()[-1]}." in source) + source)
-            for backend in ("native", "c"):
-                program = directory / f"{number}{backend}"
-                subprocess.run([compiler, "build", path, "-o", program, "--backend", backend], check=True)
-                jobs[title, backend] = [program]
-            program = directory / f"{number}hand"
-            written = root / f"benchmarks/speed_c/{HAND_WRITTEN[list(TASKS).index(title)]}.c" if title in TASKS else directory / "empty.c"
-            if title not in TASKS:
-                written.write_text('#include <stdio.h>\nint main(void) { puts("1"); }\n')
-            subprocess.run([os.environ.get("CC", "cc"), "-O2", "-w", written, "-o", program], check=True)
-            jobs[title, "hand"] = [program]
-            (directory / f"{number}.py").write_text(python)
-            jobs[title, "python"] = ["python3", directory / f"{number}.py"]
-        times, answers = {job: [] for job in jobs}, {}
-        for _ in range(int(os.environ.get("ROUNDS", "7"))):
-            for job, command in jobs.items():
-                start = time.perf_counter()
-                done = subprocess.run(command, capture_output=True, text=True, check=True)
-                times[job].append((time.perf_counter() - start) * 1000)
-                if answers.setdefault(job[0], done.stdout) != done.stdout:
-                    raise SystemExit(f"{job} gave {done.stdout}, not {answers[job[0]]}")
-    median = {job: statistics.median(values) for job, values in times.items()}
-    results = {title: {language: round(max(median[title, language] - median["empty", language], 0.1), 1)
-                       for language in ("native", "c", "hand", "python")} for title in tasks}
+    titles = [title for title in TASKS if not chosen or any(word in title for word in chosen)]
+    languages = [language for language, (_, tool, _, _) in LANGUAGES.items() if shutil.which(tool)]
+    times, builds, memory = measure(["empty", *titles], languages, int(os.environ.get("ROUNDS", "7")))
+    count = token_counter() if "--tokens" in sys.argv else None
+    sources = {title: {language: source_of(title, LANGUAGES[language][0]) for language in languages if language != "Nave by C"}
+               for title in titles}
+    sizes = {title: {language: len(source.strip().encode()) for language, source in row.items() if source} for title, row in sources.items()}
+    tokens = {title: {language: count(source) for language, source in row.items() if source} for title, row in sources.items()} if count else {}
+    work = {title: {language: round(max(times[title, language] - times["empty", language], 0.1), 1) for language in languages
+                    if (title, language) in times} for title in titles}
+    others = {"start of an empty program, ms": {language: round(times["empty", language], 1) for language in languages},
+              "build of an empty program, ms": {language: round(builds["empty", language], 1) for language in languages if ("empty", language) in builds},
+              "build of a task, median, ms": {language: round(statistics.median(builds[title, language] for title in titles if (title, language) in builds), 1)
+                                              for language in languages if any((title, language) in builds for title in titles)}}
+    used = {title: {language: memory[title, language] for language in languages if (title, language) in memory} for title in titles}
     if "--json" in sys.argv:
-        print(json.dumps({"start": {language: round(median["empty", language], 1) for language in ("native", "c", "hand", "python")}, "milliseconds": results}, indent=2))
+        print(json.dumps({"milliseconds": work, "programs": others, "megabytes": used, "bytes": sizes, "tokens": tokens}, indent=2))
         return
-    print(f"{'milliseconds':44}{'Nave':>8}{'Nave by C':>11}{'C':>8}{'Python':>9}{'Python/Nave':>13}{'Nave/C':>8}")
-    for title, row in results.items():
-        print(f"{title:44}{row['native']:8.1f}{row['c']:11.1f}{row['hand']:8.1f}{row['python']:9.1f}{row['python'] / row['native']:12.1f}x{row['native'] / row['hand']:7.1f}x")
+    show("run time in milliseconds", languages, work, 1)
+    show("programs", languages, others, 1)
+    show("peak memory in megabytes", languages, used)
+    show("source size in bytes", languages, sizes)
+    if tokens:
+        show("source size in tokens", languages, tokens)
 
 
 if __name__ == "__main__":

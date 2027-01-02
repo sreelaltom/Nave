@@ -1,0 +1,398 @@
+{
+  "milliseconds": {
+    "calls: recursive Fibonacci of 32": {
+      "Nave": 10.1,
+      "Nave by C": 3.8,
+      "C": 3.6,
+      "C++": 3.2,
+      "Go": 9.8,
+      "Rust": 5.6,
+      "Java": 8.9,
+      "Python": 253.4
+    },
+    "numbers: 10 million steps of a loop": {
+      "Nave": 27.3,
+      "Nave by C": 27.4,
+      "C": 28.3,
+      "C++": 28.1,
+      "Go": 28.7,
+      "Rust": 31.6,
+      "Java": 41.6,
+      "Python": 1487.8
+    },
+    "decimals: a point moving 5 million steps": {
+      "Nave": 21.3,
+      "Nave by C": 20.2,
+      "C": 20.5,
+      "C++": 20.7,
+      "Go": 20.6,
+      "Rust": 20.1,
+      "Java": 43.9,
+      "Python": 582.0
+    },
+    "primes: test the numbers to 300,000": {
+      "Nave": 22.5,
+      "Nave by C": 23.5,
+      "C": 23.1,
+      "C++": 23.2,
+      "Go": 23.5,
+      "Rust": 20.6,
+      "Java": 30.2,
+      "Python": 598.0
+    },
+    "lists: multiply two 160 by 160 matrices": {
+      "Nave": 8.9,
+      "Nave by C": 7.5,
+      "C": 2.6,
+      "C++": 2.9,
+      "Go": 7.1,
+      "Rust": 4.4,
+      "Java": 42.9,
+      "Python": 197.9
+    },
+    "records: make and add up 1 million": {
+      "Nave": 22.2,
+      "Nave by C": 13.9,
+      "C": 15.8,
+      "C++": 30.6,
+      "Go": 59.5,
+      "Rust": 16.6,
+      "Java": 73.6,
+      "Python": 588.9
+    },
+    "sorting: 300,000 numbers": {
+      "Nave": 7.1,
+      "Nave by C": 6.4,
+      "C": 37.4,
+      "C++": 21.0,
+      "Go": 27.2,
+      "Rust": 9.6,
+      "Java": 121.8,
+      "Python": 129.7
+    },
+    "text: make, join and split 1 million words": {
+      "Nave": 48.4,
+      "Nave by C": 44.8,
+      "C": 127.4,
+      "C++": 145.9,
+      "Go": 129.4,
+      "Rust": 117.3,
+      "Java": 222.5,
+      "Python": 248.6
+    },
+    "maps: count 1 million words": {
+      "Nave": 87.1,
+      "Nave by C": 74.4,
+      "C": 101.4,
+      "C++": 91.7,
+      "Go": 110.1,
+      "Rust": 117.0,
+      "Java": 153.3,
+      "Python": 406.5
+    },
+    "maps: fill and read 1 million numbers": {
+      "Nave": 47.9,
+      "Nave by C": 37.1,
+      "C": 168.3,
+      "C++": 80.2,
+      "Go": 226.6,
+      "Rust": 171.5,
+      "Java": 160.7,
+      "Python": 221.1
+    },
+    "JSON: write 200,000 records": {
+      "Nave": 45.7,
+      "Nave by C": 40.6,
+      "C": 76.4,
+      "Go": 105.0,
+      "Python": 247.7
+    },
+    "JSON: read 50,000 records": {
+      "Nave": 25.9,
+      "Nave by C": 23.8,
+      "C": 42.8,
+      "Go": 73.4,
+      "Python": 166.8
+    },
+    "while: halve or triple, up to 300,000": {
+      "Nave": 78.3,
+      "Nave by C": 37.5,
+      "C": 37.2,
+      "C++": 35.9,
+      "Go": 57.8,
+      "Rust": 30.6,
+      "Java": 67.5,
+      "Python": 2222.3
+    }
+  },
+  "programs": {
+    "start of an empty program, ms": {
+      "Nave": 0.6,
+      "Nave by C": 0.9,
+      "C": 0.8,
+      "C++": 1.5,
+      "Go": 1.9,
+      "Rust": 1.0,
+      "Java": 20.2,
+      "Python": 12.4
+    },
+    "build of an empty program, ms": {
+      "Nave": 2.2,
+      "Nave by C": 345.9,
+      "C": 36.7,
+      "C++": 269.1,
+      "Go": 132.5,
+      "Rust": 185.1,
+      "Java": 412.4
+    },
+    "build of a task, median, ms": {
+      "Nave": 3.8,
+      "Nave by C": 940.6,
+      "C": 55.0,
+      "C++": 363.9,
+      "Go": 140.2,
+      "Rust": 222.1,
+      "Java": 445.5
+    }
+  },
+  "megabytes": {
+    "calls: recursive Fibonacci of 32": {
+      "Nave": 0.4,
+      "Nave by C": 1.7,
+      "C": 1.7,
+      "C++": 3.9,
+      "Go": 2.1,
+      "Rust": 1.9,
+      "Java": 42.1,
+      "Python": 9.5
+    },
+    "numbers: 10 million steps of a loop": {
+      "Nave": 1.7,
+      "Nave by C": 1.7,
+      "C": 1.6,
+      "C++": 3.6,
+      "Go": 2.1,
+      "Rust": 1.9,
+      "Java": 42.3,
+      "Python": 9.8
+    },
+    "decimals: a point moving 5 million steps": {
+      "Nave": 1.8,
+      "Nave by C": 1.6,
+      "C": 1.8,
+      "C++": 3.9,
+      "Go": 2.3,
+      "Rust": 2.0,
+      "Java": 45.3,
+      "Python": 10.1
+    },
+    "primes: test the numbers to 300,000": {
+      "Nave": 1.7,
+      "Nave by C": 1.7,
+      "C": 1.6,
+      "C++": 3.8,
+      "Go": 2.0,
+      "Rust": 1.9,
+      "Java": 42.4,
+      "Python": 9.7
+    },
+    "lists: multiply two 160 by 160 matrices": {
+      "Nave": 5.5,
+      "Nave by C": 3.4,
+      "C": 2.0,
+      "C++": 4.2,
+      "Go": 3.4,
+      "Rust": 2.6,
+      "Java": 45.0,
+      "Python": 9.9
+    },
+    "records: make and add up 1 million": {
+      "Nave": 46.2,
+      "Nave by C": 49.8,
+      "C": 24.8,
+      "C++": 27.3,
+      "Go": 50.6,
+      "Rust": 25.0,
+      "Java": 98.1,
+      "Python": 142.8
+    },
+    "sorting: 300,000 numbers": {
+      "Nave": 13.8,
+      "Nave by C": 13.7,
+      "C": 5.9,
+      "C++": 7.5,
+      "Go": 9.2,
+      "Rust": 6.8,
+      "Java": 61.3,
+      "Python": 24.8
+    },
+    "text: make, join and split 1 million words": {
+      "Nave": 43.9,
+      "Nave by C": 46.3,
+      "C": 82.2,
+      "C++": 104.6,
+      "Go": 49.1,
+      "Rust": 60.1,
+      "Java": 180.0,
+      "Python": 121.5
+    },
+    "maps: count 1 million words": {
+      "Nave": 13.8,
+      "Nave by C": 13.8,
+      "C": 5.5,
+      "C++": 7.1,
+      "Go": 8.1,
+      "Rust": 6.2,
+      "Java": 99.4,
+      "Python": 14.2
+    },
+    "maps: fill and read 1 million numbers": {
+      "Nave": 98.2,
+      "Nave by C": 98.2,
+      "C": 73.3,
+      "C++": 45.1,
+      "Go": 44.1,
+      "Rust": 53.1,
+      "Java": 159.4,
+      "Python": 112.5
+    },
+    "JSON: write 200,000 records": {
+      "Nave": 62.1,
+      "Nave by C": 60.0,
+      "C": 29.5,
+      "Go": 68.8,
+      "Python": 92.8
+    },
+    "JSON: read 50,000 records": {
+      "Nave": 26.0,
+      "Nave by C": 25.9,
+      "C": 25.8,
+      "Go": 14.9,
+      "Python": 34.8
+    },
+    "while: halve or triple, up to 300,000": {
+      "Nave": 0.4,
+      "Nave by C": 1.6,
+      "C": 1.6,
+      "C++": 3.6,
+      "Go": 2.2,
+      "Rust": 1.9,
+      "Java": 42.5,
+      "Python": 9.5
+    }
+  },
+  "bytes": {
+    "calls: recursive Fibonacci of 32": {
+      "Nave": 141,
+      "C": 146,
+      "C++": 139,
+      "Go": 144,
+      "Rust": 121,
+      "Java": 191,
+      "Python": 92
+    },
+    "numbers: 10 million steps of a loop": {
+      "Nave": 293,
+      "C": 238,
+      "C++": 238,
+      "Go": 193,
+      "Rust": 234,
+      "Java": 284,
+      "Python": 192
+    },
+    "decimals: a point moving 5 million steps": {
+      "Nave": 297,
+      "C": 254,
+      "C++": 305,
+      "Go": 199,
+      "Rust": 235,
+      "Java": 315,
+      "Python": 207
+    },
+    "primes: test the numbers to 300,000": {
+      "Nave": 417,
+      "C": 306,
+      "C++": 309,
+      "Go": 283,
+      "Rust": 276,
+      "Java": 369,
+      "Python": 212
+    },
+    "lists: multiply two 160 by 160 matrices": {
+      "Nave": 789,
+      "C": 623,
+      "C++": 674,
+      "Go": 506,
+      "Rust": 474,
+      "Java": 825,
+      "Python": 374
+    },
+    "records: make and add up 1 million": {
+      "Nave": 444,
+      "C": 530,
+      "C++": 445,
+      "Go": 360,
+      "Rust": 409,
+      "Java": 459,
+      "Python": 378
+    },
+    "sorting: 300,000 numbers": {
+      "Nave": 339,
+      "C": 464,
+      "C++": 352,
+      "Go": 251,
+      "Rust": 245,
+      "Java": 449,
+      "Python": 220
+    },
+    "text: make, join and split 1 million words": {
+      "Nave": 443,
+      "C": 1002,
+      "C++": 1031,
+      "Go": 358,
+      "Rust": 317,
+      "Java": 437,
+      "Python": 265
+    },
+    "maps: count 1 million words": {
+      "Nave": 370,
+      "C": 1402,
+      "C++": 356,
+      "Go": 251,
+      "Rust": 332,
+      "Java": 422,
+      "Python": 251
+    },
+    "maps: fill and read 1 million numbers": {
+      "Nave": 332,
+      "C": 1183,
+      "C++": 303,
+      "Go": 214,
+      "Rust": 288,
+      "Java": 362,
+      "Python": 190
+    },
+    "JSON: write 200,000 records": {
+      "Nave": 315,
+      "C": 1647,
+      "Go": 393,
+      "Python": 211
+    },
+    "JSON: read 50,000 records": {
+      "Nave": 569,
+      "C": 2136,
+      "Go": 612,
+      "Python": 246
+    },
+    "while: halve or triple, up to 300,000": {
+      "Nave": 500,
+      "C": 360,
+      "C++": 398,
+      "Go": 329,
+      "Rust": 384,
+      "Java": 465,
+      "Python": 251
+    }
+  },
+  "tokens": {}
+}
