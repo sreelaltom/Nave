@@ -63,7 +63,7 @@ After `make`, run `python3 benchmarks/std_libraries.py`. It needs Python, a C co
 
 ### Edit context
 
-After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 366 units passed, including units with capabilities, external units and the example backend. The median edit context was 628 bytes, compared with 6,552 bytes for the file containing the unit.
+After `make`, run `python3 benchmarks/edit_context.py`. For each unit in the examples and standard libraries, it rebuilds a program from only the unit's edit context, with stubs in place of the units it calls, and checks that the program compiles. In the [recorded results](edit-context-results.json), all 369 units passed, including units with capabilities, external units and the example backend. The median edit context was 627 bytes, compared with 6,552 bytes for the file containing the unit.
 
 Conversions that the guide explains, such as `[5, name]` for a list of database values, are not repeated in each context, so the check adds stubs for them. This shows that the types and contracts are complete. It does not show that an AI edits the unit correctly, and it excludes the language guide that a model needs. Most of these units are small library helpers. Sizes are in bytes because token counts need tiktoken.
 
@@ -321,7 +321,7 @@ Before the trial, trying the tools on this program led to two corrections. `nave
 
 The limits are important. The program is generated from templates, so its files resemble each other more than those of a real project, and changes that suit scripted replacement are easier. The same author wrote the language, the program, the changes and the grader, and corrected the tools with these changes in mind. There are two runs per model, and both models come from one family. No Python type checker or language server was offered.
 
-After `make`, run `python3 benchmarks/large_project/generate.py nave DIRECTORY` to write the program and apply a file from `runs` in that directory with `patch -p1`. Then `python3 benchmarks/large_project/grade.py nave DIRECTORY` grades it. Use `python` instead of `nave` for the other language. See the [recorded results](large_project/results.json).
+After `make`, run `python3 benchmarks/large_project/generate.py nave DIRECTORY` to write the program and apply a file from `runs` in that directory with `patch -p1`. Names ending in `-grouped` and `-units` are the second and third round. Then `python3 benchmarks/large_project/grade.py nave DIRECTORY` grades it. Use `python` instead of `nave` for the other language. See the [recorded results](large_project/results.json).
 
 #### After the trial
 
@@ -338,7 +338,34 @@ Parsing now notes the index of each value in its array, so a path such as `order
 | All 99 reports, one command each | 46.1 s | 3.6 s | 12.0 s |
 | 100,000 small documents, three values each | 0.44 s | 0.45 s | not measured |
 
-Loading now grows in step with the size. It is still about five times as slow as Python for the largest file, where the time goes into reading the text and not into lookups, and Python uses a parser written in C. Python is ahead there but not for small files, because its start takes most of the 0.11 s. The trial was not repeated, so its token counts and times are those of the versions before.
+Loading now grows in step with the size. It is still about five times as slow as Python for the largest file, where the time goes into reading the text and not into lookups, and Python uses a parser written in C. Python is ahead there but not for small files, because its start takes most of the 0.11 s. The token counts and times in the table of the trial are those of the versions before.
+
+#### Later rounds, with shorter edit contexts
+
+In the first round only one of four Nave agents used an edit context. They searched for several names at once and then opened the files around the matches. `nave context FILE NAME...` now [answers that in one command](../docs/ai-context.md#edit-context): it takes several units, records and fields, and shows uses that are alike in several files once. For one unit and two fields that the changes affect, the lines take 5.2 KB, and the whole units around them 13.4 KB. The text searches of the agents for such names returned 15 to 21 KB each, without the units.
+
+Four fresh agents then repeated the changes, with one sentence of the prompt adapted. After four problems that this round showed were corrected, four more did so again. In the last round, units of up to 8,000 bytes are shown without an option, a wrong name no longer hides the others, `status` is enough for `Order.status`, and a record with many uses only counts them. The runs in Python were not repeated.
+
+| Measure, mean of two runs | Nave, first | Nave, lines | Nave, units | Python |
+| --- | --- | --- | --- | --- |
+| Runs that pass all checks, both models | 4 of 4 | 4 of 4 | 4 of 4 | 4 of 4 |
+| Runs that used edit contexts, both models | 1 of 4 | 4 of 4 | 4 of 4 | none available |
+| Tokens for the work, Sonnet | 80,529 | 71,327 | 69,009 | 61,777 |
+| Tokens for the work, Haiku | 94,181 | 91,779 | 99,904 | 90,403 |
+| Output tokens, Sonnet | 13,539 | 12,430 | 12,352 | 11,745 |
+| Output tokens, Haiku | 35,625 | 36,685 | 39,669 | 36,118 |
+| Time of each run, Sonnet | 386 s, 673 s | 90 s, 130 s | 103 s, 112 s | 100 s, 590 s |
+| Time of each run, Haiku | 233 s, 281 s | 176 s, 180 s | 178 s, 211 s | 151 s, 280 s |
+| Time without waiting for commands, Sonnet | 77 s | 69 s | 71 s | 68 s |
+| Time without waiting for commands, Haiku | 157 s | 160 s | 170 s | 152 s |
+
+- All eight new runs used edit contexts, mostly in one or two calls at the start. The command that takes several names is probably the reason, as the earlier prompt also named edit contexts.
+- Sonnet needed 11 and 14 percent fewer tokens than in the first round. It still needed 1.1 times as many as in Python. The single runs range from 62,903 to 79,751, so part of this can be chance.
+- Haiku did not gain. Its tokens were 3 percent lower in one round and 6 percent higher in the other.
+- Showing whole units did not stop the agents from opening files. In all rounds they read about 90,000 to 155,000 characters with text tools, and edit contexts were 4,000 to 22,000. They were used in addition to text searches and not in their place. One agent wrote that it mostly used `grep`.
+- The shorter waiting times also come from the faster `nave run` described above, and from agents that did not wait for commands in the background. They are not an effect of edit contexts alone.
+
+These rounds repeat the changes for which the tool was improved, so they favor Nave. In this generated program many units are alike, which makes the grouping more useful than it would be in most projects. Other changes and programs were not tried.
 
 ### Code placement
 

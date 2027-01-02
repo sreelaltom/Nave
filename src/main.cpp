@@ -197,7 +197,7 @@ struct Program {
     std::map<string,Unit> units;
     std::map<string,Record> records;
     std::set<string> used_types;
-    std::map<string,std::set<int>> field_lines; // Lines reading a field of each record.
+    std::map<string,std::set<int>> field_lines; // Lines reading any field of a record, and each field.
     size_t pos = 0;
     size_t temp_id = 0;
     Unit *open = nullptr; // The unit being parsed.
@@ -1026,6 +1026,7 @@ struct Expression {
             if (record->second.broken) give_up(line);
             program.field_lines[shown[i]].insert(line);
             for (const auto &field : record->second.fields) {
+                program.field_lines[shown[i] + "." + field.first].insert(line);
                 string inner = field.second;
                 while (list_type(inner)) inner = element_type(inner);
                 if (std::find(shown.begin(),shown.end(),inner) == shown.end()) shown.push_back(inner);
@@ -1109,6 +1110,7 @@ struct Expression {
                 bool found = false;
                 for (const auto &f : record->second.fields) {
                     if (f.first == field) {
+                        program.field_lines[v.type + "." + field].insert(line);
                         auto ir = post_ir(v,"field",v.type + ":" + field);
                         v = {f.second,"(" + v.code + ").f_" + field,ir};
                         found = true;
@@ -1904,10 +1906,74 @@ vector<string> outside_importers(const Program &p, size_t owner, bool &complete)
     std::sort(found.begin(),found.end());
     return found;
 }
+struct Use { string owner; int line; };
+// What an edit context is about: a unit, a record or a field of a record. Units
+// with the same name and the same source in several files are one focus.
+struct Focus { vector<string> names; string field; };
+// What was printed for earlier names of the same command.
+struct Shown { std::set<string> types, units; bool any = false; size_t around = 0; };
+// Whether uses are shown as lines, as the whole units around them, or as units when
+// these are short enough.
+enum class Around { lines, units, fitting };
+
+// Calls each(start,end) for every text and number in a source.
+template <class Each> void literals(const string &text, Each each) {
+    for (size_t i=0; i<text.size();) {
+        size_t start = i;
+        if (text[i] == '"') {
+            for (++i; i < text.size() && text[i] != '"'; ++i) if (text[i] == '\\') ++i;
+            i = std::min(i+1,text.size());
+            each(start,i);
+        } else if (ident_start(text[i])) {
+            while (i < text.size() && ident_char(text[i])) ++i;
+        } else if (std::isdigit(static_cast<unsigned char>(text[i]))) {
+            while (i < text.size() && (std::isdigit(static_cast<unsigned char>(text[i])) || (text[i] == '.' && i+1 < text.size() && std::isdigit(static_cast<unsigned char>(text[i+1]))))) ++i;
+            each(start,i);
+        } else ++i;
+    }
+}
+string without_literals(const string &text) {
+    string out;
+    size_t from = 0;
+    literals(text,[&](size_t start, size_t end) { out += text.substr(from,start-from) + "_"; from = end; });
+    return out + text.substr(from);
+}
+// One text for several that only differ in literals, with _ where they do.
+string merged(const vector<string> &texts) {
+    vector<vector<string>> values;
+    for (const auto &text : texts) {
+        values.push_back({});
+        literals(text,[&](size_t start, size_t end) { values.back().push_back(text.substr(start,end-start)); });
+    }
+    string out;
+    size_t from = 0, at = 0;
+    literals(texts[0],[&](size_t start, size_t end) {
+        bool same = std::all_of(values.begin(),values.end(),[&](const auto &item) { return item[at] == values[0][at]; });
+        out += texts[0].substr(from,start-from) + (same ? values[0][at] : "_");
+        from = end;
+        ++at;
+    });
+    return out + texts[0].substr(from);
+}
+// Places as file:line. A file without a directory is in the one named before it.
+string short_places(const vector<string> &places) {
+    string out, directory;
+    for (const auto &place : places) {
+        auto slash = place.rfind('/');
+        string own = slash == string::npos ? "" : place.substr(0,slash+1);
+        bool same = !out.empty() && own == directory && !own.empty();
+        out += (out.empty() ? "" : " ") + (same ? place.substr(slash+1) : !out.empty() && own.empty() && !directory.empty() ? "./" + place : place);
+        directory = own;
+    }
+    return out;
+}
+
 // Everything needed to change one unit or record. For a unit: its source, the
 // contracts it uses, the record types they mention and the lines that call it.
 // For a record: its source, the types of its fields and the lines that use it.
-void edit_context(const Program &p, const string &name, bool json) {
+void edit_context(const Program &p, const Focus &focus, bool json, Around around, Shown &shown) {
+    const string &name = focus.names.front(), &field_name = focus.field;
+    const std::set<string> targets(focus.names.begin(),focus.names.end());
     const Unit *unit = p.units.count(name) ? &p.units.at(name) : nullptr;
     const Record *record = unit ? nullptr : &p.records.at(name);
     const int first = unit ? unit->line : record->line, last = unit ? unit->end : record->end;
@@ -1926,7 +1992,8 @@ void edit_context(const Program &p, const string &name, bool json) {
     for (int line = first; line <= last; ++line) source += (line == first ? "" : "\n") + p.source.at(line-1);
 
     vector<string> uses, records;
-    std::set<string> seen{name};
+    std::set<string> seen = shown.types;
+    seen.insert(name);
     auto add_type = [&](string type) {
         while (list_type(type)) type = element_type(type);
         if (p.records.count(type) && seen.insert(type).second) records.push_back(type);
@@ -1939,17 +2006,18 @@ void edit_context(const Program &p, const string &name, bool json) {
             for (const auto &input : p.units.at(dep).inputs) add_type(input.second);
             add_type(p.units.at(dep).output);
         }
-    } else for (const auto &field : record->fields) add_type(field.second);
+    } else for (const auto &field : record->fields)
+        if (field_name.empty() || field.first == field_name) add_type(field.second);
     for (size_t i=0; i<records.size(); ++i)
         for (const auto &field : p.records.at(records[i]).fields) add_type(field.second);
 
     // Lines outside the declaration that refer to it.
-    struct Use { string owner; int line; };
     vector<Use> callers, created, read, named;
-    auto scan = [&](const string &user, int from, int to, bool failed) {
-        if (user == name) return;
+    auto scan = [&](const string &name, const string &user, int from, int to, bool failed) {
+        if (targets.count(user)) return;
         const std::set<int> *reads = nullptr;
-        if (record && p.field_lines.count(name)) reads = &p.field_lines.at(name);
+        const string read_name = field_name.empty() ? name : name + "." + field_name;
+        if (record && p.field_lines.count(read_name)) reads = &p.field_lines.at(read_name);
         bool may_read = failed && unit == nullptr && p.units.count(user) && p.units.at(user).type_deps.count(name);
         auto start = std::lower_bound(p.lines.begin(),p.lines.end(),from,
             [](const Line &line, int number) { return line.number < number; });
@@ -1961,6 +2029,7 @@ void edit_context(const Program &p, const string &name, bool json) {
             // A unit with a mistake has no complete types, so match field names.
             if (may_read && !reads_field)
                 for (const auto &field : record->fields) {
+                    if (!field_name.empty() && field.first != field_name) continue;
                     size_t at = 0;
                     while ((at = text.find("." + field.first,at)) != string::npos) {
                         at += field.first.size() + 1;
@@ -1968,6 +2037,7 @@ void edit_context(const Program &p, const string &name, bool json) {
                     }
                 }
             if (reads_field) { read.push_back({user,start->number}); continue; }
+            if (!field_name.empty()) continue;
             for (const auto &mention : mentions(text))
                 if (mention.name == name) { named.push_back({user,start->number}); break; }
         }
@@ -1975,9 +2045,15 @@ void edit_context(const Program &p, const string &name, bool json) {
     for (const auto &item : p.order) {
         const Unit &u = p.units.at(item);
         if (u.generated) continue;
-        if (record || u.deps.count(name)) scan(item,u.line+1,u.end,u.failed);
+        for (const auto &target : targets) if (record || u.deps.count(target)) scan(target,item,u.line+1,u.end,u.failed);
     }
-    if (record) for (const auto &item : p.records) scan(item.first,item.second.line+1,item.second.end,false);
+    if (record) for (const auto &item : p.records)
+        for (const auto &target : targets) scan(target,item.first,item.second.line+1,item.second.end,false);
+    // One line can use several units with the same name.
+    if (targets.size() > 1) for (auto *list : {&callers,&created,&read,&named}) {
+        std::set<int> lines;
+        list->erase(std::remove_if(list->begin(),list->end(),[&](const Use &use) { return !lines.insert(use.line).second; }),list->end());
+    }
 
     // Mistakes inside this declaration and its uses matter most. Others are counted.
     vector<int> mistakes;
@@ -1986,9 +2062,14 @@ void edit_context(const Program &p, const string &name, bool json) {
     for (const auto &item : problems)
         if ((item.first >= first && item.first <= last) || related.count(item.first)) mistakes.push_back(item.first);
     size_t others = problems.size() - mistakes.size();
-    bool complete = true, exported = module.exports.count(p.modules.local_name(owner,name));
+    bool complete = true;
     vector<string> outside;
-    if (exported) outside = outside_importers(p,owner,complete);
+    for (const auto &target : targets) {
+        size_t id = p.modules.owners.at((unit ? p.units.at(target).line : p.records.at(target).line)-1);
+        if (!p.modules.files[id].exports.count(p.modules.local_name(id,target))) continue;
+        for (const auto &file : outside_importers(p,id,complete))
+            if (std::find(outside.begin(),outside.end(),file) == outside.end()) outside.push_back(file);
+    }
 
     struct Section { const char *key, *title; const vector<Use> *uses; };
     const vector<Section> sections = unit ? vector<Section>{{"callers","callers",&callers}}
@@ -2049,14 +2130,23 @@ void edit_context(const Program &p, const string &name, bool json) {
         std::cout << "],\"search_complete\":" << (complete ? "true" : "false") << "}\n";
         return;
     }
-    std::cout << "# edit " << place(first) << "\n";
+    vector<string> places, sources;
+    for (const auto &target : focus.names) {
+        places.push_back(place(unit ? p.units.at(target).line : p.records.at(target).line));
+        sources.push_back(unit ? source_for(p,p.units.at(target)) : record_source(p,p.records.at(target)));
+    }
+    std::cout << (shown.any ? "\n" : "") << "# edit " << short_places(places) << "\n";
+    shown.any = true;
     if (!module.imports.empty()) {
         std::cout << "# imports";
         for (const auto &item : module.imports)
             std::cout << " " << item.first << "=" << p.modules.files[item.second].display;
         std::cout << "\n";
     }
-    std::cout << joined(first) << source << "\n";
+    if (field_name.empty()) std::cout << joined(first) << merged(sources) << "\n";
+    else for (const auto &field : record->fields)
+        if (field.first == field_name)
+            std::cout << "record " << p.modules.local_name(owner,name) << ", field " << field.first << ": " << p.modules.local_type(owner,field.second) << "\n";
     if (!problems.empty()) {
         std::cout << "\n# errors\n";
         for (int line : mistakes) std::cout << place(line) << ": " << problems.at(line) << "\n";
@@ -2073,6 +2163,7 @@ void edit_context(const Program &p, const string &name, bool json) {
     if (!records.empty()) std::cout << "\n# types\n";
     for (const auto &type : records) {
         const Record &r = p.records.at(type);
+        shown.types.insert(type);
         // Show a record from the same file as written, so it can be edited.
         string shown = p.modules.local_name(owner,type);
         std::cout << joined(r.line);
@@ -2082,11 +2173,83 @@ void edit_context(const Program &p, const string &name, bool json) {
             std::cout << "    " << field.first << ": " << p.modules.local_type(owner,field.second) << "\n";
         std::cout << "end\n";
     }
+    shown.types.insert(targets.begin(),targets.end());
+    // The units around the uses, with those that are alike together.
+    vector<vector<string>> around_groups;
+    vector<string> before;
+    size_t around_size = 0;
+    {
+        std::set<string> seen_users;
+        std::map<string,size_t> known;
+        for (const auto *list : {&callers,&created,&read}) for (const auto &use : *list) {
+            const string &user = use.owner;
+            if (!p.units.count(user) || !seen_users.insert(user).second) continue;
+            string text = source_for(p,p.units.at(user));
+            if (shown.units.count(user)) {
+                text = p.modules.local_name(p.modules.owners.at(p.units.at(user).line-1),user);
+                if (std::find(before.begin(),before.end(),text) == before.end()) before.push_back(text);
+                continue;
+            }
+            auto added = known.insert({without_literals(text),around_groups.size()});
+            if (added.second) { around_groups.push_back({}); around_size += text.size(); }
+            around_groups[added.first->second].push_back(user);
+        }
+    }
+    const size_t fitting = 8000, total = 20000, many = 12;
+    const bool bodies = around == Around::units || (around == Around::fitting && around_size <= fitting && shown.around + around_size <= total);
+    if (bodies) shown.around += around_size;
+    // Uses that only differ in their file and literals are shown once.
+    auto local = [&](const Use &use) { return p.modules.local_name(p.modules.owners.at(use.line-1),use.owner); };
     for (const auto &section : sections) {
-        if (!section.uses->empty()) std::cout << "\n# " << section.title << "\n";
-        for (const auto &use : *section.uses)
-            std::cout << place(use.line) << " " << p.modules.local_name(p.modules.owners.at(use.line-1),use.owner)
-                      << ": " << source_line(use.line) << "\n";
+        if (section.uses->empty()) continue;
+        if (bodies) continue;
+        std::cout << "\n# " << section.title << "\n";
+        vector<vector<Use>> groups;
+        std::map<string,size_t> known;
+        for (const auto &use : *section.uses) {
+            string key = local(use) + ":" + without_literals(source_line(use.line));
+            auto added = known.insert({key,groups.size()});
+            if (added.second) groups.push_back({});
+            groups[added.first->second].push_back(use);
+        }
+        // A large record is mostly asked for to add a field. Its other uses are counted.
+        if (around != Around::units && section.uses == &read && field_name.empty() && groups.size() > many) {
+            for (const auto &field : record->fields) {
+                size_t count = 0;
+                for (const auto &target : targets) {
+                    auto found = p.field_lines.find(target + "." + field.first);
+                    if (found != p.field_lines.end()) count += found->second.size();
+                }
+                std::cout << field.first << ": " << count << (count == 1 ? " line\n" : " lines\n");
+            }
+            std::cout << "To see them, ask for a field, such as " << p.modules.local_name(owner,name) << "." << record->fields.front().first << ".\n";
+            continue;
+        }
+        if (around != Around::units && section.uses == &named && groups.size() > many) {
+            std::cout << section.uses->size() << " other lines, mostly inputs and outputs of units\n";
+            continue;
+        }
+        for (const auto &group : groups) {
+            vector<string> at, lines;
+            for (const auto &use : group) { at.push_back(place(use.line)); lines.push_back(source_line(use.line)); }
+            if (group.size() == 1) std::cout << at[0] << " " << local(group[0]) << ": " << lines[0] << "\n";
+            else std::cout << local(group[0]) << ": " << merged(lines) << "\n    " << short_places(at) << "\n";
+        }
+    }
+    if (bodies) {
+        if (!around_groups.empty()) std::cout << "\n# used in\n";
+        for (const auto &group : around_groups) {
+            vector<string> at, texts;
+            for (const auto &user : group) {
+                shown.units.insert(user);
+                at.push_back(place(p.units.at(user).line)); texts.push_back(source_for(p,p.units.at(user))); }
+            std::cout << "# " << short_places(at) << "\n" << merged(texts) << "\n";
+        }
+        if (!before.empty()) {
+            std::cout << "\n# also used in units shown above:";
+            for (const auto &item : before) std::cout << " " << item;
+            std::cout << "\n";
+        }
     }
     if (!outside.empty()) {
         std::cout << "\n# also imported by, add with --also to search\n";
@@ -2388,9 +2551,71 @@ void usage() {
     std::cout << "Nave standalone compiler\n"
               << "  nave check FILE [--incremental]\n"
               << "  nave context FILE [--unit NAME] [--deps] [--source] [--json | --compact]\n"
-              << "  nave context FILE --unit NAME --edit [--also FILE] [--json]\n"
+              << "  nave context FILE NAME... [--source | --lines] [--also FILE] [--json]\n"
               << "  nave run FILE [--entry NAME] [--backend auto|native|c] [--allow LIST] [VALUES...]\n"
               << "  nave build FILE -o OUTPUT [--entry NAME] [--backend auto|native|c] [--allow LIST] [--incremental]\n";
+}
+// The units, records or field that a name given to an edit context means.
+vector<Focus> find_focus(const Program &p, const string &name) {
+    auto known = [&](const string &item) { return !item.empty() && (p.units.count(item) || p.records.count(item)); };
+    auto search = [&](const string &item) {
+        vector<string> found;
+        string direct = p.modules.select(item);
+        if (known(direct)) found.push_back(direct);
+        else for (const auto &other : p.modules.elsewhere(item)) {
+            string internal = p.modules.select(other);
+            if (known(internal)) found.push_back(internal);
+        }
+        return found;
+    };
+    vector<string> found = search(name);
+    string field;
+    auto dot = name.rfind('.');
+    if (found.empty() && dot != string::npos) {
+        string last = name.substr(dot+1);
+        for (const auto &item : search(name.substr(0,dot))) {
+            auto record = p.records.find(item);
+            if (record == p.records.end()) continue;
+            string names;
+            for (const auto &entry : record->second.fields) {
+                if (entry.first == last) { found.push_back(item); field = last; }
+                names += (names.empty() ? "" : ", ") + entry.first;
+            }
+            if (found.empty()) throw Error("unknown field " + last + ", " + name.substr(0,dot) + " has " + names);
+        }
+    }
+    // A field without its record, when only one record has it.
+    if (found.empty() && dot == string::npos) {
+        string records;
+        for (const auto &item : p.records)
+            for (const auto &entry : item.second.fields)
+                if (entry.first == name) {
+                    found.push_back(item.first);
+                    size_t id = p.modules.owners.at(item.second.line-1);
+                    records += (records.empty() ? "" : " or ") + p.modules.local_name(id,item.first) + "." + name;
+                }
+        if (found.size() > 1) throw Error("several records have a field " + name + ", use " + records);
+        if (!found.empty()) field = name;
+    }
+    const size_t limit = 20;
+    if (found.empty() || found.size() > limit) {
+        const auto others = p.modules.elsewhere(name);
+        // A declaration that could not be read has its own message.
+        if (others.empty() && !problems.empty()) fail_with_problems();
+        string hint;
+        for (size_t i=0; i<others.size() && i<5; ++i) hint += (i ? " or " : ", use ") + others[i];
+        if (others.size() > 5) hint += " or one of " + std::to_string(others.size()-5) + " more";
+        throw Error((found.empty() ? "unknown unit or record " : "too many declarations called ") + name + hint);
+    }
+    vector<Focus> result;
+    std::map<string,size_t> same;
+    for (const auto &item : found) {
+        string key = field.empty() && p.units.count(item) ? without_literals(source_for(p,p.units.at(item))) : item;
+        auto added = same.insert({key,result.size()});
+        if (added.second) result.push_back({{},field});
+        result[added.first->second].names.push_back(item);
+    }
+    return result;
 }
 int main(int argc, char **argv) {
     try {
@@ -2403,8 +2628,8 @@ int main(int argc, char **argv) {
         if (argc < 3) throw Error("missing file");
         string path = argv[2], selected, entry = "Main", output, backend = "auto", allow;
         bool limited = false;
-        bool deps = false, source = false, json = false, compact = false, incremental = false, edit = false;
-        vector<string> values, also;
+        bool deps = false, source = false, json = false, compact = false, incremental = false, edit = false, lines = false, long_form = false;
+        vector<string> values, also, wanted;
         for (int i = 3; i < argc; ++i) {
             string a = argv[i];
             auto next = [&]() -> string {
@@ -2417,13 +2642,15 @@ int main(int argc, char **argv) {
             else if (command == "context" && a == "--source") source = true;
             else if (command == "context" && a == "--json") json = true;
             else if (command == "context" && a == "--compact") compact = true;
-            else if (command == "context" && a == "--edit") edit = true;
+            else if (command == "context" && a == "--edit") edit = long_form = true;
+            else if (command == "context" && a == "--lines") lines = edit = true;
             else if (command == "context" && a == "--also") also.push_back(next());
             else if ((command == "run" || command == "build") && a == "--entry") entry = next();
             else if ((command == "run" || command == "build") && a == "--backend") backend = next();
             else if ((command == "run" || command == "build") && a == "--allow") { allow = next(); limited = true; }
             else if (command == "build" && (a == "-o" || a == "--output")) output = next();
             else if (command == "run") values.push_back(a);
+            else if (command == "context" && !a.empty() && a[0] != '-') { wanted.push_back(a); edit = true; }
             else throw Error("unexpected argument " + a);
         }
         try {
@@ -2461,24 +2688,27 @@ int main(int argc, char **argv) {
             }
             if (command == "context") {
                 if (edit) {
-                    if (selected.empty() || deps || source || compact)
-                        throw Error("--edit requires --unit and can only be combined with --json");
-                    string found = program.modules.select(selected);
-                    if (!program.units.count(found) && !program.records.count(found)) {
-                        const auto others = program.modules.elsewhere(selected);
-                        // A name that only one file declares needs no path.
-                        if (others.size() == 1) found = program.modules.select(others[0]);
-                        if (!program.units.count(found) && !program.records.count(found)) {
-                            // A declaration that could not be read has its own message.
-                            if (others.empty() && !problems.empty()) fail_with_problems();
-                            string hint;
-                            for (size_t i=0; i<others.size() && i<5; ++i) hint += (i ? " or " : ", use ") + others[i];
-                            if (others.size() > 5) hint += " or one of " + std::to_string(others.size()-5) + " more";
-                            throw Error("unknown unit or record " + selected + hint);
+                    if (!selected.empty()) wanted.insert(wanted.begin(),selected);
+                    if (wanted.empty() || deps || compact || (lines && (source || json)) || (json && (source || wanted.size() > 1)))
+                        throw Error("--edit requires --unit and can only be combined with --json, --lines or --source");
+                    Shown shown;
+                    vector<Focus> all;
+                    // A name that is not found does not hide the others.
+                    string unknown;
+                    for (const auto &item : wanted) {
+                        try { for (auto &focus : find_focus(program,item)) all.push_back(std::move(focus)); }
+                        catch (const ProblemsError &) { throw; }
+                        catch (const Error &e) {
+                            if (wanted.size() == 1) throw;
+                            unknown += (unknown.empty() ? "" : "\nnave: " + path + ": ") + string(e.what());
                         }
                     }
-                    selected = found;
-                    edit_context(program,selected,json); return 0;
+                    if (json && (all.size() > 1 || !all[0].field.empty())) throw Error("--json requires the name of one unit or record");
+                    for (const auto &focus : all)
+                        edit_context(program,focus,json,lines || (long_form && !source) ? Around::lines : source ? Around::units : Around::fitting,shown);
+                    std::cout.flush();
+                    if (!unknown.empty()) throw Error(unknown);
+                    return 0;
                 }
                 if (compact && (!source || json)) throw Error("--compact requires --source and cannot be combined with --json");
                 if (selected.empty() && !deps && !source && !json) { overview(program); return 0; }

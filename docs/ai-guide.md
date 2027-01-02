@@ -171,7 +171,9 @@ Atan2(y: Decimal, x: Decimal) out Decimal
 nave check FILE
 nave run FILE [--entry UNIT] [--allow console,files] [ARGUMENTS...]
 nave context FILE
-nave context FILE --unit NAME --edit
+nave context FILE NAME...
 ```
 
-`FILE` is the entry file of the program. `context FILE` lists every unit by file with its inputs and output, without `std`. `context --edit` prints one unit or record with the contracts it uses and every line in the program that uses it. `NAME` is `Total`, or `pricing.Total` or `path/pricing.nave::Total` when several files have one. It works while the program has errors. Run `check` after every edit. It reports the first error in each unit as `file:line: message`.
+`FILE` is the entry file of the program. Run `check` after every edit. It reports the first error in each unit as `file:line: message`, so after a changed contract it lists the lines to correct.
+
+To find what a change affects, use `context` with names instead of searching the text and opening files. One command takes all units, records and fields that will change, as in `nave context main.nave Total Item.price Base`. It prints each one with its source, the contracts it uses and the whole units that use it, so there is no need to open their files. It knows which record a field belongs to. Units that are alike in several files appear once with all their places, and `_` marks texts and numbers that differ. Long units are shown only as the lines that matter. Add `--source` to see them whole, or `--lines` to see only lines. To add a field to a record, name the record. To change the meaning of a field, name the field. Write `pricing.Total` or `path/pricing.nave::Total` to choose one file. It works while the program has errors. Without names, `context` lists every unit with its inputs and output, which is long for a large program.

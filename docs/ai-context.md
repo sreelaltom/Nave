@@ -1,6 +1,6 @@
 # AI context guide
 
-Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. Add the [library page](ai-libraries.md) when a task involves files, the console, time, JSON, exact numbers or encodings. The guide is about 10 KB and the library page about 14 KB. Keep both in step with language and library changes. `tests/docs.sh` checks their examples and library lists.
+Give a model that does not know Nave the [AI guide](ai-guide.md) once, then the edit context for each unit it changes. Add the [library page](ai-libraries.md) when a task involves files, the console, time, JSON, exact numbers or encodings. The guide is about 11 KB and the library page about 14 KB. Keep both in step with language and library changes. `tests/docs.sh` checks their examples and library lists.
 
 For an overview of a program, name only its entry file. The output has one line per unit, such as `Total(item: Item, count: Int) out Decimal`, grouped by file. Units of a directory called `std` are left out. In a program with many files, search the text or go straight to an edit context instead, because the overview grows with the program.
 
@@ -24,25 +24,45 @@ JSON is an array of objects. Unit objects contain `unit`, `inputs`, `output`, `d
 
 ## Edit context
 
-To change one unit, request its edit context.
+To change units, records or fields, name them after the entry file of the program.
 
 ```sh
-nave context examples/std/report.nave --unit Row --edit
+nave context examples/std/report.nave Row
+nave context examples/modules/main.nave pricing.Total Item.price
 ```
 
 The output contains the unit's source and file imports, a one-line contract for each unit it calls, the record types those contracts mention and each line that calls the unit. Names appear as the unit's own file would write them, so `text.Format(template: Text, values: List[Text]) out Text` can be called exactly as shown. Comments directly above a unit or record are included, so use them to state behavior that types cannot express. A contract with `uses files` or another [capability](language.md#capabilities) belongs to a unit with effects. One without it only computes its result.
 
-Add `--json` for machine-readable output. Always name the entry file of the program, because uses are found only in files it reaches. Select a unit by its name alone when one file declares it, whether or not it is private. Otherwise add the file, as in `pricing.Total` or `path/pricing.nave::Total`. When a name is ambiguous, the message lists the choices. Called units are shown without their source, so request their own edit context when a comment does not explain enough.
+Add `--json` for machine-readable output about one unit or record. Always name the entry file of the program, because uses are found only in files it reaches. Select a unit by its name alone when one file declares it, whether or not it is private. Otherwise add the file, as in `pricing.Total` or `path/pricing.nave::Total`. Units that have the same name in up to 20 files are all shown, and those with the same source together. For more, the message lists choices. `--unit NAME --edit` is a longer way to ask for the lines of one name. Called units are shown without their source, so request their own edit context when a comment does not explain enough.
+
+### Uses in several places
+
+Lines that are alike in several files are shown once, with all places below them. A file without a directory is in the directory named before it. `_` stands for texts and numbers that differ.
+
+```text
+# callers
+Counts: => pricing.LineTotal(line, customer) >= _ and customer.group != _
+    campaigns/blackweek.nave:26 clearance.nave:26 harvest.nave:26
+core/pricing.nave:19 OrderTotal: set total = total + LineTotal(line, customer)
+```
+
+By default, the output has the whole units around these lines under `used in`, also once for all that are alike, so their files need not be opened. When these units have more than 8,000 bytes for one name, or 20,000 in one command, only the lines are shown. Add `--source` to get the units anyway, or `--lines` to get only lines. A name that is not found is reported after the output for the others. When the inputs of a unit change, ask for its callers next if they need new inputs too. Several names in one command share their types and units.
+
+### Fields
+
+A field is named with its record, as in `Stock.minimum` or `model.Stock.minimum`. The output lists the lines that create the record and those that read this field. Fields with the same name in other records are not included, which a text search cannot tell apart.
+
+When only one record has a field with the name, `minimum` is enough.
 
 ### Records
 
 Select a record the same way before changing its fields.
 
 ```sh
-nave context examples/modules/main.nave --unit pricing.Item --edit
+nave context examples/modules/main.nave pricing.Item
 ```
 
-The output contains the record, the types of its fields and three lists of lines. `created by` lists the lines that construct it, which must change when a field is added, removed or moved. Lines that copy a record with changes, such as `Item(item, price: 5)`, are listed too but only depend on the fields they name. `fields read by` lists the lines that read a field. `named by` lists the remaining lines that mention the type.
+The output contains the record, the types of its fields and three lists of lines. `created by` lists the lines that construct it, which must change when a field is added, removed or moved. Lines that copy a record with changes, such as `Item(item, price: 5)`, are listed too but only depend on the fields they name. `fields read by` lists the lines that read a field. `named by` lists the remaining lines that mention the type. When a record has many uses, the last two lists are replaced by the number of lines for each field. Ask for a field to see them.
 
 ### Programs with errors
 
@@ -53,14 +73,14 @@ Edit context works while the program has errors, so it is available in the middl
 Uses are found only in files reachable from the entry file. If other programs in the same directories import an exported declaration's file, the output ends with their names under `also imported by`. Add `--also FILE`, once for each program, to include their lines.
 
 ```sh
-nave context app/main.nave --unit prices.Total --edit --also tools/report.nave
+nave context app/main.nave prices.Total --also tools/report.nave
 ```
 
 The search covers the directory that holds all files of the program and everything below it, except hidden directories. It stops after 5,000 entries and then says that it is incomplete.
 
 ## Editing workflow
 
-1. Retrieve the edit context of the unit or record.
+1. Retrieve the edit context of all units, records and fields that change, in one command.
 2. Read the source of a used unit when its contract and comments are not enough.
 3. Edit the smallest relevant unit. Preserve its contract unless the task requires a change.
 4. Run `nave check FILE`. It reports the first error in each unit, so one run shows most of the places to fix.

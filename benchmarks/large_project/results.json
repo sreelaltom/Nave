@@ -134,6 +134,102 @@
       "seconds": 151,
       "seconds_waiting_for_commands": 9,
       "used_edit_context": false
+    },
+    "sonnet-nave-1-grouped": {
+      "checks_passed": 653,
+      "setup_tokens": 38149,
+      "work_tokens": 62903,
+      "output_tokens": 11896,
+      "requests": 9,
+      "tool_calls": 14,
+      "command_output_characters": 118630,
+      "seconds": 90,
+      "seconds_waiting_for_commands": 28,
+      "used_edit_context": true
+    },
+    "sonnet-nave-2-grouped": {
+      "checks_passed": 653,
+      "setup_tokens": 38145,
+      "work_tokens": 79751,
+      "output_tokens": 12964,
+      "requests": 12,
+      "tool_calls": 16,
+      "command_output_characters": 154722,
+      "seconds": 130,
+      "seconds_waiting_for_commands": 54,
+      "used_edit_context": true
+    },
+    "haiku-nave-1-grouped": {
+      "checks_passed": 653,
+      "setup_tokens": 38159,
+      "work_tokens": 87933,
+      "output_tokens": 36783,
+      "requests": 32,
+      "tool_calls": 32,
+      "command_output_characters": 118097,
+      "seconds": 176,
+      "seconds_waiting_for_commands": 20,
+      "used_edit_context": true
+    },
+    "haiku-nave-2-grouped": {
+      "checks_passed": 653,
+      "setup_tokens": 38161,
+      "work_tokens": 95624,
+      "output_tokens": 36586,
+      "requests": 40,
+      "tool_calls": 40,
+      "command_output_characters": 137187,
+      "seconds": 180,
+      "seconds_waiting_for_commands": 16,
+      "used_edit_context": true
+    },
+    "sonnet-nave-1-units": {
+      "checks_passed": 653,
+      "setup_tokens": 38135,
+      "work_tokens": 74996,
+      "output_tokens": 13089,
+      "requests": 11,
+      "tool_calls": 16,
+      "command_output_characters": 148530,
+      "seconds": 103,
+      "seconds_waiting_for_commands": 29,
+      "used_edit_context": true
+    },
+    "sonnet-nave-2-units": {
+      "checks_passed": 653,
+      "setup_tokens": 38135,
+      "work_tokens": 63021,
+      "output_tokens": 11614,
+      "requests": 8,
+      "tool_calls": 11,
+      "command_output_characters": 122876,
+      "seconds": 112,
+      "seconds_waiting_for_commands": 45,
+      "used_edit_context": true
+    },
+    "haiku-nave-1-units": {
+      "checks_passed": 653,
+      "setup_tokens": 38159,
+      "work_tokens": 94734,
+      "output_tokens": 39027,
+      "requests": 25,
+      "tool_calls": 28,
+      "command_output_characters": 130343,
+      "seconds": 178,
+      "seconds_waiting_for_commands": 14,
+      "used_edit_context": true
+    },
+    "haiku-nave-2-units": {
+      "checks_passed": 653,
+      "setup_tokens": 38157,
+      "work_tokens": 105074,
+      "output_tokens": 40310,
+      "requests": 43,
+      "tool_calls": 43,
+      "command_output_characters": 149863,
+      "seconds": 211,
+      "seconds_waiting_for_commands": 35,
+      "used_edit_context": true
     }
   },
   "after_the_trial": {
@@ -159,6 +255,12 @@
     "all_99_reports_seconds": {
       "nave": 3.6,
       "python": 12.0
+    }
+  },
+  "edit_context_bytes": {
+    "LineTotal Stock.minimum Order.status": {
+      "lines": 5184,
+      "units": 13382
     }
   }
 }
