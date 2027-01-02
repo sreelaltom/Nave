@@ -337,6 +337,7 @@ struct Stmt {
 };
 #include "operations.hpp"
 #include "network.hpp"
+#include "crypto.hpp"
 #include "database.hpp"
 // Effects a unit can have on or learn from the world outside the program.
 const vector<string> capabilities = {"console","files","network","clock","native"};
@@ -369,10 +370,10 @@ struct Unit {
     int called_line = 0;                  // The call that first needed this copy.
     std::set<string> reported; // Unknown names and missing capabilities that need no second message.
 };
-// The part of the runtime that an external unit needs beyond the common one: 1 for network, 2 for database.
+// The part of the runtime that an external unit needs beyond the common one: 1 for network and hashes, 2 for database.
 int operation_part(const Unit &u) {
     if (!u.code.kind.empty()) return 0;
-    return u.uses == vector<string>{"network"} ? 1 : u.code.symbol.rfind("db_",0) == 0 ? 2 : 0;
+    return u.uses == vector<string>{"network"} || u.code.symbol.rfind("crypto_",0) == 0 ? 1 : u.code.symbol.rfind("db_",0) == 0 ? 2 : 0;
 }
 #include "modules.hpp"
 struct Program;
@@ -2964,7 +2965,7 @@ string compile(Program &p) {
         if (item.second.failed) throw Error("internal error: a mistake in " + item.first + " was not reported");
     TypeEmitter types{p};
     try {
-        return types.emit_all() + "\n" + (external ? operations_source() : "") + (parts & 1 ? network_source() : "") + (parts & 2 ? database_source() : "") + declarations + "\n" + bodies;
+        return types.emit_all() + "\n" + (external ? operations_source() : "") + (parts & 1 ? network_source() + crypto_source() : "") + (parts & 2 ? database_source() : "") + declarations + "\n" + bodies;
     } catch (const SourceError &e) {
         report(e);
         return "";

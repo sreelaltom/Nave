@@ -116,6 +116,12 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 | `http_receive` | Int, Bool, Int, Int | Bool | network | http |
 | `http_head` | Int | Text | network | http |
 | `http_body` | Int | Text | network | http |
+| `crypto_random` | Int | Text | clock | crypto |
+| `crypto_hash` | Text, Text | Text | nothing | crypto |
+| `crypto_hmac` | Text, Text, Text | Text | nothing | crypto |
+| `crypto_stretch` | Text, Text, Int | Text | nothing | crypto |
+| `crypto_scrypt` | Text, Text, Int, Int | Text | nothing | crypto |
+| `crypto_same` | Text, Text | Bool | nothing | crypto |
 | `db_open` | Text, Int | Int | files | sqlite |
 | `db_close` | Int | Bool | files | sqlite |
 | `db_script` | Int, Text | Bool | files | sqlite |
@@ -165,6 +171,8 @@ An external unit with the library name `"nave"` calls a runtime operation, as in
 Operations that fail give `""`, `false`, `0` or `-1`. The reason is available from `last_error` until the next operation, so read it in the following statement. `stop` ends the program with a message. The `exact_` operations stop the program instead when the result does not fit an Int. `write_file` takes the path, the text and whether to add to the end. `exact_divide(a, b, places)` gives `a * 10^places / b` with halves rounded to even. `open_stream` takes 0 to read, 1 to replace and 2 to add.
 
 Connections and listeners are numbers that are never used twice, with 0 for a failure. The last input of the receiving, sending, accepting and connecting operations is a time limit in milliseconds, and the one before it in the receiving operations is a size limit in bytes. `http_next(listener, limit)` waits for a complete request on any connection of a listener. `http_receive(connection, headless, limit, timeout)` waits for a response, where `headless` says that the request was `HEAD`. Afterwards `http_head` gives the first line and then a line `name:value` for each header, and `http_body` the decoded body. `http_respond` takes the status line and headers, each ending with a line break, and adds the length and connection headers.
+
+The `crypto_` operations call the OpenSSL library, except for random bytes, which come from the system, and `crypto_same`. Bytes and salts are hexadecimal digits with small letters. `crypto_hash` and `crypto_hmac` take the name of the algorithm first. `crypto_scrypt` takes the power of two for its steps, and the number of repetitions.
 
 The `db_` operations call the SQLite library, which is loaded when a program opens its first database. They have the capability `files`, because that is what SQLite reads and writes. `db_open` takes the path and the time to wait for a lock in milliseconds. `db_start(database, sql)` begins a statement and gives the number of values it needs. The `db_bind_` operations set a value by its place, counted from 1. `db_step` gives 1 for a row, 0 at the end and -1 for an error, and the operations after it read a column, counted from 0. `db_end` finishes the statement and gives the number of rows changed. Each database has one running statement at most, and keeps the last 16 prepared.
 

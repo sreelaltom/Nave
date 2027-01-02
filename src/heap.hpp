@@ -66,7 +66,8 @@ typedef struct {
 typedef struct { struct n_table *table; long long key; uint64_t hash, *slot; } n_found;
 // Connections by place, the number of places in use, the place that was served
 // last and the number of connections so far. A worker sets ready when it first waits for a request.
-#define N_NETWORK struct n_socket **sockets; int socket_top, turn; long long socket_count; struct n_tls *tls; volatile char *ready;
+// The OpenSSL functions of crypto.hpp, or NULL.
+#define N_NETWORK struct n_socket **sockets; int socket_top, turn; long long socket_count; struct n_tls *tls; volatile char *ready; struct n_crypto *crypto;
 // The SQLite library or NULL, and the number of open databases.
 #define N_DATABASE struct n_sqlite *sqlite; int databases;
 #ifdef N_TABLE
@@ -78,6 +79,7 @@ typedef struct n_ops n_ops;
 #include <dirent.h>
 #include <netdb.h>
 #include <poll.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -147,6 +149,7 @@ struct n_ops {
     int (*kill)(pid_t, int);
     int (*prctl)(int, ...);
     long (*sysconf)(int);
+    ssize_t (*getrandom)(void *, size_t, unsigned);
     n_heap *heap;
     const char *error;     // Message of the last failed operation, or NULL.
     FILE *streams[64];     // Open files. Stream numbers are indexes plus one.

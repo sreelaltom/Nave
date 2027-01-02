@@ -50,6 +50,8 @@ import "std/sqlite.nave" as sqlite
 import "std/time.nave" as time
 import "std/json.nave" as json
 import "std/exact.nave" as exact
+import "std/crypto.nave" as crypto
+import "std/accounts.nave" as accounts
 '
 # Table cells are separated by " | " and wrapped in backquotes.
 cells() { awk -F ' \\| ' -v tag="$2" 'index($0,tag) { print }' "docs/$1.md" | grep '^| `' || true; }
@@ -57,6 +59,10 @@ cell() { printf '%s\n' "$1" | awk -F ' \\| ' -v n="$2" '{ c=$n; sub(/^\| /,"",c)
 evaluate() {
     before=
     case $2 in
+        *accounts.*opened.value*) before='let opened = sqlite.Open(":memory:")
+    let made = accounts.Setup(opened.value)
+    let ann = accounts.Register(opened.value, "ann", "correct horse")
+    let token = accounts.Login(opened.value, "ann", "correct horse")';;
         *document*) before='let parsed = json.Parse("{\"a\": {\"b\": [1, 2.5, true, \"x\"]}}")
     let document = parsed.value';;
         *opened.value*|*'(row'*) before='let opened = sqlite.Open("shop.db")
@@ -73,7 +79,8 @@ evaluate() {
         *file.value*) before='let file = io.OpenRead("notes.txt")';;
         *log.value*) before='let log = io.OpenAppend("log.txt")';;
     esac
-    case $before in *sqlite.Open*) set -- "$1" "$2" "$3" '    uses files
+    case $before in *accounts.*) set -- "$1" "$2" "$3" '    uses files, clock
+';; *sqlite.Open*) set -- "$1" "$2" "$3" '    uses files
 ';; esac
     printf '%sunit Main\n%s    out %s\n    %s\n    => %s\nend\n' "$imports" "${4:-}" "$1" "$before" "$2" > "$tmp/row.nave"
     # A result in words cannot be compared.
@@ -88,7 +95,7 @@ evaluate() {
 # Library rows: unit, behavior, example, result. The unit gives the result type.
 rows=0
 : > "$tmp/documented"
-for module in text math items core encoding io fs net url http time json sqlite exact; do
+for module in text math items core encoding io fs net url http time json sqlite exact crypto accounts; do
     file=$module
     if [ "$module" = items ]; then file=collections; fi
     cells standard-library "| \`$module." > "$tmp/rows"
@@ -118,7 +125,7 @@ for module in text math items core encoding io fs net url http time json sqlite 
         rows=$((rows+1))
     done < "$tmp/rows"
 done
-for file in text math collections core encoding io fs net url http time json sqlite exact; do
+for file in text math collections core encoding io fs net url http time json sqlite exact crypto accounts; do
     sed -n "s/^export unit /$file /p" "std/$file.nave"
 done | sort > "$tmp/exported"
 sort "$tmp/documented" | diff - "$tmp/exported"

@@ -1,0 +1,140 @@
+import "encoding.nave" as encoding
+import "text.nave" as text
+
+unit RandomBytes
+    count: Int
+    uses clock
+    out Text
+    from "nave" call crypto_random
+end
+
+unit HashBytes
+    algorithm: Text
+    hex: Text
+    uses nothing
+    out Text
+    from "nave" call crypto_hash
+end
+
+unit CodeBytes
+    algorithm: Text
+    key: Text
+    hex: Text
+    uses nothing
+    out Text
+    from "nave" call crypto_hmac
+end
+
+unit StretchText
+    password: Text
+    salt: Text
+    rounds: Int
+    uses nothing
+    out Text
+    from "nave" call crypto_stretch
+end
+
+unit Scrypt
+    password: Text
+    salt: Text
+    cost: Int
+    turns: Int
+    uses nothing
+    out Text
+    from "nave" call crypto_scrypt
+end
+
+unit SameBytes
+    first: Text
+    second: Text
+    uses nothing
+    out Bool
+    from "nave" call crypto_same
+end
+
+# Random bytes as hexadecimal digits, for tokens and keys that nobody can guess. bytes is 1 to 256.
+export unit Random
+    bytes: Int
+    uses clock
+    out Text
+    => RandomBytes(bytes)
+end
+
+# Compares in a time that does not show how much of the texts is the same. Use it for tokens and signatures.
+export unit Same
+    first: Text
+    second: Text
+    out Bool
+    => SameBytes(first, second)
+end
+
+unit Hex
+    value: Text
+    out Text
+    => encoding.ToHex(encoding.ToUtf8(value))
+end
+
+# The SHA-256 hash of a text, as 64 hexadecimal digits. Too fast for passwords.
+export unit Sha256
+    value: Text
+    out Text
+    => HashBytes("SHA256", Hex(value))
+end
+
+# The signature of a text with a key, HMAC with SHA-256, as 64 hexadecimal digits.
+export unit Sign
+    key: Text
+    value: Text
+    out Text
+    => CodeBytes("SHA256", Hex(key), Hex(value))
+end
+
+# The hash of bytes in hexadecimal digits. algorithm is "SHA256", "SHA1", "SHA512" or another that OpenSSL has.
+# Gives empty text when the algorithm is unknown or the digits are not valid, as the next units do.
+export unit HashHex
+    algorithm: Text
+    hex: Text
+    out Text
+    => HashBytes(algorithm, hex)
+end
+
+# HMAC with SHA-256. All are bytes in hexadecimal digits.
+export unit SignHex
+    key: Text
+    hex: Text
+    out Text
+    => CodeBytes("SHA256", key, hex)
+end
+
+# PBKDF2 with SHA-256, which gives a key of 32 bytes. salt is in hexadecimal digits.
+export unit StretchHex
+    password: Text
+    salt: Text
+    rounds: Int
+    out Text
+    => StretchText(password, salt, rounds)
+end
+
+# A text to store instead of a password. It holds a random salt, so each call gives another one.
+# This takes about a quarter of a second and 32 MB on purpose.
+export unit HashPassword
+    password: Text
+    uses clock
+    out Text
+    let salt = Random(16)
+    => "scrypt$15$3$" + salt + "$" + Scrypt(password, salt, 15, 3)
+end
+
+# Whether a password belongs to a text from HashPassword.
+export unit CheckPassword
+    password: Text
+    stored: Text
+    out Bool
+    let parts = splitText(stored, "$")
+    if size(parts) != 5 or parts[0] != "scrypt" or size(parts[4]) != 64
+        => false
+    end
+    let cost = text.ParseInt(parts[1])
+    let turns = text.ParseInt(parts[2])
+    => SameBytes(Scrypt(password, parts[3], cost.value, turns.value), parts[4])
+end

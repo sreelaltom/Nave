@@ -810,7 +810,7 @@ missing.txt: No such file or directory
 | `console` | Standard input, output and error |
 | `files` | Files and directories |
 | `network` | Connections to other programs and computers, including waiting for them |
-| `clock` | Reading the time and waiting |
+| `clock` | Reading the time, waiting and random values |
 | `native` | Effects of other libraries that the four above do not describe |
 
 A unit must name every capability of the units it calls, and only those, so the line always shows what a unit can do without reading the units below it. The line is part of the contract in [AI context](ai-context.md). Without it, a unit gives the same result for the same inputs and changes nothing outside.

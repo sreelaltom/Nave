@@ -48,6 +48,12 @@ const vector<Operation> operations = {
     {"http_receive",{"Int","Bool","Int","Int"},"Bool","network"},
     {"http_head",{"Int"},"Text","network"},
     {"http_body",{"Int"},"Text","network"},
+    {"crypto_random",{"Int"},"Text","clock"},
+    {"crypto_hash",{"Text","Text"},"Text","nothing"},
+    {"crypto_hmac",{"Text","Text","Text"},"Text","nothing"},
+    {"crypto_stretch",{"Text","Text","Int"},"Text","nothing"},
+    {"crypto_scrypt",{"Text","Text","Int","Int"},"Text","nothing"},
+    {"crypto_same",{"Text","Text"},"Bool","nothing"},
     {"db_open",{"Text","Int"},"Int","files"},
     {"db_close",{"Int"},"Bool","files"},
     {"db_script",{"Int","Text"},"Bool","files"},
@@ -101,7 +107,7 @@ const vector<string> operation_symbols = {
     "opendir","readdir","closedir","mkdir","remove","rename","clock_gettime","nanosleep","strtod","qsort","memmove","strcmp","fsync",
     "fileno","socket","bind","listen","accept4","connect","getaddrinfo","freeaddrinfo","gai_strerror","getnameinfo",
     "getsockname","getpeername","setsockopt","getsockopt","poll","recv","send","shutdown","close","dlopen","dlsym",
-    "fork","waitpid","waitid","getpid","getppid","kill","prctl","sysconf"};
+    "fork","waitpid","waitid","getpid","getppid","kill","prctl","sysconf","getrandom"};
 // Space for the members after the symbols, checked by the C source.
 const size_t operation_state_size = 1024;
 
