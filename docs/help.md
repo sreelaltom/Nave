@@ -69,7 +69,7 @@ The [table of messages](language.md#error-messages) explains more.
 - It makes Linux x86-64 programs. Other systems go through the C backend and are not tested.
 - There are no windows, mobile or browser programs, and no way to start other programs, unless a C library does it through an [external unit](interoperability.md#calling-a-c-library).
 - There are no threads, generic records, functions as values, or packages to download.
-- SQLite and PostgreSQL are the only databases in the library.
+- SQLite, PostgreSQL, MySQL and MariaDB are the only databases in the library. There is none for NoSQL databases such as Redis and MongoDB.
 - A program cannot choose its exit status or react to being stopped.
 - There is no editor plugin, formatter or debugger.
 - The syntax can still change between versions. Nave is a prototype by a small project, and has not been used for large systems.

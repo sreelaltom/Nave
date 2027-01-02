@@ -4,98 +4,7 @@ import "crypto.nave" as crypto
 import "encoding.nave" as encoding
 import "sqlite.nave" as sqlite
 import "text.nave" as text
-import "url.nave" as urls
-
-unit StartConnect
-    host: Text
-    port: Int
-    timeout: Int
-    uses network
-    out Int
-    from "nave" call net_connect
-end
-
-unit StartSecure
-    id: Int
-    host: Text
-    timeout: Int
-    uses network
-    out Bool
-    from "nave" call net_secure
-end
-
-unit PutHex
-    id: Int
-    hex: Text
-    timeout: Int
-    uses network
-    out Bool
-    from "nave" call net_send_hex
-end
-
-unit TakeInt
-    id: Int
-    bytes: Int
-    timeout: Int
-    uses network
-    out Int
-    from "nave" call net_take_int
-end
-
-unit TakeText
-    id: Int
-    bytes: Int
-    timeout: Int
-    uses network
-    out Text
-    from "nave" call net_take
-end
-
-unit TakeName
-    id: Int
-    timeout: Int
-    uses network
-    out Text
-    from "nave" call net_take_zero
-end
-
-unit TakeHex
-    id: Int
-    limit: Int
-    timeout: Int
-    uses network
-    out Text
-    from "nave" call net_receive_hex
-end
-
-unit End
-    id: Int
-    uses network
-    out Bool
-    from "nave" call net_close
-end
-
-unit TextHex
-    value: Text
-    uses nothing
-    out Text
-    from "nave" call text_hex
-end
-
-unit IntHex
-    value: Int
-    bytes: Int
-    uses nothing
-    out Text
-    from "nave" call int_hex
-end
-
-# The message of the last failed operation, or empty text.
-unit Problem
-    uses nothing
-    out Text
-    from "nave" call last_error
-end
+import "wire.nave" as wire
 
 # A connection to a database. timeout is the longest wait for an answer in milliseconds, first 30000.
 # Change it with Database(database, timeout: 5000).
@@ -110,21 +19,6 @@ export record ResultDatabase
     error: Text
 end
 
-record Place
-    user: Text
-    password: Text
-    host: Text
-    port: Int
-    name: Text
-    plain: Bool
-end
-
-record ResultPlace
-    ok: Bool
-    value: Place
-    error: Text
-end
-
 # What a statement gave. changed is the number of rows that it changed or gave.
 record Outcome
     columns: List[Text]
@@ -133,111 +27,11 @@ record Outcome
     error: Text
 end
 
-unit IsLocal
-    host: Text
-    out Bool
-    => host == "localhost" or host == "127.0.0.1" or host == "::1"
-end
-
-unit Parse
-    url: Text
-    out ResultPlace
-    let whole = splitText(url, "?")
-    let scheme = splitText(whole[0], "://")
-    if size(scheme) != 2 or size(whole) > 2 or scheme[0] != "postgres" and scheme[0] != "postgresql"
-        => fail "the address is not like postgres://user:password@host:5432/name"
-    end
-    var plain = false
-    if size(whole) == 2
-        for option in urls.ParseQuery(whole[1])
-            if option.name != "sslmode"
-                => fail "unknown option " + option.name
-            end
-            set plain = option.value == "disable"
-        end
-    end
-    let halves = splitText(scheme[1], "@")
-    if size(halves) != 2
-        => fail "the address must have one @. Write one in a password as %40"
-    end
-    let login = splitText(halves[0], ":")
-    let path = splitText(halves[1], "/")
-    if size(login) > 2 or size(path) != 2
-        => fail "the address is not like postgres://user:password@host:5432/name"
-    end
-    let user = try urls.Decode(login[0])
-    var password = ""
-    if size(login) == 2
-        set password = try urls.Decode(login[1])
-    end
-    var host = path[0]
-    var port = "5432"
-    let ends = splitText(host, ":")
-    if size(ends) > 1 and not text.EndsWith(host, "]")
-        set port = ends[size(ends) - 1]
-        set host = text.Slice(host, 0, size(host) - size(port) - 1)
-    end
-    if text.StartsWith(host, "[")
-        set host = text.Slice(host, 1, size(host) - 2)
-    end
-    let number = text.ParseInt(port)
-    let name = try urls.Decode(path[1])
-    if user == "" or host == "" or name == "" or not number.ok
-        => fail "the address needs a user, a host and the name of the database"
-    end
-    => Place(user, password, host, number.value, name, plain or IsLocal(host))
-end
-
 unit Message
     kind: Text
     body: Text
     out Text
-    => TextHex(kind) + IntHex(size(body) / 2 + 4, 4) + body
-end
-
-unit Zero
-    value: Text
-    out Text
-    => TextHex(value) + "00"
-end
-
-# Gives an error or empty text. A connection that failed is closed, because its answers would no longer fit.
-unit Put
-    database: Database
-    hex: Text
-    uses network
-    out Text
-    let ok = PutHex(database.id, hex, database.timeout)
-    if ok
-        => ""
-    end
-    let problem = Problem()
-    do End(database.id)
-    => "connection lost: " + problem
-end
-
-unit Lost
-    database: Database
-    problem: Text
-    uses network
-    out Text
-    do End(database.id)
-    => "connection lost: " + problem
-end
-
-unit Skip
-    database: Database
-    bytes: Int
-    uses network
-    out Text
-    if bytes <= 0
-        => ""
-    end
-    let part = TakeHex(database.id, bytes, database.timeout)
-    if part == ""
-        => Problem()
-    end
-    => Skip(database, bytes - size(part) / 2)
+    => wire.TextHex(kind) + wire.IntHex(size(body) / 2 + 4, 4) + body
 end
 
 # The message and code of an error that the server sent.
@@ -248,11 +42,11 @@ unit Refusal
     var message = ""
     var code = ""
     while true
-        let field = TakeInt(database.id, 1, database.timeout)
+        let field = wire.TakeInt(database.id, 1, database.timeout)
         if field <= 0
             => message + " (" + code + ")"
         end
-        let value = TakeName(database.id, database.timeout)
+        let value = wire.TakeName(database.id, database.timeout)
         if field == 77
             set message = value
         else if field == 67
@@ -280,19 +74,19 @@ unit TakeLogin
     wanted: Int
     uses network
     out core.ResultText
-    let kind = TakeInt(database.id, 1, database.timeout)
-    let bytes = TakeInt(database.id, 4, database.timeout)
+    let kind = wire.TakeInt(database.id, 1, database.timeout)
+    let bytes = wire.TakeInt(database.id, 4, database.timeout)
     if kind == 69
         let refused = Refusal(database)
         => fail refused
     else if kind != 82
         => fail "the server does not answer as PostgreSQL does"
     end
-    let code = TakeInt(database.id, 4, database.timeout)
+    let code = wire.TakeInt(database.id, 4, database.timeout)
     if code != wanted
         => fail "the login failed"
     end
-    let content = TakeText(database.id, bytes - 8, database.timeout)
+    let content = wire.TakeText(database.id, bytes - 8, database.timeout)
     => content
 end
 
@@ -316,8 +110,8 @@ unit Scram
     out core.ResultText
     let nonce = crypto.Random(18)
     let bare = "n=,r=" + nonce
-    let first = TextHex("n,," + bare)
-    let started = Put(database, Message("p", Zero("SCRAM-SHA-256") + IntHex(size(first) / 2, 4) + first))
+    let first = wire.TextHex("n,," + bare)
+    let started = wire.Put(database.id, database.timeout, Message("p", wire.Zero("SCRAM-SHA-256") + wire.IntHex(size(first) / 2, 4) + first))
     if started != ""
         => fail started
     end
@@ -329,16 +123,16 @@ unit Scram
         => fail "the server sent an invalid login challenge"
     end
     let salted = crypto.StretchHex(password, salt, rounds.value)
-    let client = crypto.SignHex(salted, TextHex("Client Key"))
+    let client = crypto.SignHex(salted, wire.TextHex("Client Key"))
     let proofless = "c=biws,r=" + whole
-    let all = TextHex(bare + "," + challenge + "," + proofless)
+    let all = wire.TextHex(bare + "," + challenge + "," + proofless)
     let proof = crypto.XorHex(client, crypto.SignHex(crypto.HashHex("SHA256", client), all))
-    let answered = Put(database, Message("p", TextHex(proofless + ",p=" + ToBase64(proof))))
+    let answered = wire.Put(database.id, database.timeout, Message("p", wire.TextHex(proofless + ",p=" + ToBase64(proof))))
     if answered != ""
         => fail answered
     end
     let final = try TakeLogin(database, 12)
-    let expected = ToBase64(crypto.SignHex(crypto.SignHex(salted, TextHex("Server Key")), all))
+    let expected = ToBase64(crypto.SignHex(crypto.SignHex(salted, wire.TextHex("Server Key")), all))
     if not crypto.Same(Part(final, "v"), expected)
         => fail "the server does not know the password"
     end
@@ -350,7 +144,7 @@ unit SendPassword
     password: Text
     uses network
     out core.ResultText
-    let sent = Put(database, Message("p", Zero(password)))
+    let sent = wire.Put(database.id, database.timeout, Message("p", wire.Zero(password)))
     if sent != ""
         => fail sent
     end
@@ -360,7 +154,7 @@ end
 # Answers what the server asks for a login with this code.
 unit Prove
     database: Database
-    place: Place
+    place: wire.Place
     code: Int
     rest: Int
     uses network, clock
@@ -368,13 +162,13 @@ unit Prove
     if code == 0
         => ""
     else if code == 10
-        let offered = Skip(database, rest)
+        let offered = wire.Skip(database.id, database.timeout, rest)
         => Scram(database, place.password)
     else if code == 5
-        let salt = TakeInt(database.id, 4, database.timeout)
-        let inner = crypto.HashHex("MD5", TextHex(place.password + place.user))
-        => SendPassword(database, "md5" + crypto.HashHex("MD5", TextHex(inner) + IntHex(salt, 4)))
-    else if code == 3 and (not place.plain or IsLocal(place.host))
+        let salt = wire.TakeInt(database.id, 4, database.timeout)
+        let inner = crypto.HashHex("MD5", wire.TextHex(place.password + place.user))
+        => SendPassword(database, "md5" + crypto.HashHex("MD5", wire.TextHex(inner) + wire.IntHex(salt, 4)))
+    else if code == 3 and (not place.plain or wire.IsLocal(place.host))
         => SendPassword(database, place.password)
     else if code == 3
         => fail "the server asks for the password over a connection without encryption"
@@ -385,30 +179,30 @@ end
 # Logs in and waits until the server is ready.
 unit Greet
     database: Database
-    place: Place
+    place: wire.Place
     uses network, clock
     out core.ResultText
-    let settings = Zero("user") + Zero(place.user) + Zero("database") + Zero(place.name) + Zero("client_encoding") + Zero("UTF8") + "00"
-    let sent = Put(database, IntHex(size(settings) / 2 + 8, 4) + IntHex(196608, 4) + settings)
+    let settings = wire.Zero("user") + wire.Zero(place.user) + wire.Zero("database") + wire.Zero(place.name) + wire.Zero("client_encoding") + wire.Zero("UTF8") + "00"
+    let sent = wire.Put(database.id, database.timeout, wire.IntHex(size(settings) / 2 + 8, 4) + wire.IntHex(196608, 4) + settings)
     if sent != ""
         => fail sent
     end
     while true
-        let kind = TakeInt(database.id, 1, database.timeout)
-        let bytes = TakeInt(database.id, 4, database.timeout)
+        let kind = wire.TakeInt(database.id, 1, database.timeout)
+        let bytes = wire.TakeInt(database.id, 4, database.timeout)
         if bytes < 4
-            => fail "connection lost: " + Problem()
+            => fail "connection lost: " + wire.Problem()
         else if kind == 69
             let refused = Refusal(database)
             => fail refused
         else if kind == 90
-            let state = TakeInt(database.id, 1, database.timeout)
+            let state = wire.TakeInt(database.id, 1, database.timeout)
             => ""
         else if kind == 82
-            let code = TakeInt(database.id, 4, database.timeout)
+            let code = wire.TakeInt(database.id, 4, database.timeout)
             do try Prove(database, place, code, bytes - 8)
         else if kind == 83 or kind == 75 or kind == 78 or kind == 118
-            let skipped = Skip(database, bytes - 4)
+            let skipped = wire.Skip(database.id, database.timeout, bytes - 4)
         else
             => fail "the server does not answer as PostgreSQL does"
         end
@@ -421,24 +215,24 @@ unit Encrypt
     host: Text
     uses network
     out core.ResultText
-    let sent = Put(database, IntHex(8, 4) + IntHex(80877103, 4))
+    let sent = wire.Put(database.id, database.timeout, wire.IntHex(8, 4) + wire.IntHex(80877103, 4))
     if sent != ""
         => fail sent
     end
-    let answer = TakeInt(database.id, 1, database.timeout)
+    let answer = wire.TakeInt(database.id, 1, database.timeout)
     if answer != 83
         => fail "the server offers no encryption. End the address with ?sslmode=disable to connect without it"
     end
-    let ok = StartSecure(database.id, host, database.timeout)
+    let ok = wire.Secure(database.id, host, database.timeout)
     if not ok
-        => fail Problem()
+        => fail wire.Problem()
     end
     => ""
 end
 
 unit Start
     database: Database
-    place: Place
+    place: wire.Place
     uses network, clock
     out core.ResultText
     if not place.plain
@@ -453,16 +247,16 @@ export unit Open
     url: Text
     uses network, clock
     out ResultDatabase
-    let place = try Parse(url)
+    let place = try wire.ParseAddress(url, ["postgres", "postgresql"], 5432)
     let where = place.host + ":" + toText(place.port) + ": "
-    let id = StartConnect(place.host, place.port, 30000)
+    let id = wire.Connect(place.host, place.port, 30000)
     if id == 0
-        => fail where + Problem()
+        => fail where + wire.Problem()
     end
     let database = Database(id, 30000)
     let started = Start(database, place)
     if not started.ok
-        do End(id)
+        do wire.End(id)
         => fail where + started.error
     end
     => database
@@ -473,8 +267,8 @@ export unit Close
     database: Database
     uses network
     out Bool
-    let told = PutHex(database.id, Message("X", ""), 1000)
-    => End(database.id)
+    let told = wire.PutHex(database.id, Message("X", ""), 1000)
+    => wire.End(database.id)
 end
 
 # A value by the number of its type.
@@ -506,15 +300,15 @@ unit TakeShape
     database: Database
     uses network
     out Shape
-    let count = TakeInt(database.id, 2, database.timeout)
+    let count = wire.TakeInt(database.id, 2, database.timeout)
     var columns = List[Text]()
     var types = List[Int]()
     while size(types) < count
-        let name = TakeName(database.id, database.timeout)
-        let origin = TakeInt(database.id, 6, database.timeout)
-        let type = TakeInt(database.id, 4, database.timeout)
-        let width = TakeInt(database.id, 6, database.timeout)
-        let format = TakeInt(database.id, 2, database.timeout)
+        let name = wire.TakeName(database.id, database.timeout)
+        let origin = wire.TakeInt(database.id, 6, database.timeout)
+        let type = wire.TakeInt(database.id, 4, database.timeout)
+        let width = wire.TakeInt(database.id, 6, database.timeout)
+        let format = wire.TakeInt(database.id, 2, database.timeout)
         set columns = append(columns, name)
         set types = append(types, type)
     end
@@ -527,16 +321,16 @@ unit TakeRow
     types: List[Int]
     uses network
     out List[sqlite.Value]
-    let count = TakeInt(database.id, 2, database.timeout)
+    let count = wire.TakeInt(database.id, 2, database.timeout)
     var values = List[sqlite.Value]()
     for type in types
-        let bytes = TakeInt(database.id, 4, database.timeout)
+        let bytes = wire.TakeInt(database.id, 4, database.timeout)
         if bytes < 0
             => values
         else if bytes == 4294967295
             set values = append(values, sqlite.Null())
         else
-            let content = TakeText(database.id, bytes, database.timeout)
+            let content = wire.TakeText(database.id, bytes, database.timeout)
             if content == "" and bytes > 0
                 => values
             end
@@ -566,26 +360,26 @@ unit Collect
     var changed = 0
     var error = ""
     while true
-        let kind = TakeInt(database.id, 1, database.timeout)
-        let bytes = TakeInt(database.id, 4, database.timeout)
+        let kind = wire.TakeInt(database.id, 1, database.timeout)
+        let bytes = wire.TakeInt(database.id, 4, database.timeout)
         if kind < 0 or bytes < 4
-            let lost = Lost(database, Problem())
+            let lost = wire.Lost(database.id, wire.Problem())
             => Outcome([], [], 0, lost)
         else if kind == 68
             let values = TakeRow(database, shape.types)
             if size(values) < size(shape.types)
-                let lost = Lost(database, Problem())
+                let lost = wire.Lost(database.id, wire.Problem())
                 => Outcome([], [], 0, lost)
             end
             set rows = append(rows, sqlite.Row(shape.columns, values))
         else if kind == 90
-            let state = TakeInt(database.id, 1, database.timeout)
+            let state = wire.TakeInt(database.id, 1, database.timeout)
             => Outcome(shape.columns, rows, changed, error)
         else if kind == 84
             set shape = TakeShape(database)
             set rows = []
         else if kind == 67
-            let tag = TakeName(database.id, database.timeout)
+            let tag = wire.TakeName(database.id, database.timeout)
             set changed = Count(tag)
         else if kind == 69
             let refused = Refusal(database)
@@ -594,10 +388,10 @@ unit Collect
             end
         else if kind == 71
             # COPY from the client would wait for data.
-            let skipped = Skip(database, bytes - 4)
-            let stopped = Put(database, Message("f", Zero("COPY is not supported")) + closing)
+            let skipped = wire.Skip(database.id, database.timeout, bytes - 4)
+            let stopped = wire.Put(database.id, database.timeout, Message("f", wire.Zero("COPY is not supported")) + closing)
         else
-            let skipped = Skip(database, bytes - 4)
+            let skipped = wire.Skip(database.id, database.timeout, bytes - 4)
         end
     end
 end
@@ -616,8 +410,8 @@ unit Parameter
     else if value.kind == "bytes"
         set content = "\\x" + value.text
     end
-    let hex = TextHex(content)
-    => IntHex(size(hex) / 2, 4) + hex
+    let hex = wire.TextHex(content)
+    => wire.IntHex(size(hex) / 2, 4) + hex
 end
 
 # Runs one statement. The values travel apart from it, so they cannot change it.
@@ -631,9 +425,9 @@ unit Ask
     for value in values
         set parameters = append(parameters, Parameter(value))
     end
-    let parse = Message("P", "00" + Zero(sql) + "0000")
-    let bind = Message("B", "00000000" + IntHex(size(values), 2) + joinText(parameters, "") + "0000")
-    let sent = Put(database, parse + bind + Message("D", "5000") + Message("E", "0000000000") + Message("S", ""))
+    let parse = Message("P", "00" + wire.Zero(sql) + "0000")
+    let bind = Message("B", "00000000" + wire.IntHex(size(values), 2) + joinText(parameters, "") + "0000")
+    let sent = wire.Put(database.id, database.timeout, parse + bind + Message("D", "5000") + Message("E", "0000000000") + Message("S", ""))
     if sent != ""
         => Outcome([], [], 0, sent)
     end
@@ -647,7 +441,7 @@ export unit Script
     sql: Text
     uses network
     out core.ResultBool
-    let sent = Put(database, Message("Q", Zero(sql)))
+    let sent = wire.Put(database.id, database.timeout, Message("Q", wire.Zero(sql)))
     if sent != ""
         => core.ErrBool(sent)
     end

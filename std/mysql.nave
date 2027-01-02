@@ -1,0 +1,1137 @@
+# MySQL and MariaDB databases. Values, rows and the units that read them are those of sqlite.nave.
+import "collections.nave" as items
+import "core.nave" as core
+import "crypto.nave" as crypto
+import "encoding.nave" as encoding
+import "math.nave" as math
+import "sqlite.nave" as sqlite
+import "text.nave" as text
+import "wire.nave" as wire
+
+# A connection to a database. timeout is the longest wait for an answer in milliseconds, first 30000.
+# Change it with Database(database, timeout: 5000).
+export record Database
+    id: Int
+    timeout: Int
+end
+
+export record ResultDatabase
+    ok: Bool
+    value: Database
+    error: Text
+end
+
+# The start of a message. bytes is the size of what follows kind, and turn its number in an exchange.
+# kind is -1 when nothing arrived.
+record Head
+    bytes: Int
+    turn: Int
+    kind: Int
+end
+
+record Column
+    name: Text
+    type: Int
+    letters: Int
+    unsigned: Bool
+    places: Int
+end
+
+# What a statement gave. changed is the number of rows that it found to change.
+record Outcome
+    rows: List[sqlite.Row]
+    changed: Int
+    error: Text
+end
+
+unit Message
+    turn: Int
+    body: Text
+    out Text
+    => wire.IntHex(size(body) / 2, -3) + wire.IntHex(turn, 1) + body
+end
+
+unit TakeHead
+    database: Database
+    uses network
+    out Head
+    let start = wire.TakeInt(database.id, -4, database.timeout)
+    if start < 0 or start % 16777216 == 0
+        => Head(0, 0, -1)
+    end
+    let kind = wire.TakeInt(database.id, 1, database.timeout)
+    => Head(start % 16777216 - 1, start / 16777216, kind)
+end
+
+# A number that says how large something is, in 1 to 9 bytes. -1 for a failure.
+unit TakeSize
+    database: Database
+    uses network
+    out Int
+    let first = wire.TakeInt(database.id, 1, database.timeout)
+    => RestOfSize(database, first)
+end
+
+unit RestOfSize
+    database: Database
+    first: Int
+    uses network
+    out Int
+    if first < 251
+        => first
+    else if first == 252
+        => wire.TakeInt(database.id, -2, database.timeout)
+    else if first == 253
+        => wire.TakeInt(database.id, -3, database.timeout)
+    else if first == 255
+        => -1
+    end
+    let low = wire.TakeInt(database.id, -4, database.timeout)
+    let high = wire.TakeInt(database.id, -4, database.timeout)
+    if high < 0
+        => -1
+    else if high >= 2147483648
+        => 0
+    end
+    => high * 4294967296 + low
+end
+
+# The bytes that such a number takes.
+unit Width
+    value: Int
+    out Int
+    if value < 251
+        => 1
+    else if value < 65536
+        => 3
+    else if value < 16777216
+        => 4
+    end
+    => 9
+end
+
+unit SizeHex
+    value: Int
+    out Text
+    if value < 251
+        => wire.IntHex(value, 1)
+    else if value < 65536
+        => "fc" + wire.IntHex(value, -2)
+    end
+    => "fd" + wire.IntHex(value, -3)
+end
+
+unit Skip
+    database: Database
+    bytes: Int
+    uses network
+    out Text
+    => wire.Skip(database.id, database.timeout, bytes)
+end
+
+# The message and number of an error that the server sent.
+unit Refusal
+    database: Database
+    head: Head
+    uses network
+    out Text
+    let code = wire.TakeInt(database.id, -2, database.timeout)
+    let message = wire.TakeText(database.id, head.bytes - 2, database.timeout)
+    if message == ""
+        let skipped = Skip(database, head.bytes - 2)
+    end
+    if text.StartsWith(message, "#")
+        => text.Slice(message, 6, size(message)) + " (" + toText(code) + ")"
+    end
+    => message + " (" + toText(code) + ")"
+end
+
+# What the login of this name sends for a password, without showing it. salt is what the server sent for it.
+unit Proof
+    login: Text
+    password: Text
+    salt: Text
+    out Text
+    if password == ""
+        => ""
+    else if login == "caching_sha2_password"
+        let once = crypto.HashHex("SHA256", wire.TextHex(password))
+        => crypto.XorHex(once, crypto.HashHex("SHA256", crypto.HashHex("SHA256", once) + salt))
+    end
+    let once = crypto.HashHex("SHA1", wire.TextHex(password))
+    => crypto.XorHex(once, crypto.HashHex("SHA1", salt + crypto.HashHex("SHA1", once)))
+end
+
+# Numbers of 24 bits, the lowest first.
+unit Limbs
+    hex: Text
+    out List[Int]
+    let whole = text.Repeat("0", (6 - size(hex) % 6) % 6) + hex
+    var limbs = List[Int]()
+    var place = size(whole)
+    while place > 0
+        set place = place - 6
+        var value = 0
+        for digit in splitText(text.Slice(whole, place, 6), "")
+            set value = value * 16 + text.IndexOf("0123456789abcdef", digit)
+        end
+        set limbs = append(limbs, value)
+    end
+    => limbs
+end
+
+unit LimbsHex
+    limbs: List[Int]
+    out Text
+    var hex = ""
+    for limb in limbs
+        set hex = wire.IntHex(limb, 3) + hex
+    end
+    => hex
+end
+
+# The rest of a number after dividing it by modulus, which goes into it less than three times.
+unit Less
+    value: List[Int]
+    modulus: List[Int]
+    out List[Int]
+    var limbs = List[Int]()
+    var borrow = 0
+    for limb in value
+        let left = limb - modulus[size(limbs)] - borrow
+        if left < 0
+            set limbs = append(limbs, left + 16777216)
+            set borrow = 1
+        else
+            set limbs = append(limbs, left)
+            set borrow = 0
+        end
+    end
+    if borrow == 1
+        => value
+    end
+    => Less(limbs, modulus)
+end
+
+# a * b modulo modulus, by doubling for each bit of a. All have the same size, and the modulus has a spare highest limb.
+unit Times
+    a: List[Int]
+    b: List[Int]
+    modulus: List[Int]
+    out List[Int]
+    var total = List[Int]()
+    for limb in a
+        set total = append(total, 0)
+    end
+    var place = size(a)
+    while place > 0
+        set place = place - 1
+        var mask = 8388608
+        while mask > 0
+            let add = a[place] / mask % 2
+            var next = List[Int]()
+            var carry = 0
+            for limb in total
+                let sum = limb * 2 + b[size(next)] * add + carry
+                set next = append(next, sum % 16777216)
+                set carry = sum / 16777216
+            end
+            set total = Less(next, modulus)
+            set mask = mask / 2
+        end
+    end
+    => total
+end
+
+# A part of a key: where its content starts and ends in the hexadecimal digits.
+record Part
+    start: Int
+    end_: Int
+end
+
+unit PartAt
+    hex: Text
+    place: Int
+    out Part
+    let first = Number(text.Slice(hex, place + 2, 2))
+    if first < 128
+        => Part(place + 4, place + 4 + first * 2)
+    end
+    let digits = (first - 128) * 2
+    let bytes = Number(text.Slice(hex, place + 4, digits))
+    => Part(place + 4 + digits, place + 4 + digits + bytes * 2)
+end
+
+unit Number
+    hex: Text
+    out Int
+    var value = 0
+    for digit in splitText(hex, "")
+        set value = value * 16 + text.IndexOf("0123456789abcdef", digit)
+    end
+    => value
+end
+
+# As many bytes as needed from hashes of a seed, as MGF1 does.
+unit Spread
+    seed: Text
+    bytes: Int
+    out Text
+    var output = ""
+    var turn = 0
+    while size(output) < bytes * 2
+        set output = output + crypto.HashHex("SHA1", seed + wire.IntHex(turn, 4))
+        set turn = turn + 1
+    end
+    => text.Slice(output, 0, bytes * 2)
+end
+
+# Encrypts bytes so that only the owner of an RSA key can read them, with OAEP. key is a public key as PEM text.
+unit Seal
+    key: Text
+    hex: Text
+    uses clock
+    out core.ResultText
+    let lines = splitText(text.Replace(key, "\n", ""), "-----")
+    if size(lines) != 5
+        => fail "the server sent an invalid key"
+    end
+    let content = try encoding.FromBase64(text.Replace(lines[2], "\r", ""))
+    let whole = encoding.ToHex(content)
+    let kind = PartAt(whole, PartAt(whole, 0).start)
+    let numbers = PartAt(whole, PartAt(whole, kind.end_).start + 2)
+    let first = PartAt(whole, numbers.start)
+    let second = PartAt(whole, first.end_)
+    var modulus = text.Slice(whole, first.start, first.end_ - first.start)
+    if text.StartsWith(modulus, "00")
+        set modulus = text.Slice(modulus, 2, size(modulus))
+    end
+    let bytes = size(modulus) / 2
+    let room = bytes - 42 - size(hex) / 2
+    if text.Slice(whole, second.start, second.end_ - second.start) != "010001" or bytes < 256 or bytes > 1024 or room < 0
+        => fail "the server sent a key that is not supported"
+    end
+    let plain = crypto.HashHex("SHA1", "") + text.Repeat("00", room) + "01" + hex
+    let seed = crypto.Random(20)
+    let masked = crypto.XorHex(plain, Spread(seed, bytes - 21))
+    let hidden = crypto.XorHex(seed, Spread(masked, 20))
+    let base = Limbs("000000" + "00" + hidden + masked)
+    let limit = Limbs("000000" + modulus)
+    var power = base
+    for turn in items.RangeInt(0, 16)
+        set power = Times(power, power, limit)
+    end
+    let sealed = LimbsHex(Times(power, base, limit))
+    => text.Slice(sealed, size(sealed) - bytes * 2, bytes * 2)
+end
+
+# Sends the password itself, which the server needs when it does not remember the login.
+unit Reveal
+    database: Database
+    place: wire.Place
+    salt: Text
+    turn: Int
+    uses network, clock
+    out core.ResultText
+    let password = wire.Zero(place.password)
+    if not place.plain
+        => wire.Put(database.id, database.timeout, Message(turn, password))
+    else if not wire.IsLocal(place.host)
+        => fail "the server asks for the password over a connection without encryption"
+    end
+    let asked = wire.Put(database.id, database.timeout, Message(turn, "02"))
+    let head = TakeHead(database)
+    if asked != "" or head.kind != 1
+        => fail "the server gives no key for the password"
+    end
+    let key = wire.TakeText(database.id, head.bytes, database.timeout)
+    let pad = text.Slice(text.Repeat(salt, size(password) / size(salt) + 1), 0, size(password))
+    let sealed = try Seal(key, crypto.XorHex(password, pad))
+    => wire.Put(database.id, database.timeout, Message(head.turn + 1, sealed))
+end
+
+unit IsKnown
+    login: Text
+    out Bool
+    => login == "caching_sha2_password" or login == "mysql_native_password"
+end
+
+# Answers the server until it accepts the login.
+unit Prove
+    database: Database
+    place: wire.Place
+    first: Text
+    uses network, clock
+    out core.ResultText
+    var salt = first
+    while true
+        let head = TakeHead(database)
+        if head.kind == 0
+            let skipped = Skip(database, head.bytes)
+            => skipped
+        else if head.kind == 255
+            let refused = Refusal(database, head)
+            => fail refused
+        else if head.kind == 254 and head.bytes > 0
+            let login = wire.TakeName(database.id, database.timeout)
+            let sent = wire.TakeHex(database.id, head.bytes - size(login) - 1, database.timeout)
+            set salt = text.Slice(sent, 0, 40)
+            var answer = Proof(login, place.password, salt)
+            if login == "mysql_clear_password" and not place.plain
+                set answer = wire.Zero(place.password)
+            else if not IsKnown(login)
+                => fail "the server asks for a login that is not supported, " + login
+            end
+            do wire.Put(database.id, database.timeout, Message(head.turn + 1, answer))
+        else if head.kind == 1 and head.bytes == 1
+            let wish = wire.TakeInt(database.id, 1, database.timeout)
+            if wish == 4
+                do try Reveal(database, place, salt, head.turn + 1)
+            end
+        else if head.kind < 0
+            => fail "connection lost: " + wire.Problem()
+        else
+            => fail "the server does not answer as MySQL does"
+        end
+    end
+end
+
+# Reads how the server introduces itself, encrypts the connection unless the address allows a plain one, and logs in.
+unit Start
+    database: Database
+    place: wire.Place
+    uses network, clock
+    out core.ResultText
+    let head = TakeHead(database)
+    if head.kind == 255
+        let refused = Refusal(database, head)
+        => fail refused
+    else if head.kind < 0
+        => fail wire.Problem()
+    else if head.kind != 10
+        => fail "the server does not answer as MySQL does"
+    end
+    let version = wire.TakeName(database.id, database.timeout)
+    let thread = wire.TakeInt(database.id, 4, database.timeout)
+    let start = wire.TakeHex(database.id, 8, database.timeout)
+    let empty = wire.TakeInt(database.id, 1, database.timeout)
+    let abilities = wire.TakeInt(database.id, -2, database.timeout)
+    let more = wire.TakeHex(database.id, 16, database.timeout)
+    let rest = wire.TakeHex(database.id, 13, database.timeout)
+    let name = wire.TakeName(database.id, database.timeout)
+    if rest == "" or head.bytes != size(version) + size(name) + 46
+        => fail "the server does not answer as MySQL does"
+    end
+    var login = name
+    if not IsKnown(login)
+        set login = "mysql_native_password"
+    end
+    # The abilities: rows found instead of changed, a database, several statements and results, and named logins.
+    var wanted = 1 + 2 + 4 + 8 + 512 + 8192 + 32768 + 65536 + 131072 + 262144 + 524288
+    var turn = 1
+    if not place.plain
+        if abilities / 2048 % 2 == 0
+            => fail "the server offers no encryption. End the address with ?sslmode=disable to connect without it"
+        end
+        set wanted = wanted + 2048
+        let asked = wire.Put(database.id, database.timeout, Message(1, Greeting(wanted)))
+        let ok = wire.Secure(database.id, place.host, database.timeout)
+        if not ok
+            => fail asked + wire.Problem()
+        end
+        set turn = 2
+    end
+    let salt = start + text.Slice(rest, 0, 24)
+    let proof = Proof(login, place.password, salt)
+    let body = Greeting(wanted) + wire.Zero(place.user) + SizeHex(size(proof) / 2) + proof + wire.Zero(place.name) + wire.Zero(login)
+    let sent = wire.Put(database.id, database.timeout, Message(turn, body))
+    if sent != ""
+        => fail sent
+    end
+    => Prove(database, place, salt)
+end
+
+# 45 stands for texts in UTF-8.
+unit Greeting
+    wanted: Int
+    out Text
+    => wire.IntHex(wanted, -4) + wire.IntHex(16777215, -4) + wire.IntHex(45, 1) + text.Repeat("00", 23)
+end
+
+# Connects with an address like mysql://user:password@host:3306/name. Other computers are only reached with
+# encryption and a valid certificate, unless the address ends with ?sslmode=disable.
+export unit Open
+    url: Text
+    uses network, clock
+    out ResultDatabase
+    let place = try wire.ParseAddress(url, ["mysql", "mariadb"], 3306)
+    let where = place.host + ":" + toText(place.port) + ": "
+    let id = wire.Connect(place.host, place.port, 30000)
+    if id == 0
+        => fail where + wire.Problem()
+    end
+    let database = Database(id, 30000)
+    let started = Start(database, place)
+    if not started.ok
+        do wire.End(id)
+        => fail where + started.error
+    end
+    => database
+end
+
+# Gives false when the connection was closed before.
+export unit Close
+    database: Database
+    uses network
+    out Bool
+    let told = wire.PutHex(database.id, Message(0, "01"), 1000)
+    => wire.End(database.id)
+end
+
+# A whole number of 1 to 8 bytes.
+unit TakeWhole
+    database: Database
+    bytes: Int
+    unsigned: Bool
+    uses network
+    out sqlite.Value
+    if bytes == 8
+        let low = wire.TakeInt(database.id, -4, database.timeout)
+        let high = wire.TakeInt(database.id, -4, database.timeout)
+        if high < 0
+            => Nothing()
+        else if high < 2147483648
+            => sqlite.OfInt(high * 4294967296 + low)
+        else if unsigned
+            => sqlite.OfDecimal(high * 4294967296.0 + low)
+        end
+        => sqlite.OfInt((high - 4294967296) * 4294967296 + low)
+    end
+    let value = wire.TakeInt(database.id, -bytes, database.timeout)
+    var limit = 128
+    for turn in items.RangeInt(1, bytes)
+        set limit = limit * 256
+    end
+    if value < 0
+        => Nothing()
+    else if value < limit or unsigned
+        => sqlite.OfInt(value)
+    end
+    => sqlite.OfInt(value - limit * 2)
+end
+
+# Stands for a value that did not arrive.
+unit Nothing
+    out sqlite.Value
+    => sqlite.Value("", 0, 0, "")
+end
+
+# value * 2 ^ power
+unit Scale
+    value: Decimal
+    power: Int
+    out Decimal
+    if power >= 30
+        => Scale(value * 1073741824, power - 30)
+    else if power <= -30
+        => Scale(value / 1073741824, power + 30)
+    else if power > 0
+        => Scale(value * 2, power - 1)
+    else if power < 0
+        => Scale(value / 2, power + 1)
+    end
+    => value
+end
+
+# The number with the fewest digits that a column of 4 bytes would store as this one, so that 0.1 stays 0.1.
+unit Shorten
+    value: Decimal
+    half: Decimal
+    out Decimal
+    var up = 1.0
+    var down = 1.0
+    while value * up < 100000
+        set up = up * 10
+    end
+    while value / down >= 1000000
+        set down = down * 10
+    end
+    for turn in items.RangeInt(0, 4)
+        let short = math.Round(value * up / down) * down / up
+        if math.AbsDecimal(short - value) < half
+            => short
+        else if down > 1
+            set down = down / 10
+        else
+            set up = up * 10
+        end
+    end
+    => value
+end
+
+unit TakeFloat
+    database: Database
+    uses network
+    out sqlite.Value
+    let bits = wire.TakeInt(database.id, -4, database.timeout)
+    if bits < 0
+        => Nothing()
+    end
+    var power = bits / 8388608 % 256
+    var whole = bits % 8388608
+    if power == 0
+        set power = 1
+    else
+        set whole = whole + 8388608
+    end
+    if whole == 0
+        => sqlite.OfDecimal(0)
+    end
+    let value = Shorten(Scale(whole, power - 150), Scale(1, power - 151))
+    if bits >= 2147483648
+        => sqlite.OfDecimal(-value)
+    end
+    => sqlite.OfDecimal(value)
+end
+
+unit TakeDouble
+    database: Database
+    uses network
+    out sqlite.Value
+    let low = wire.TakeInt(database.id, -4, database.timeout)
+    let high = wire.TakeInt(database.id, -4, database.timeout)
+    if high < 0
+        => Nothing()
+    end
+    var power = high / 1048576 % 2048
+    var whole = high % 1048576 * 4294967296 + low
+    if power == 0
+        set power = 1
+    else
+        set whole = whole + 4503599627370496
+    end
+    if high >= 2147483648
+        set whole = -whole
+    end
+    => sqlite.OfDecimal(Scale(whole, power - 1075))
+end
+
+unit Pad
+    value: Int
+    digits: Int
+    out Text
+    => text.PadLeft(toText(value), digits, "0")
+end
+
+# Hours, minutes, seconds and as many digits behind them as the column has.
+unit Clock
+    days: Int
+    time: List[Int]
+    places: Int
+    out Text
+    let whole = Pad(days * 24 + time[0], 2) + ":" + Pad(time[1], 2) + ":" + Pad(time[2], 2)
+    if places < 1 or places > 6
+        => whole
+    end
+    => whole + "." + text.Slice(Pad(time[3], 6), 0, places)
+end
+
+# The hour, minute, second and millionths that are left in a value of a known size.
+unit TakeClock
+    database: Database
+    bytes: Int
+    uses network
+    out List[Int]
+    var time = List[Int]()
+    while size(time) < 3 and size(time) < bytes
+        let part = wire.TakeInt(database.id, 1, database.timeout)
+        set time = append(time, part)
+    end
+    if bytes == 7
+        let part = wire.TakeInt(database.id, -4, database.timeout)
+        set time = append(time, part)
+    end
+    while size(time) < 4
+        set time = append(time, 0)
+    end
+    => time
+end
+
+# A date or a time as the text that the server shows for it.
+unit TakeMoment
+    database: Database
+    column: Column
+    uses network
+    out sqlite.Value
+    let bytes = wire.TakeInt(database.id, 1, database.timeout)
+    if bytes < 0
+        => Nothing()
+    else if column.type == 11
+        var sign = 0
+        var days = 0
+        if bytes > 0
+            set sign = wire.TakeInt(database.id, 1, database.timeout)
+            set days = wire.TakeInt(database.id, -4, database.timeout)
+        end
+        let time = TakeClock(database, bytes - 5)
+        => sqlite.OfText(text.Repeat("-", sign) + Clock(days, time, column.places))
+    end
+    var date = [0, 0, 0]
+    if bytes > 0
+        let year = wire.TakeInt(database.id, -2, database.timeout)
+        let month = wire.TakeInt(database.id, 1, database.timeout)
+        let day = wire.TakeInt(database.id, 1, database.timeout)
+        set date = [year, month, day]
+    end
+    let time = TakeClock(database, bytes - 4)
+    let shown = Pad(date[0], 4) + "-" + Pad(date[1], 2) + "-" + Pad(date[2], 2)
+    if column.type == 10
+        => sqlite.OfText(shown)
+    end
+    => sqlite.OfText(shown + " " + Clock(0, time, column.places))
+end
+
+# Text that is not valid in Nave becomes bytes.
+unit TakeContent
+    database: Database
+    column: Column
+    bytes: Int
+    uses network
+    out sqlite.Value
+    let raw = column.letters == 63 and column.type != 245 and column.type != 246 and column.type != 0
+    if bytes < 0
+        => Nothing()
+    else if bytes == 0 and not raw
+        => sqlite.OfText("")
+    else if not raw
+        let content = wire.TakeText(database.id, bytes, database.timeout)
+        if content != "" and (column.type == 246 or column.type == 0)
+            => sqlite.OfDecimal(text.ParseDecimal(content).value)
+        else if content != ""
+            => sqlite.OfText(content)
+        end
+    end
+    let hex = wire.TakeHex(database.id, bytes, database.timeout)
+    if size(hex) < bytes * 2
+        => Nothing()
+    end
+    => sqlite.Value("bytes", 0, 0, hex)
+end
+
+# One value by the number of its type.
+unit TakeCell
+    database: Database
+    column: Column
+    uses network
+    out sqlite.Value
+    let type = column.type
+    if type == 3 or type == 9
+        => TakeWhole(database, 4, column.unsigned)
+    else if type == 8
+        => TakeWhole(database, 8, column.unsigned)
+    else if type == 1
+        => TakeWhole(database, 1, column.unsigned)
+    else if type == 2 or type == 13
+        => TakeWhole(database, 2, column.unsigned)
+    else if type == 5
+        => TakeDouble(database)
+    else if type == 4
+        => TakeFloat(database)
+    else if type == 7 or type >= 10 and type <= 12
+        => TakeMoment(database, column)
+    end
+    let bytes = TakeSize(database)
+    if type == 16 and bytes > 0 and bytes < 8
+        let bits = wire.TakeInt(database.id, bytes, database.timeout)
+        => sqlite.OfInt(bits)
+    end
+    => TakeContent(database, column, bytes)
+end
+
+# The values of one row, or fewer after a failure. The row starts with a bit for each value that is null.
+unit TakeRow
+    database: Database
+    columns: List[Column]
+    uses network
+    out List[sqlite.Value]
+    let powers = [1, 2, 4, 8, 16, 32, 64, 128]
+    var marks = List[Int]()
+    while size(marks) < (size(columns) + 9) / 8
+        let mark = wire.TakeInt(database.id, 1, database.timeout)
+        set marks = append(marks, mark)
+    end
+    var values = List[sqlite.Value]()
+    for column in columns
+        let place = size(values) + 2
+        if marks[place / 8] / powers[place % 8] % 2 == 1
+            set values = append(values, sqlite.Null())
+        else
+            let value = TakeCell(database, column)
+            if value.kind == ""
+                => values
+            end
+            set values = append(values, value)
+        end
+    end
+    => values
+end
+
+# The next message must describe a column. An empty list means a failure.
+unit TakeColumn
+    database: Database
+    uses network
+    out List[Column]
+    let head = TakeHead(database)
+    if head.kind != 3
+        => []
+    end
+    var bytes = 3
+    # The catalog, schema, table and its original name come before the name.
+    for turn in items.RangeInt(0, 4)
+        let skipped = Skip(database, bytes)
+        set bytes = TakeSize(database)
+    end
+    let name = wire.TakeText(database.id, bytes, database.timeout)
+    if name == ""
+        let skipped = Skip(database, bytes)
+    end
+    let origin = TakeSize(database)
+    let skipped = Skip(database, origin)
+    let fixed = wire.TakeInt(database.id, 1, database.timeout)
+    let letters = wire.TakeInt(database.id, -2, database.timeout)
+    let width = wire.TakeInt(database.id, -4, database.timeout)
+    let type = wire.TakeInt(database.id, 1, database.timeout)
+    let marks = wire.TakeInt(database.id, -2, database.timeout)
+    let places = wire.TakeInt(database.id, 1, database.timeout)
+    let last = wire.TakeInt(database.id, 2, database.timeout)
+    if fixed != 12 or last < 0
+        => []
+    end
+    => [Column(name, type, letters, marks / 32 % 2 == 1, places)]
+end
+
+# Reads past messages. Gives an error or empty text.
+unit Drop
+    database: Database
+    messages: Int
+    uses network
+    out Text
+    for turn in items.RangeInt(0, messages)
+        let head = TakeHead(database)
+        let skipped = Skip(database, head.bytes)
+        if head.kind < 0 or skipped != ""
+            => wire.Problem()
+        end
+    end
+    => ""
+end
+
+unit Broken
+    database: Database
+    uses network
+    out Outcome
+    let problem = wire.Problem()
+    if problem == ""
+        let lost = wire.Lost(database.id, "the server does not answer as MySQL does")
+        => Outcome([], 0, lost)
+    end
+    let lost = wire.Lost(database.id, problem)
+    => Outcome([], 0, lost)
+end
+
+# Reads the rows of one result. more says whether another result follows.
+record Result
+    rows: List[sqlite.Row]
+    more: Bool
+    error: Text
+    lost: Bool
+end
+
+unit TakeRows
+    database: Database
+    count: Int
+    keep: Bool
+    uses network
+    out Result
+    var columns = List[Column]()
+    var names = List[Text]()
+    while size(columns) < count
+        let column = TakeColumn(database)
+        if size(column) == 0
+            => Result([], false, "", true)
+        end
+        set columns = append(columns, column[0])
+        set names = append(names, column[0].name)
+    end
+    let ended = Drop(database, 1)
+    var rows = List[sqlite.Row]()
+    while true
+        let head = TakeHead(database)
+        if head.kind < 0
+            => Result([], false, "", true)
+        else if head.bytes == 16777214
+            # Larger messages come in several parts.
+            => Result([], false, "a row is larger than 16 MB", true)
+        else if head.kind == 255
+            let refused = Refusal(database, head)
+            => Result([], false, refused, false)
+        else if head.kind == 254 and head.bytes < 8
+            let warnings = wire.TakeInt(database.id, 2, database.timeout)
+            let state = wire.TakeInt(database.id, -2, database.timeout)
+            => Result(rows, state / 8 % 2 == 1, "", state < 0)
+        else if keep
+            let values = TakeRow(database, columns)
+            if size(values) < count
+                => Result([], false, "", true)
+            end
+            set rows = append(rows, sqlite.Row(names, values))
+        else
+            let skipped = Skip(database, head.bytes)
+        end
+    end
+end
+
+# Reads all results of a statement. keep is false for a script, whose rows are dropped.
+unit Collect
+    database: Database
+    keep: Bool
+    uses network
+    out Outcome
+    var rows = List[sqlite.Row]()
+    var changed = 0
+    var more = true
+    while more
+        let head = TakeHead(database)
+        if head.kind == 255
+            let refused = Refusal(database, head)
+            => Outcome([], 0, refused)
+        else if head.kind < 0 or head.kind == 251
+            # 251 asks for a file of this computer.
+            => Broken(database)
+        else if head.kind == 0
+            let found = TakeSize(database)
+            let newest = TakeSize(database)
+            let state = wire.TakeInt(database.id, -2, database.timeout)
+            let skipped = Skip(database, head.bytes - Width(found) - Width(newest) - 2)
+            if state < 0 or skipped != ""
+                => Broken(database)
+            end
+            set changed = found
+            set more = state / 8 % 2 == 1
+        else
+            let count = RestOfSize(database, head.kind)
+            let result = TakeRows(database, count, keep)
+            if result.lost and result.error == ""
+                => Broken(database)
+            else if result.lost
+                let lost = wire.Lost(database.id, result.error)
+                => Outcome([], 0, lost)
+            else if result.error != ""
+                => Outcome([], 0, result.error)
+            end
+            set rows = result.rows
+            set more = result.more
+        end
+    end
+    => Outcome(rows, changed, "")
+end
+
+# The type and content of a value. Numbers with a point travel as text, which keeps their digits.
+unit Parameter
+    value: sqlite.Value
+    out List[Text]
+    if value.kind == "int"
+        => ["0800", wire.IntHex(value.number, -8)]
+    else if value.kind == "null"
+        => ["0600", ""]
+    else if value.kind == "bytes"
+        => ["fc00", SizeHex(size(value.text) / 2) + value.text]
+    end
+    var content = value.text
+    var type = "fd00"
+    if value.kind == "decimal"
+        set content = toText(value.decimal)
+        if not text.Contains(content, "e") and not text.Contains(content, "n")
+            set type = "f600"
+        end
+    end
+    let hex = wire.TextHex(content)
+    => [type, SizeHex(size(hex) / 2) + hex]
+end
+
+# What runs a prepared statement with its values.
+unit Execution
+    statement: Int
+    values: List[sqlite.Value]
+    out Text
+    let start = "17" + wire.IntHex(statement, -4) + "0001000000"
+    if size(values) == 0
+        => start
+    end
+    var nulls = ""
+    var mark = 0
+    var power = 1
+    var types = List[Text]()
+    var contents = List[Text]()
+    for value in values
+        let pair = Parameter(value)
+        set types = append(types, pair[0])
+        set contents = append(contents, pair[1])
+        if value.kind == "null"
+            set mark = mark + power
+        end
+        set power = power * 2
+        if power == 256
+            set nulls = nulls + wire.IntHex(mark, 1)
+            set mark = 0
+            set power = 1
+        end
+    end
+    if power > 1
+        set nulls = nulls + wire.IntHex(mark, 1)
+    end
+    => start + nulls + "01" + joinText(types, "") + joinText(contents, "")
+end
+
+unit TooLarge
+    body: Text
+    out Bool
+    => size(body) / 2 >= 16777215
+end
+
+# Runs one statement. The values travel apart from it, so they cannot change it.
+unit Ask
+    database: Database
+    sql: Text
+    values: List[sqlite.Value]
+    uses network
+    out Outcome
+    let body = "16" + wire.TextHex(sql)
+    if TooLarge(body)
+        => Outcome([], 0, "the statement is larger than 16 MB")
+    end
+    let sent = wire.Put(database.id, database.timeout, Message(0, body))
+    if sent != ""
+        => Outcome([], 0, sent)
+    end
+    let head = TakeHead(database)
+    if head.kind == 255
+        let refused = Refusal(database, head)
+        => Outcome([], 0, refused)
+    else if head.kind != 0
+        => Broken(database)
+    end
+    let statement = wire.TakeInt(database.id, -4, database.timeout)
+    let columns = wire.TakeInt(database.id, -2, database.timeout)
+    let wanted = wire.TakeInt(database.id, -2, database.timeout)
+    let skipped = Skip(database, head.bytes - 8)
+    # Each list of descriptions ends with one more message.
+    var messages = 0
+    if wanted > 0
+        set messages = wanted + 1
+    end
+    if columns > 0
+        set messages = messages + columns + 1
+    end
+    let dropped = Drop(database, messages)
+    if wanted < 0 or skipped != "" or dropped != ""
+        => Broken(database)
+    end
+    let ended = Message(0, "19" + wire.IntHex(statement, -4))
+    let execution = Execution(statement, values)
+    if wanted != size(values) or TooLarge(execution)
+        let told = wire.Put(database.id, database.timeout, ended)
+        if wanted != size(values)
+            => Outcome([], 0, "the statement needs " + toText(wanted) + " values, not " + toText(size(values)))
+        end
+        => Outcome([], 0, "the values are larger than 16 MB")
+    end
+    let asked = wire.Put(database.id, database.timeout, Message(0, execution) + ended)
+    if asked != ""
+        => Outcome([], 0, asked)
+    end
+    => Collect(database, true)
+end
+
+# Runs one or more statements without values, such as CREATE TABLE. Rows are dropped.
+# Never put text from outside into sql. Use Run or Query with values.
+export unit Script
+    database: Database
+    sql: Text
+    uses network
+    out core.ResultBool
+    let body = "03" + wire.TextHex(sql)
+    if TooLarge(body)
+        => fail "the statements are larger than 16 MB"
+    end
+    let sent = wire.Put(database.id, database.timeout, Message(0, body))
+    if sent != ""
+        => fail sent
+    end
+    let outcome = Collect(database, false)
+    if outcome.error != ""
+        => fail outcome.error
+    end
+    => core.OkBool(true)
+end
+
+# Starts a transaction. Later changes are stored together by Finish, or not at all.
+export unit Begin
+    database: Database
+    uses network
+    out core.ResultBool
+    => Script(database, "START TRANSACTION")
+end
+
+# Ends a transaction. Stores its changes when keep is true, and undoes them otherwise.
+# keep must be false after a statement that failed, because the server would store the others.
+export unit Finish
+    database: Database
+    keep: Bool
+    uses network
+    out core.ResultBool
+    if keep
+        => Script(database, "COMMIT")
+    end
+    => Script(database, "ROLLBACK")
+end
+
+# Runs one statement with a value for each ? and gives the number of rows it changed.
+export unit Run
+    database: Database
+    sql: Text
+    values: List[sqlite.Value]
+    uses network
+    out core.ResultInt
+    let outcome = Ask(database, sql, values)
+    if outcome.error != ""
+        => fail outcome.error
+    end
+    => outcome.changed
+end
+
+# Runs one statement with a value for each ? and gives all its rows. Use LIMIT for large tables.
+export unit Query
+    database: Database
+    sql: Text
+    values: List[sqlite.Value]
+    uses network
+    out sqlite.ResultRows
+    let outcome = Ask(database, sql, values)
+    if outcome.error != ""
+        => sqlite.ResultRows(false, [], outcome.error)
+    end
+    => sqlite.ResultRows(true, outcome.rows, "")
+end
+
+# The id of the row that this connection inserted last, or 0.
+export unit LastId
+    database: Database
+    uses network
+    out Int
+    let rows = Query(database, "SELECT LAST_INSERT_ID() AS id", [])
+    if not rows.ok
+        => 0
+    end
+    => sqlite.IntOf(rows.value[0], "id").value
+end

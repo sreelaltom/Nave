@@ -11,6 +11,8 @@ def exported():
     """Contracts by library, as in the guides. A result of the usual form needs no line of its own."""
     found = {}
     for path in sorted((root / "std").glob("*.nave")):
+        if path.name == "wire.nave":  # Only for postgres.nave and mysql.nave, so models need not read it.
+            continue
         for kind, name, body in re.findall(r"^export (unit|record) (\w+)\n(.*?)^end", path.read_text(), re.S | re.M):
             lines = [line.strip() for line in body.split("\n") if re.match(r" {4}[a-z]", line)]
             if kind == "unit":

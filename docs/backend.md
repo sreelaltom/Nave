@@ -367,6 +367,7 @@ The certificate comes from an authority such as Let's Encrypt, whose tools work 
 - **Logs.** What the program writes appears in `journalctl`. Do not write passwords, tokens or bodies. Use `io.WriteError` for problems.
 - **Backups.** `sqlite3 notes.db ".backup copy.db"`, from the package `sqlite3`, makes a complete copy while the server runs. Do not copy only `notes.db`, as the newest changes can be in `notes.db-wal`.
 - **Updates.** Replace the program and restart the service. Requests that are being answered at that moment are lost, because a program cannot finish them when it is stopped. Changes that were answered are stored.
+- **A database server.** SQLite suits one computer. When several computers need the same data, use [Postgres](standard-library.md#postgres) or [MySQL](standard-library.md#mysql), whose units have the same names and rows. The [accounts library](standard-library.md#accounts) only works with SQLite.
 - **Changed tables.** `CREATE TABLE IF NOT EXISTS` does not change a table that exists. Keep a number with `PRAGMA user_version`, and run an `ALTER TABLE` for each step that the file has not had.
 - **Memory.** Each worker has its own, so more workers use more. See the [measurements](../benchmarks/README.md#http-backend).
 
